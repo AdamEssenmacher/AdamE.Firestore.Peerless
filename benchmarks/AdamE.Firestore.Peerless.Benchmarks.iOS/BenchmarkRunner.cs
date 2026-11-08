@@ -4,7 +4,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using AdamE.Firestore.Peerless.iOS;
-using CoreFoundation;
 using Firebase.CloudFirestore;
 using FirebaseFirestore = Firebase.CloudFirestore.Firestore;
 using Firebase.Core;
@@ -60,24 +59,24 @@ internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, 
 }
 
 /// <summary>
-/// Seeds the emulator through a separate "seeder" Firebase app (so the measured instance's cache starts empty and
-/// every update reaches it from the server), then listens through the default app and records each snapshot. The
-/// phases and settle points are <see cref="BenchmarkPhases"/>, shared with Android.
+/// Seeds and updates the emulator's documents through its REST API (<see cref="EmulatorWriter"/>, shared with
+/// Android), so the writes add no Objective-C peers to the process-wide peer table and the measured instance's cache
+/// starts empty, with every update reaching it from the server. Listens through the default app and records each
+/// snapshot. The phases and settle points are <see cref="BenchmarkPhases"/>, shared with Android.
 /// </summary>
 internal sealed class BenchmarkRunner(BenchmarkOptions options, Action<string> status) : IBenchmarkPlatform<Sample>
 {
     public const string Tag = "PeerlessBench";
 
     private static readonly TimeSpan VerifyTimeout = TimeSpan.FromSeconds(60);
-    private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(60);
 
     private ResultWriter? results;
     private FirebaseFirestore? listening;
-    private FirebaseFirestore? seeding;
+    private EmulatorWriter? emulator;
 
     private FirebaseFirestore Listening => listening ?? throw new InvalidOperationException("Not connected.");
 
-    private FirebaseFirestore Seeding => seeding ?? throw new InvalidOperationException("Not connected.");
+    private EmulatorWriter Emulator => emulator ?? throw new InvalidOperationException("Not connected.");
 
     /// <summary>Where the run's files go: the app's Library/Caches/peerless, which the host reads back with simctl.</summary>
     public static string ResultsDirectory => Path.Combine(
@@ -146,8 +145,20 @@ internal sealed class BenchmarkRunner(BenchmarkOptions options, Action<string> s
             if (live != 100 || created != 100 || liveAfterDispose != -100 || createdAfterDispose != 0)
                 throw new BenchmarkCheckException("The peer counter failed its calibration.");
 
-            listening = Connect(null);
-            seeding = Connect("seeder");
+            // A peer re-registered over a stale entry must count as created too (issue #29). Null: the probe peer
+            // wasn't collected, so there was nothing to check; that is recorded rather than failed.
+            (int Created, int Live)? reregistration = null;
+            await Probes.OnMainQueueAsync(() => reregistration = PeerCensus.CalibrateReregistration()).ConfigureAwait(false);
+            writer.Note("peerCounterReregistration", reregistration is { } rewrap
+                ? $"stale entry re-wrapped: created {rewrap.Created:+0;-0}, live {rewrap.Live:+0;-0}"
+                : "not checked (the probe peer was not collected)");
+            if (reregistration is { } result && (result.Created != 1 || result.Live != 0))
+                throw new BenchmarkCheckException("The peer counter missed a re-registered peer.");
+
+            listening = Connect();
+            // Created once per run, inside the try: a host it can't make a URL of fails the run with a reason.
+            using var emulatorWriter = new EmulatorWriter(options.Host, options.Port);
+            emulator = emulatorWriter;
 
             if (options.Verify)
             {
@@ -171,24 +182,15 @@ internal sealed class BenchmarkRunner(BenchmarkOptions options, Action<string> s
     }
 
     // A demo- project needs no real credentials; these only have to be well formed.
-    private FirebaseFirestore Connect(string? appName)
+    private FirebaseFirestore Connect()
     {
         var firebaseOptions = new Options("1:000000000000:ios:0000000000000000", "000000000000")
         {
             ApiKey = "demo-key-not-used-by-the-emulator",
             ProjectId = BenchmarkPlan.ProjectId,
         };
-        App app;
-        if (appName is null)
-        {
-            App.Configure(firebaseOptions);
-            app = App.DefaultInstance ?? throw new InvalidOperationException("The default Firebase app was not configured.");
-        }
-        else
-        {
-            App.Configure(appName, firebaseOptions);
-            app = App.From(appName) ?? throw new InvalidOperationException($"Firebase app '{appName}' was not configured.");
-        }
+        App.Configure(firebaseOptions);
+        App app = App.DefaultInstance ?? throw new InvalidOperationException("The default Firebase app was not configured.");
 
         FirebaseFirestore firestore = FirebaseFirestore.Create(app);
         firestore.UseEmulatorWithHost(options.Host, options.Port);
@@ -480,18 +482,11 @@ internal sealed class BenchmarkRunner(BenchmarkOptions options, Action<string> s
 
     // IBenchmarkPlatform: the shared phases drive these.
 
-    public async Task SeedBatchAsync(string collection, int start, int count)
-    {
-        CollectionReference reference = Seeding.GetCollection(collection);
-        WriteBatch batch = Seeding.CreateBatch();
-        for (int index = start; index < start + count; index++)
-            _ = batch.SetData(SeedData.Document(Seeding, index), reference.GetDocument(BenchmarkPlan.DocumentId(index)));
-        await WriteAsync(batch.CommitAsync(), $"Seeding {collection}").ConfigureAwait(false);
-    }
+    public Task SeedBatchAsync(string collection, int start, int count) =>
+        Emulator.SeedBatchAsync(collection, start, count);
 
-    public Task SeedEveryKindAsync(string collection, string documentId) => WriteAsync(
-        Seeding.GetCollection(collection).GetDocument(documentId).SetDataAsync(SeedData.EveryKind(Seeding)),
-        $"Seeding {collection}/{documentId}");
+    public Task SeedEveryKindAsync(string collection, string documentId) =>
+        Emulator.SeedEveryKindAsync(collection, documentId);
 
     public (IDisposable Registration, ChannelReader<Sample> Samples, Func<object?> Latest) ListenToCollection(string collection)
     {
@@ -504,48 +499,8 @@ internal sealed class BenchmarkRunner(BenchmarkOptions options, Action<string> s
         return Listen(Listening.GetCollection(collection).GetDocument(documentId));
     }
 
-    public Func<Task> PrepareUpdate(string collection, string documentId, long version)
-    {
-        CollectionReference parent = Seeding.GetCollection(collection);
-        DocumentReference target = parent.GetDocument(documentId);
-        // Built here, not in the write: the phases start the write→callback timer between the two.
-        Timestamp now = Timestamp.Create();
-        // The version and the keys get no peers (they may be tagged pointers, whose peers the listener's conversions
-        // can own); see UpdateFields.
-        NSDictionary<NSObject, NSObject> fields = UpdateFields.Create(version, now);
-        return () =>
-        {
-            Task write = target.UpdateDataAsync(fields);
-            // The peer table is process-wide, so the seeder's peers are disposed as soon as the write is issued (the SDK
-            // holds its own retains): left for the GC, they would pile up between settles and be counted as listener
-            // cost. Each is a new heap object, so the harness owns its peer. On the main queue, queued now, as the
-            // listener's conversions run there: its snapshot for this write is queued only after a round trip to the
-            // emulator.
-            NSObject[] harness = [parent, target, now, fields];
-            DispatchQueue.MainQueue.DispatchAsync(() =>
-            {
-                foreach (NSObject peer in harness)
-                    peer.Dispose();
-            });
-            return WriteAsync(write, $"The update of {collection}/{documentId} to version {version}");
-        };
-    }
-
-    // As on Android, a write that is never acknowledged (the emulator stopped or unreachable) fails the run with a reason
-    // instead of leaving the script to time out.
-    private async Task WriteAsync(Task write, string what)
-    {
-        try
-        {
-            await write.WaitAsync(WriteTimeout).ConfigureAwait(false);
-        }
-        catch (TimeoutException exception)
-        {
-            throw new TimeoutException(
-                $"{what} was not acknowledged within {WriteTimeout.TotalSeconds:0}s; is the Firestore emulator reachable at "
-                + $"{options.Host}:{options.Port}?", exception);
-        }
-    }
+    public Func<Task> PrepareUpdate(string collection, string documentId, long version) =>
+        Emulator.PrepareUpdate(collection, documentId, version);
 
     public async Task SettleAsync(string phase, int size, string point)
     {

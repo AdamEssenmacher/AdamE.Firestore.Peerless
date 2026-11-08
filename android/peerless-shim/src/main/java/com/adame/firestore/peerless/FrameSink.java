@@ -19,11 +19,14 @@ public interface FrameSink {
     /**
      * One encoded snapshot.
      *
-     * @param frame  the frame, in byte-array delivery; {@code null} in direct delivery, where the frame is bytes
-     *               {@code [0, length)} of the last buffer passed to {@link #onBuffer}
+     * @param frame  the frame as a {@code byte[]}, in byte-array delivery; {@code null} in direct delivery, where the
+     *               frame is bytes {@code [0, length)} of the last buffer passed to {@link #onBuffer}. Typed as
+     *               {@code Object} so the .NET binding passes it uncopied: for a {@code byte[]} parameter it would
+     *               copy the array into managed memory before the receiver runs (out of reach of the benchmark's
+     *               allocation probe) and copy it back after.
      * @param length the frame's length in bytes
      */
-    void onFrame(@Nullable byte[] frame, int length);
+    void onFrame(@Nullable Object frame, int length);
 
     /**
      * {@link #onFrame} with timings, for the benchmark only: sent instead of it when the listener was registered with
@@ -34,7 +37,7 @@ public interface FrameSink {
      * @param encodeNanos    wall time spent encoding, in nanoseconds
      * @param encodeCpuNanos this thread's CPU time spent encoding, in nanoseconds
      */
-    void onTimedFrame(@Nullable byte[] frame, int length, long startNanos, long startCpuNanos, long encodeNanos,
+    void onTimedFrame(@Nullable Object frame, int length, long startNanos, long startCpuNanos, long encodeNanos,
                       long encodeCpuNanos);
 
     /**

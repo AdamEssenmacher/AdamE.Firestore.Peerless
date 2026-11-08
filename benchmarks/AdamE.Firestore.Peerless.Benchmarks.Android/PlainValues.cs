@@ -77,11 +77,18 @@ internal static class PlainValues
     // One walk over entrySet(), as an app written for speed would do it: each entry yields its key and value, with no
     // second lookup per key. (Step 1's first runs used keySet() plus a get() per key, which cost a Java string and a
     // hash lookup per entry; results/android-peered/FINDINGS.md says which numbers predate the change.)
+    // The set's enumerator hands each java.util.HashMap$Node over as a plain Java.Lang.Object (the binding has no
+    // type for it), so a C# cast to IMapEntry throws InvalidCastException; JavaCast wraps it in the interface's invoker,
+    // as an app has to. (The step 1-5 runs predate this: their toolchain still handed entries over as IMapEntry.)
     private static Dictionary<string, object?> Map(Java.Util.IMap map)
     {
         var entries = new Dictionary<string, object?>(map.Size(), StringComparer.Ordinal);
-        foreach (Java.Util.IMapEntry entry in map.EntrySet())
+        foreach (Java.Lang.Object item in map.EntrySet())
+        {
+            Java.Util.IMapEntry entry = item as Java.Util.IMapEntry
+                ?? global::Android.Runtime.Extensions.JavaCast<Java.Util.IMapEntry>(item);
             entries[entry.Key?.ToString() ?? throw new InvalidOperationException("A Firestore map has a null key.")] = From(entry.Value);
+        }
 
         return entries;
     }

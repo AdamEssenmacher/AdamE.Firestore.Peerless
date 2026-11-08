@@ -67,10 +67,13 @@ internal sealed record BenchmarkPlan(int[] Sizes, int UpdatesPerSize, int Single
 internal interface IBenchmarkPlatform<TSample>
     where TSample : IBenchmarkSample
 {
-    /// <summary>Writes <see cref="SeedSpec.Document"/> for indexes [start, start + count) in one batch, through the seeder.</summary>
+    /// <summary>
+    /// Writes <see cref="SeedSpec.Document"/> for indexes [start, start + count) in one batch, outside the measured
+    /// instance (<see cref="EmulatorWriter"/>).
+    /// </summary>
     Task SeedBatchAsync(string collection, int start, int count);
 
-    /// <summary>Writes <see cref="SeedSpec.EveryKind"/> as one document, through the seeder.</summary>
+    /// <summary>Writes <see cref="SeedSpec.EveryKind"/> as one document, outside the measured instance.</summary>
     Task SeedEveryKindAsync(string collection, string documentId);
 
     /// <summary>
@@ -84,9 +87,9 @@ internal interface IBenchmarkPlatform<TSample>
         string collection, string documentId);
 
     /// <summary>
-    /// Prepares setting <c>version</c> and <c>updatedAt</c> (now) on one document, through the seeder: builds the
-    /// document reference and the field values, and returns the write itself. The phases take the write→callback
-    /// timestamp between the two, so building the reference isn't counted as latency.
+    /// Prepares setting <c>version</c> and <c>updatedAt</c> (now) on one document, outside the measured instance:
+    /// builds the request, and returns the write itself. The phases take the write→callback timestamp between the two, so
+    /// building the request isn't counted as latency.
     /// </summary>
     Func<Task> PrepareUpdate(string collection, string documentId, long version);
 
@@ -197,7 +200,8 @@ internal static class BenchmarkPhases
         return latest();
     }
 
-    // Each update changes one document through the seeder, so the listener sees exactly one server-driven snapshot.
+    // Each update changes one document from outside the measured instance, so the listener sees exactly one
+    // server-driven snapshot.
     private static async Task UpdatesAsync<TSample>(
         IBenchmarkPlatform<TSample> platform,
         string phase,

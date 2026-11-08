@@ -46,9 +46,10 @@ internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, 
 }
 
 /// <summary>
-/// Seeds the emulator through a separate "seeder" Firestore instance (so the measured instance's cache starts empty and
-/// every update reaches it from the server), then listens through the default instance and records each snapshot.
-/// The phases and settle points are <see cref="BenchmarkPhases"/>, shared with iOS.
+/// Seeds and updates the emulator's documents through its REST API (<see cref="EmulatorWriter"/>, shared with iOS), so
+/// the writes add no Java objects to the process-wide GREF count and the measured instance's cache starts empty, with
+/// every update reaching it from the server. Listens through the default instance and records each snapshot. The
+/// phases and settle points are <see cref="BenchmarkPhases"/>, shared with iOS.
 /// </summary>
 internal sealed class BenchmarkRunner(Context context, BenchmarkOptions options, Action<string> status)
     : IBenchmarkPlatform<Sample>
@@ -56,10 +57,6 @@ internal sealed class BenchmarkRunner(Context context, BenchmarkOptions options,
     public const string Tag = "PeerlessBench";
 
     private static readonly TimeSpan VerifyTimeout = TimeSpan.FromSeconds(60);
-
-    // Firestore write tasks complete only when the server acknowledges the write, so an unreachable emulator would
-    // otherwise leave them pending forever and the run would never report its outcome.
-    private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(60);
 
     private ResultWriter? results;
 
@@ -69,14 +66,14 @@ internal sealed class BenchmarkRunner(Context context, BenchmarkOptions options,
     // callbacks ran since it.
     private int lastSettledGlobal;
     private FirebaseFirestore? listening;
-    private FirebaseFirestore? seeding;
+    private EmulatorWriter? emulator;
 
     // Set at the top of RunAsync; a sample written without it is a bug, not something to drop silently.
     private ResultWriter Results => results ?? throw new InvalidOperationException("The result writer is not set.");
 
     private FirebaseFirestore Listening => listening ?? throw new InvalidOperationException("Not connected.");
 
-    private FirebaseFirestore Seeding => seeding ?? throw new InvalidOperationException("Not connected.");
+    private EmulatorWriter Emulator => emulator ?? throw new InvalidOperationException("Not connected.");
 
     private static string ResultsDirectory(Context context) =>
         context.GetExternalFilesDir(null)?.AbsolutePath ?? context.FilesDir?.AbsolutePath
@@ -121,7 +118,9 @@ internal sealed class BenchmarkRunner(Context context, BenchmarkOptions options,
                 throw new BenchmarkCheckException("Dynamic code is supported: this is not a NativeAOT build.");
 
             listening = Connect(FirebaseApp.DefaultAppName);
-            seeding = Connect("seeder");
+            // Created once per run, inside the try: a host it can't make a URL of fails the run with a reason.
+            using var emulatorWriter = new EmulatorWriter(options.Host, options.Port);
+            emulator = emulatorWriter;
 
             if (options.Verify)
             {
@@ -484,18 +483,11 @@ internal sealed class BenchmarkRunner(Context context, BenchmarkOptions options,
 
     // IBenchmarkPlatform: the shared phases drive these.
 
-    public async Task SeedBatchAsync(string collection, int start, int count)
-    {
-        CollectionReference reference = Seeding.Collection(collection);
-        WriteBatch batch = Seeding.Batch();
-        for (int index = start; index < start + count; index++)
-            _ = batch.Set(reference.Document(BenchmarkPlan.DocumentId(index)), SeedData.Document(Seeding, index));
-        await WriteAsync(batch.Commit(), $"Seeding {collection}").ConfigureAwait(false);
-    }
+    public Task SeedBatchAsync(string collection, int start, int count) =>
+        Emulator.SeedBatchAsync(collection, start, count);
 
-    public Task SeedEveryKindAsync(string collection, string documentId) => WriteAsync(
-        Seeding.Collection(collection).Document(documentId).Set(SeedData.EveryKind(Seeding)),
-        $"Seeding {collection}/{documentId}");
+    public Task SeedEveryKindAsync(string collection, string documentId) =>
+        Emulator.SeedEveryKindAsync(collection, documentId);
 
     // The collection and document references are released once the listen is registered, and disposing the
     // registration removes the listener and, in peered mode, then disposes the sampler, so none of their GREFs is left
@@ -516,50 +508,8 @@ internal sealed class BenchmarkRunner(Context context, BenchmarkOptions options,
         return (registration, sampler.Samples, () => sampler.Latest);
     }
 
-    public Func<Task> PrepareUpdate(string collection, string documentId, long version)
-    {
-        // The GREF count is process-wide, so the seeder's peers are disposed as soon as the write completes: left for
-        // the GC, they would pile up between settles and be counted as listener cost. Each is a new Java object (not
-        // Long.valueOf, whose cached instances can share a peer with the listener's own values). The write runs once.
-        CollectionReference parent = Seeding.Collection(collection);
-        DocumentReference target = parent.Document(documentId);
-#pragma warning disable CA1422 // Long(long) is deprecated in Java in favour of valueOf, whose cache is the problem here.
-        var value = new Java.Lang.Long(version);
-#pragma warning restore CA1422
-        var updatedAt = new Java.Lang.String("updatedAt");
-        // Built here, not in the write: the phases start the write→callback timer between the two.
-        Firebase.Timestamp now = Firebase.Timestamp.Now();
-        return async () =>
-        {
-            try
-            {
-                using global::Android.Gms.Tasks.Task write = target.Update("version", value, updatedAt, now);
-                await WriteAsync(write, $"The update of {collection}/{documentId} to version {version}").ConfigureAwait(false);
-            }
-            finally
-            {
-                target.Dispose();
-                parent.Dispose();
-                value.Dispose();
-                updatedAt.Dispose();
-                now.Dispose();
-            }
-        };
-    }
-
-    private async Task WriteAsync(global::Android.Gms.Tasks.Task write, string what)
-    {
-        try
-        {
-            await write.AsTask().WaitAsync(WriteTimeout).ConfigureAwait(false);
-        }
-        catch (TimeoutException exception)
-        {
-            throw new TimeoutException(
-                $"{what} was not acknowledged within {WriteTimeout.TotalSeconds:0}s; is the Firestore emulator reachable at "
-                + $"{options.Host}:{options.Port}?", exception);
-        }
-    }
+    public Func<Task> PrepareUpdate(string collection, string documentId, long version) =>
+        Emulator.PrepareUpdate(collection, documentId, version);
 
     public async Task SettleAsync(string phase, int size, string point)
     {

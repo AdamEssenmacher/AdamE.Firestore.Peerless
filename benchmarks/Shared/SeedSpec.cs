@@ -2,8 +2,8 @@ namespace AdamE.Firestore.Peerless.Benchmarks;
 
 /// <summary>
 /// The seeded documents, as plain .NET values (<see cref="PlainModel"/>), so every platform writes exactly the same
-/// data and can check what it reads back against it. Each platform's SeedData turns these values into its binding's
-/// native objects.
+/// data and can check what it reads back against it. <see cref="EmulatorWriter"/> writes them through the emulator's
+/// REST API.
 /// </summary>
 internal static class SeedSpec
 {

@@ -128,7 +128,8 @@ converted in full on both sides, including one caused by a single-document updat
 wall time, main-thread CPU time, managed allocations, GC count and pause time, and JNI global references. It also
 records settled reference counts after forced GCs. Peerless mode also splits the time between the Java side (encoding)
 and the .NET side (decoding). Each run first checks that both paths produce identical values on a collection that uses
-every value kind.
+every value kind. Both apps seed and update documents through the emulator's REST API, with .NET's own HTTP stack, so
+the writes create no Java or Objective-C objects and the process-wide counts hold only what listening costs.
 
 Requirements: .NET SDK 11.0.100 with the `android` workload, Android NDK r28 (Android NativeAOT needs it to link), a
 JDK, the Firebase CLI, and an arm64 Android emulator (`Peerless_Bench_API36`, adb serial `emulator-5650`; how to

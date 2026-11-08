@@ -362,7 +362,10 @@ internal static class ReceiverTests
             error => throw new TestFailure($"onError: {error}"),
             observer);
 
-        receiver.OnTimedFrame(frame, frame.Length, 11, 22, 33, 44);
+        // As the shim sends it in byte-array delivery: a Java byte[], which the receiver copies and then releases.
+        var javaFrame = new Java.Lang.Object(JNIEnv.NewArray(frame), JniHandleOwnership.TransferLocalRef);
+        receiver.OnTimedFrame(javaFrame, frame.Length, 11, 22, 33, 44);
+        Check.That(javaFrame.Handle == IntPtr.Zero, "the receiver kept the Java frame's reference");
 
         Check.That(snapshots.Count == 1, $"{snapshots.Count} snapshots");
         Check.That(arrivedFirst, "onSnapshot ran before the arrival was observed");
