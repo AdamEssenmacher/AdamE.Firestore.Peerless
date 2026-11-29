@@ -29,7 +29,7 @@ Initial rows are medians of only two samples per mode. Every published run passe
 
 On the .NET 10 emulator, with the REST writer, peered initial snapshots ran 106-115 collections at 100 documents
 (3 in the November 3 runs). Four alternating runs on an emulator on .NET 11
-([REST, seeder, seeder, REST](android-net11-emulator/); 1-minute load 14-24) gave:
+([REST, seeder, seeder, REST](android-net11-emulator/); 1-minute load 16-24) gave:
 
 | peered | REST writer | in-process seeder |
 |---|---:|---:|
