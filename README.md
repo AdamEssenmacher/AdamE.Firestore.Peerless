@@ -166,8 +166,8 @@ The shim is a static xcframework with no copy of Firestore in it: its Firestore 
 against the `FirebaseFirestoreInternal` and `FirebaseCore` frameworks that `AdamE.Firebase.iOS.CloudFirestore` already
 embeds. `src/AdamE.Firestore.Peerless.iOS` builds it with `ios/build-shim.sh` (Xcode needed) and packages it into the
 assembly's `.resources.zip`, as a binding NuGet does. It is compiled against Firebase iOS 12.18.0, and `Listen` refuses
-a different Firebase major version at run time. The device (`ios-arm64`) slice is built but has only been linked, not
-run: every run so far was on the simulator. The listener's contract (threads, removal, errors, lifetime) matches
+a different Firebase major version at run time. The device (`ios-arm64`) slice has run the benchmark on one
+iPhone ([findings](results/FINDINGS-devices.md)). The listener's contract (threads, removal, errors, lifetime) matches
 Android's and is in `PeerlessListener`'s docs.
 
 ## Benchmarks (iOS)

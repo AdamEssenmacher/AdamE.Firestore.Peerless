@@ -1,5 +1,7 @@
 # Android: peered vs Peerless under NativeAOT
 
+> Newer results, on phones and .NET 11: [../FINDINGS-devices.md](../FINDINGS-devices.md).
+
 Date: 2026-11-03. Six runs, back to back on one emulator, alternating modes: peered → peerless-direct → peerless-bytes,
 twice. Full generated tables: [COMPARISON.md](COMPARISON.md). Per-run data is in the run directories next to this
 file. The step-1 baseline is [../android-peered/FINDINGS.md](../android-peered/FINDINGS.md).
