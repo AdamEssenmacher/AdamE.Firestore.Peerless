@@ -167,7 +167,12 @@ for ((i = 0; i < 20; i++)); do adb -s "$serial" shell pidof "$package" >/dev/nul
 adb -s "$serial" logcat -c
 activity="$(adb -s "$serial" shell cmd package resolve-activity --brief "$package" | tail -1 | tr -d '\r')"
 load_before="$(uptime)"
-adb -s "$serial" shell am start -W -n "$activity" --es mode "$mode" --es host "$app_host" --ei port "$port" "$@"
+# --activity-clear-task: Android may relaunch the app by itself right after the force-stop above (SystemUI did, on a
+# Pixel with Android 17). A plain launch would then only bring that task to the front, without creating an activity
+# or delivering this intent, so the run would never see these extras. Clearing the task makes the launch create a
+# fresh activity from this intent.
+adb -s "$serial" shell am start -W --activity-clear-task -n "$activity" --es mode "$mode" --es host "$app_host" \
+  --ei port "$port" "$@"
 
 echo "Waiting for the run to finish…"
 deadline=$((SECONDS + 1800))
