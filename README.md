@@ -128,7 +128,8 @@ converted in full on both sides, including one caused by a single-document updat
 wall time, main-thread CPU time, managed allocations, GC count and pause time, and JNI global references. It also
 records settled reference counts after forced GCs. Peerless mode also splits the time between the Java side (encoding)
 and the .NET side (decoding). Each run first checks that both paths produce identical values on a collection that uses
-every value kind.
+every value kind. Both apps seed and update documents through the emulator's REST API, with .NET's own HTTP stack, so
+the writes create no Java or Objective-C objects and the process-wide counts hold only what listening costs.
 
 Requirements: .NET SDK 11.0.100 with the `android` workload, Android NDK r28 (Android NativeAOT needs it to link), a
 JDK, the Firebase CLI, and an arm64 Android emulator (`Peerless_Bench_API36`, adb serial `emulator-5650`; how to
@@ -137,7 +138,14 @@ create it is at the top of `scripts/run-android-benchmark.sh`).
 ```bash
 firebase emulators:start --only firestore --project demo-peerless     # Firestore on 8181, hub 4501 (see firebase.json)
 FIRESTORE_PORT=8181 scripts/run-android-benchmark.sh emulator-5650 peered   # or peerless-direct / peerless-bytes
-scripts/compare-android.py results/android/COMPARISON.md results/android/*/
+scripts/compare-android.py results/android/COMPARISON.md results/android/20261103-*-r[12]   # the published emulator runs
+```
+
+The comparison pools every run it is given by mode, so never mix phone and emulator runs. The phone tables come from:
+
+```bash
+scripts/compare-android.py results/android/COMPARISON-devices.md results/android/*-device-r*
+scripts/compare-ios.py results/ios/COMPARISON-devices.md results/ios/*-device-r*
 ```
 
 Findings: [step 1, peered baseline](results/android-peered/FINDINGS.md) and
@@ -165,8 +173,8 @@ The shim is a static xcframework with no copy of Firestore in it: its Firestore 
 against the `FirebaseFirestoreInternal` and `FirebaseCore` frameworks that `AdamE.Firebase.iOS.CloudFirestore` already
 embeds. `src/AdamE.Firestore.Peerless.iOS` builds it with `ios/build-shim.sh` (Xcode needed) and packages it into the
 assembly's `.resources.zip`, as a binding NuGet does. It is compiled against Firebase iOS 12.18.0, and `Listen` refuses
-a different Firebase major version at run time. The device (`ios-arm64`) slice is built but has only been linked, not
-run: every run so far was on the simulator. The listener's contract (threads, removal, errors, lifetime) matches
+a different Firebase major version at run time. The device (`ios-arm64`) slice has run the benchmark on one
+iPhone ([findings](results/FINDINGS-devices.md)). The listener's contract (threads, removal, errors, lifetime) matches
 Android's and is in `PeerlessListener`'s docs.
 
 ## Benchmarks (iOS)

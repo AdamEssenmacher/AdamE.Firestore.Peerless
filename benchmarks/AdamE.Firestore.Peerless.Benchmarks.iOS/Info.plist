@@ -33,6 +33,9 @@
 			</array>
 		</dict>
 	</dict>
+	<!-- On a device the app reaches the Firestore emulator on the Mac over Wi-Fi (scripts/run-ios-device-benchmark.sh). -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Reaches the Firestore emulator on your Mac to run the benchmark.</string>
 	<!-- The Firestore emulator on the Mac is plain HTTP. -->
 	<key>NSAppTransportSecurity</key>
 	<dict>

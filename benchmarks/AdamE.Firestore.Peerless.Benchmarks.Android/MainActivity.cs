@@ -22,10 +22,32 @@ public sealed class MainActivity : Activity
         SetContentView(text);
         statusView = ownView = text;
 
+        StartRun(Intent);
+    }
+
+    // The script's launch can also arrive here: when Android has already started the app itself (SystemUI relaunched it
+    // the moment the script force-stopped it, on a Pixel with Android 17), the launch goes to that activity as a new
+    // intent instead of creating one.
+    protected override void OnNewIntent(global::Android.Content.Intent? intent)
+    {
+        base.OnNewIntent(intent);
+        Intent = intent;
+        StartRun(intent);
+    }
+
+    // Only a launch from the run script starts a run: it always passes "mode". Any other start (SystemUI's relaunch, the
+    // launcher) would otherwise take the process's one run with no extras, and so the defaults (the emulator's
+    // 10.0.2.2), and the script's own launch would be ignored.
+    private void StartRun(global::Android.Content.Intent? intent)
+    {
         if (run is not null)
             return;
+        if (intent?.HasExtra("mode") != true)
+        {
+            Status("Waiting for a launch from scripts/run-android-benchmark.sh.");
+            return;
+        }
 
-        global::Android.Content.Intent? intent = Intent;
         global::Android.Content.Context context = ApplicationContext ?? this;
         run = Task.Run(async () =>
         {

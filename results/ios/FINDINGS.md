@@ -1,5 +1,7 @@
 # Step 4 findings: iOS peered baseline under NativeAOT
 
+> Newer results, on phones and .NET 11: [../FINDINGS-devices.md](../FINDINGS-devices.md).
+
 Date: 2026-11-03. Two runs, back to back on one simulator: [`20261103-150923-peered-r1`](20261103-150923-peered-r1/summary.md)
 and [`20261103-151049-peered-r2`](20261103-151049-peered-r2/summary.md). The tables below are medians over both. The
 Android counterpart is [../android-peered/FINDINGS.md](../android-peered/FINDINGS.md) (step 1).

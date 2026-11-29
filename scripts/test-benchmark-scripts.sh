@@ -110,7 +110,13 @@ if [ "${1:-}" = "-s" ]; then shift 2; fi
 cmd="$1"; shift
 case "$cmd" in
   install) ;;
-  pull) cp "$FAKE_RUN/${1##*/}" "$2" ;;
+  # The run file records the emulator the app was launched with, as the real app's does.
+  pull)
+    if [[ "$1" == *-run.txt ]] && [ -f "$state/host" ]; then
+      sed "s/^emulator: .*/emulator: $(cat "$state/host")/" "$FAKE_RUN/${1##*/}" > "$2"
+    else
+      cp "$FAKE_RUN/${1##*/}" "$2"
+    fi ;;
   reverse)
     case "$1" in
       --list) cat "$state/reverse" 2>/dev/null || true ;;
@@ -153,7 +159,15 @@ case "$cmd" in
       "settings put global hidden_api_policy "*) echo "${!#}" > "$state/policy" ;;
       "settings delete global hidden_api_policy") echo null > "$state/policy" ;;
       "cmd package resolve-activity"*) echo "com.adame.firestore.peerless.benchmarks/.MainActivity" ;;
-      *) ;; # am force-stop, rm -f, am start, pidof
+      "am start"*)
+        # Remembers --es host and --ei port, for the run file pull hands back.
+        args=("$@"); host="" port=""
+        for ((i = 0; i < ${#args[@]}; i++)); do
+          [ "${args[$i]}" = "host" ] && host="${args[$((i + 1))]}"
+          [ "${args[$i]}" = "port" ] && port="${args[$((i + 1))]}"
+        done
+        echo "$host:$port" > "$state/host" ;;
+      *) ;; # am force-stop, rm -f, pidof
     esac ;;
   *) echo "fake adb: unexpected $cmd" >&2; exit 1 ;;
 esac
@@ -215,6 +229,10 @@ contains "device: main restored to 1536K" "logcat -b main -G 1536K" "$calls"
 lacks "device: system not resized" "-b system -G" "$calls"
 contains "device: system warning" "system buffer as 2M, rounded down, and its exact size is unknown; it won't be enlarged, so its entries may be cut off." "$err"
 contains "device: port reversed" "reverse tcp:8181 tcp:8181" "$calls"
+# Each run gets a fresh process (an app left running would ignore the launch), launched at the reversed address.
+contains "device: app stopped before launch" "shell am force-stop com.adame.firestore.peerless.benchmarks" "$calls"
+contains "device: launched at the reversed address" "--es host 127.0.0.1 --ei port 8181" "$calls"
+contains "device: launch clears the task" "am start -W --activity-clear-task" "$calls"
 contains "device: port forward removed" "reverse --remove tcp:8181" "$calls"
 lacks "device: logcat complete" "logcat may be incomplete" "$host"
 

@@ -87,9 +87,12 @@ internal sealed class FrameReceiver : Java.Lang.Object, IFrameSink
             newBuffer.Dispose();
     }
 
-    public void OnFrame(byte[]? frame, int length) => Deliver(frame, length, arrival: null);
+    // In byte-array delivery the frame is a Java byte[], passed as an object so the binding doesn't copy it on entry;
+    // DeliverInGate copies it into managed memory after the observer's arrival probe, then drops its reference.
+    public void OnFrame(Java.Lang.Object? frame, int length) => Deliver(frame, length, arrival: null);
 
-    public void OnTimedFrame(byte[]? frame, int length, long startNanos, long startCpuNanos, long encodeNanos, long encodeCpuNanos) =>
+    public void OnTimedFrame(
+        Java.Lang.Object? frame, int length, long startNanos, long startCpuNanos, long encodeNanos, long encodeCpuNanos) =>
         Deliver(frame, length, new FrameArrival(startNanos, startCpuNanos, encodeNanos, encodeCpuNanos, length, Stopwatch.GetTimestamp()));
 
     // Negative codes are the shim's own: it could not encode a snapshot (for example, one over 2 GB).
@@ -124,13 +127,19 @@ internal sealed class FrameReceiver : Java.Lang.Object, IFrameSink
     }
 
     // The state goes through the gate by value and the lambda is static, so a frame allocates no closure or delegate.
-    private void Deliver(byte[]? frame, int length, FrameArrival? arrival) => gate.Run(
-        new PendingFrame(this, frame, length, arrival),
-        static pending => pending.Receiver.DeliverInGate(pending.Frame, pending.Length, pending.Arrival));
+    // A frame the gate turns away still has its Java array's reference dropped.
+    private void Deliver(Java.Lang.Object? frame, int length, FrameArrival? arrival)
+    {
+        if (!gate.Run(
+                new PendingFrame(this, frame, length, arrival),
+                static pending => pending.Receiver.DeliverInGate(pending.Frame, pending.Length, pending.Arrival)))
+            frame?.Dispose();
+    }
 
-    private readonly record struct PendingFrame(FrameReceiver Receiver, byte[]? Frame, int Length, FrameArrival? Arrival);
+    private readonly record struct PendingFrame(
+        FrameReceiver Receiver, Java.Lang.Object? Frame, int Length, FrameArrival? Arrival);
 
-    private void DeliverInGate(byte[]? frame, int length, FrameArrival? arrival)
+    private void DeliverInGate(Java.Lang.Object? frame, int length, FrameArrival? arrival)
     {
         if (arrival is { } timing)
             observer?.Arrived(timing);
@@ -153,13 +162,26 @@ internal sealed class FrameReceiver : Java.Lang.Object, IFrameSink
         observer?.Completed();
     }
 
-    private unsafe FirestoreSnapshot Decode(byte[]? frame, int length)
+    private unsafe FirestoreSnapshot Decode(Java.Lang.Object? frame, int length)
     {
         if (frame is not null)
         {
-            if (length < 0 || length > frame.Length)
-                throw new PeerlessFormatException($"The shim delivered a {frame.Length}-byte array for a {length}-byte frame.", 0);
-            return decode(frame.AsSpan(0, length));
+            // One array of the frame's size and one bulk copy (GetByteArrayRegion): JNIEnv.GetArray<byte> allocates
+            // dozens of bytes per element under NativeAOT.
+            byte[] bytes;
+            try
+            {
+                bytes = new byte[JNIEnv.GetArrayLength(frame.Handle)];
+                JNIEnv.CopyArray(frame.Handle, bytes);
+            }
+            finally
+            {
+                frame.Dispose();
+            }
+
+            if (length < 0 || length > bytes.Length)
+                throw new PeerlessFormatException($"The shim delivered a {bytes.Length}-byte array for a {length}-byte frame.", 0);
+            return decode(bytes.AsSpan(0, length));
         }
 
         if (address == 0 || length < 0 || length > capacity)

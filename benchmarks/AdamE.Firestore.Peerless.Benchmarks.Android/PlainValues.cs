@@ -30,14 +30,20 @@ internal static class PlainValues
     public static PlainDocument Document(DocumentSnapshot snapshot) =>
         new(snapshot.Reference.Path, Fields(snapshot.Data));
 
-    // The binding returns the top-level map as a JavaDictionary, whose enumerator walks keySet() and calls get() per
-    // key. Reading it as the java.util.Map it wraps gives the same single entrySet() walk as nested maps.
-    private static Dictionary<string, object?> Fields(IDictionary<string, Java.Lang.Object>? data) => data switch
+    // The binding returns the top-level map as a JavaDictionary; its enumerator walks keySet() and calls get() per
+    // key, as an ordinary app's foreach does, and as every published peered run measured. (Round six routed it
+    // through Map's entrySet() walk instead, which no run ever measured: on this toolchain each entry comes back as a
+    // plain Java.Lang.Object, so the walk threw, and with JavaCast it crashed the process at 500+ documents.)
+    private static Dictionary<string, object?> Fields(IDictionary<string, Java.Lang.Object>? data)
     {
-        null => [],
-        Java.Lang.Object map => Map(global::Android.Runtime.Extensions.JavaCast<Java.Util.IMap>(map)),
-        _ => throw new NotSupportedException($"Unexpected document data {data.GetType().Name}."),
-    };
+        if (data is null)
+            return [];
+
+        var fields = new Dictionary<string, object?>(data.Count, StringComparer.Ordinal);
+        foreach (KeyValuePair<string, Java.Lang.Object> pair in data)
+            fields[pair.Key] = From(pair.Value);
+        return fields;
+    }
 
     // The binding hands a nested list or map over either as a Java collection or as its own .NET wrapper of one, and
     // a wrapper's items as .NET primitives, so both shapes are read.
@@ -77,11 +83,29 @@ internal static class PlainValues
     // One walk over entrySet(), as an app written for speed would do it: each entry yields its key and value, with no
     // second lookup per key. (Step 1's first runs used keySet() plus a get() per key, which cost a Java string and a
     // hash lookup per entry; results/android-peered/FINDINGS.md says which numbers predate the change.)
+    // The set's enumerator hands each java.util.HashMap$Node over as a plain Java.Lang.Object (the binding has no
+    // type for it), so a C# cast to IMapEntry throws InvalidCastException; JavaCast wraps it in the interface's invoker,
+    // as an app has to. That makes a second peer, with its own global reference, for every entry; the plain one is
+    // disposed at once. Only a java.util.Map value reaches this (the binding hands Firestore's nested maps over as
+    // .NET dictionaries, read by From's IDictionary branch), so it is off the measured path.
     private static Dictionary<string, object?> Map(Java.Util.IMap map)
     {
         var entries = new Dictionary<string, object?>(map.Size(), StringComparer.Ordinal);
-        foreach (Java.Util.IMapEntry entry in map.EntrySet())
+        foreach (Java.Lang.Object item in map.EntrySet())
+        {
+            Java.Util.IMapEntry entry;
+            if (item is Java.Util.IMapEntry typed)
+            {
+                entry = typed;
+            }
+            else
+            {
+                entry = global::Android.Runtime.Extensions.JavaCast<Java.Util.IMapEntry>(item);
+                item.Dispose();
+            }
+
             entries[entry.Key?.ToString() ?? throw new InvalidOperationException("A Firestore map has a null key.")] = From(entry.Value);
+        }
 
         return entries;
     }

@@ -14,10 +14,16 @@ namespace AdamE.Firestore.Peerless.Benchmarks;
 /// renamed the accessor would throw <see cref="MissingFieldException"/> on first use rather than miscount.
 /// Two counts: <see cref="Count"/> is the table's entries. A collected peer's entry is removed only when
 /// NSObject_Disposer drains on the main queue (or at once on explicit Dispose), so on the main queue the count is the
-/// native retains held, not live managed peers, and its delta over a callback misses peers disposed within it. <see cref="Created"/> is the table's private <c>_version</c>, which .NET's
-/// <c>Dictionary</c> increments on every insertion of a new key and never on removal or overwrite (since .NET Core
-/// 3.0), and the runtime inserts a key exactly once per registered peer, so its delta is every peer created,
-/// whatever was collected meanwhile.
+/// native retains held, not live managed peers, and its delta over a callback misses peers disposed within it.
+/// <see cref="Created"/> is the table's private <c>_version</c>, which .NET's <c>Dictionary</c> increments when it
+/// inserts a key that is absent, and not on removal or on overwriting an existing key. Its delta is every peer created,
+/// whatever was collected meanwhile, because <c>RegisterNSObject</c> removes any entry already held for the pointer
+/// (such as a collected peer's, not yet drained) before inserting the new peer's, so a re-registered pointer is a
+/// fresh insert too (issue #29; <see cref="CalibrateReregistration"/> checks it at run time). One corner is missed in
+/// 27.1: deferred registration of a managed-allocated user subclass (<c>onlyIfNeeded</c>) skips a pointer that still
+/// has a stale entry, leaving that peer out of the table altogether. It needs a new native object at a dead one's
+/// address before the dead one's entry is drained, and the benchmark creates no such subclasses on its measured paths;
+/// dotnet/macios#26478 fixed it upstream. The <c>Handle</c> setter re-registering a peer counts it again.
 /// </remarks>
 internal static class PeerCensus
 {
@@ -98,5 +104,46 @@ internal static class PeerCensus
         foreach (NSObject peer in peers)
             peer.Dispose();
         return (liveDelta, Count - live - liveDelta, createdDelta, Created - created - createdDelta);
+    }
+
+    /// <summary>
+    /// Checks that re-registering a pointer whose entry is stale counts a new peer (issue #29): keeps a native object
+    /// alive with an extra retain, lets its managed peer be collected, then wraps the pointer again. Run on the main
+    /// queue, where NSObject_Disposer drains, so the stale entry is still in the table when the pointer comes back.
+    /// Returns the created-count and live-count deltas of the re-wrap (should be +1 and +0), or null if the peer wasn't
+    /// collected, in which case nothing was checked.
+    /// </summary>
+    public static (int Created, int Live)? CalibrateReregistration()
+    {
+        (nint handle, WeakReference peer) = RetainedPeer();
+        for (int attempt = 0; attempt < 3 && peer.IsAlive; attempt++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        if (peer.IsAlive)
+        {
+            ObjCRuntime.Runtime.GetNSObject(handle)?.DangerousRelease(); // the live peer; undo the extra retain
+            return null;
+        }
+
+        int live = Count;
+        int created = Created;
+        NSObject again = ObjCRuntime.Runtime.GetNSObject(handle)
+            ?? throw new InvalidOperationException("The retained native object has no peer.");
+        (int Created, int Live) deltas = (Created - created, Count - live);
+        again.DangerousRelease(); // the extra retain RetainedPeer took
+        again.Dispose();
+        return deltas;
+    }
+
+    // Its own frame, so no local keeps the peer reachable while the caller collects.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (nint Handle, WeakReference Peer) RetainedPeer()
+    {
+        var peer = new NSObject();
+        peer.DangerousRetain();
+        return (peer.Handle, new WeakReference(peer));
     }
 }
