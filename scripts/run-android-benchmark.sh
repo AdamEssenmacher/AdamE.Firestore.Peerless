@@ -159,6 +159,11 @@ done
 # log_buffers[0] is main; it is under 16M both when it was skipped above and when its -G failed.
 main_not_enlarged=0
 if [ "${log_resized[0]}" != "1" ] && [ "${log_big[0]}" != "1" ]; then main_not_enlarged=1; fi
+# A fresh process for every run: the app starts one run per process (MainActivity's static task), and `install -r` of an
+# unchanged APK doesn't always stop it, so a process left from an earlier run would ignore this launch, or read an
+# older intent, and its late lines would end this run's wait.
+adb -s "$serial" shell am force-stop "$package"
+for ((i = 0; i < 20; i++)); do adb -s "$serial" shell pidof "$package" >/dev/null || break; sleep 0.5; done
 adb -s "$serial" logcat -c
 activity="$(adb -s "$serial" shell cmd package resolve-activity --brief "$package" | tail -1 | tr -d '\r')"
 load_before="$(uptime)"
@@ -195,6 +200,7 @@ if [[ "$outcome" != "done" ]]; then
   exit 1
 fi
 # Completed, NativeAOT, verify passed (unless ALLOW_NO_VERIFY=1): scripts/lib/benchmark-checks.sh, shared with iOS.
-check_run_file "$out/$mode-run.txt" "identical" "launched with --ez verify false?"
+# Against the emulator address this launch passed, too: a run that read another intent used another host.
+check_run_file "$out/$mode-run.txt" "identical" "launched with --ez verify false?" "$app_host:$port"
 # Only a finished, passing run is summarized; a summarizer error still fails the script.
 python3 -I "$root/scripts/summarize-benchmark.py" "$out" >/dev/null
