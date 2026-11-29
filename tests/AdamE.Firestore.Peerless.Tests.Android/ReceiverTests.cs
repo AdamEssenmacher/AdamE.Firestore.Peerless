@@ -36,6 +36,8 @@ internal static class ReceiverTests
         new("stop before delivery keeps a dropped Firestore error's cause", StopBeforeDeliveryKeepsFirestoreCause),
         new("stop before attach keeps a dropped OutOfMemoryError cause", StopBeforeAttachKeepsOutOfMemoryCause),
         new("timed frame reports its arrival before onSnapshot", TimedFrameReportsArrival),
+        new("a frame after Stop is dropped and its Java array released", FrameAfterStopIsReleased),
+        new("a frame with a bad length fails the listener and its Java array is released", BadLengthFrameIsReleased),
     ];
 
     private const int PermissionDenied = (int)FirestoreErrorCode.PermissionDenied;
@@ -363,7 +365,7 @@ internal static class ReceiverTests
             observer);
 
         // As the shim sends it in byte-array delivery: a Java byte[], which the receiver copies and then releases.
-        var javaFrame = new Java.Lang.Object(JNIEnv.NewArray(frame), JniHandleOwnership.TransferLocalRef);
+        Java.Lang.Object javaFrame = NewJavaFrame(frame);
         receiver.OnTimedFrame(javaFrame, frame.Length, 11, 22, 33, 44);
         Check.That(javaFrame.Handle == IntPtr.Zero, "the receiver kept the Java frame's reference");
 
@@ -377,6 +379,39 @@ internal static class ReceiverTests
         receiver.Stop();
         return Task.CompletedTask;
     }
+
+    // The gate turns the frame away, so Deliver itself has to release it.
+    private static Task FrameAfterStopIsReleased()
+    {
+        FrameReceiver receiver = NewReceiver(static error => throw new TestFailure($"onError: {error}"));
+        receiver.Stop();
+        Java.Lang.Object javaFrame = NewJavaFrame(ReadFixture("document-scalars.bin"));
+        receiver.OnFrame(javaFrame, 1);
+        Check.That(javaFrame.Handle == IntPtr.Zero, "the receiver kept the Java frame's reference");
+        return Task.CompletedTask;
+    }
+
+    // Both ways a length can be wrong, each on its own listener, since the first failure stops one.
+    private static Task BadLengthFrameIsReleased()
+    {
+        byte[] frame = ReadFixture("document-scalars.bin");
+        foreach (int length in (int[])[-1, frame.Length + 1])
+        {
+            var errors = new List<Exception>();
+            FrameReceiver receiver = NewReceiver(errors.Add);
+            receiver.Attach(new FakeRegistration());
+            Java.Lang.Object javaFrame = NewJavaFrame(frame);
+            receiver.OnFrame(javaFrame, length);
+            Check.That(errors is [PeerlessFormatException], $"length {length}: errors {string.Join("; ", errors)}");
+            Check.That(javaFrame.Handle == IntPtr.Zero, $"length {length}: the Java frame's reference was kept");
+            receiver.Stop();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private static Java.Lang.Object NewJavaFrame(byte[] frame) =>
+        new(JNIEnv.NewArray(frame), JniHandleOwnership.TransferLocalRef);
 
     private static FrameReceiver NewReceiver(Action<Exception> onError) => new(
         static bytes => SnapshotDecoder.DecodeDocument(bytes),

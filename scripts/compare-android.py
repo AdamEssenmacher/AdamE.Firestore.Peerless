@@ -26,6 +26,34 @@ if not runs:
     sys.exit("No run folders (with a *-samples.csv) given.")
 
 
+# Two published runs count the byte-array copy but predate the run file's "byteArrayCopy: counted" line.
+COUNTED_BEFORE_NOTE = {
+    "20261129-171808-peerless-bytes-device-r1",
+    "20261129-172356-peerless-bytes-device-r2",
+}
+
+
+def counts_copy(run):
+    """Whether a peerless-bytes run's allocation includes the managed copy of each frame (issue #27)."""
+    run_file = run / "peerless-bytes-run.txt"
+    lines = run_file.read_text().splitlines() if run_file.exists() else []
+    return "byteArrayCopy: counted" in lines or run.resolve().name in COUNTED_BEFORE_NOTE
+
+
+def bytes_caption():
+    counted = {counts_copy(run) for run in runs if mode_of(run) == "peerless-bytes"}
+    if not counted:
+        return ""
+    if counted == {True}:
+        return (" The peerless-bytes column includes the managed copy of each frame's byte[]: the receiver makes it "
+                "after the sampler's first probe (issue #27).")
+    if counted == {False}:
+        return (" The peerless-bytes column also leaves out the managed copy of each frame's byte[], which the JNI "
+                "stub makes before the sampler's first probe (issue #27).")
+    return (" The peerless-bytes column mixes runs that include the managed copy of each frame's byte[] with runs "
+            "that leave it out (issue #27), so don't read it as either.")
+
+
 samples = defaultdict(list)  # (mode, phase, size, kind) -> rows
 settled = defaultdict(list)  # (mode, phase, size, point) -> gref
 art = defaultdict(list)      # (mode, phase, size, point) -> ART global refs
@@ -109,8 +137,7 @@ table("Main-thread CPU per snapshot (ms)", "thread_cpu_us", 1000, 2,
       "Thread CPU time on the callback (main) thread over the same span; for Peerless this includes Java encoding.")
 table("Managed allocation per snapshot (KB)", "alloc_bytes", 1024, 0,
       ".NET allocations on the callback thread. Java-side allocations (getData() maps, the frame buffer) aren't counted in either mode."
-      + (" The peerless-bytes column includes the managed copy of each frame's byte[]: the receiver makes it after "
-         "the sampler's first probe (issue #27)." if "peerless-bytes" in present else ""))
+      + bytes_caption())
 table("JNI global references at peak during a snapshot (absolute)", "gref_peak", 1, 0,
       "The highest .NET-side count seen during the callback (sampled per document in peered mode): what an app sees, "
       "since an app never forces the settles this benchmark does. The .NET counter leaves out ~435 java.lang.Class "

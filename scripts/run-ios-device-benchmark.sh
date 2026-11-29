@@ -68,19 +68,30 @@ curl -sf -X DELETE "http://$host:$port/emulator/v1/projects/demo-peerless/databa
 mkdir -p "$out"
 pulled="$(mktemp -d)"
 trap 'rm -rf "$pulled"' EXIT
-# Empties a result file the last run left on the phone, so its PEERLESS_DONE line can't end this run's wait.
-blank() {
-  : >"$pulled/empty"
+# Empties the result files the last run left on the phone, so its PEERLESS_DONE line and results can't pass for this
+# run's. Only files that exist: on a first run there are none. Any failure ends the script, since an old file left in
+# place could be published as this run's.
+existing="$(xcrun devicectl device info files --device "$device" --domain-type appDataContainer \
+  --domain-identifier "$bundle" --subdirectory Library/Caches)" \
+  || { echo "Could not list the app's files on the phone, so the last run's can't be ruled out." >&2; exit 1; }
+: >"$pulled/empty"
+for name in "$mode-console.txt" "$mode-run.txt" "$mode-samples.csv" "$mode-settled.csv"; do
+  grep -qF "peerless/$name" <<<"$existing" || continue
   xcrun devicectl device copy to --device "$device" --domain-type appDataContainer --domain-identifier "$bundle" \
-    --source "$pulled/empty" --destination "Library/Caches/peerless/$1" >/dev/null 2>&1 || true
-}
-for name in "$mode-console.txt" "$mode-run.txt" "$mode-samples.csv" "$mode-settled.csv"; do blank "$name"; done
+    --source "$pulled/empty" --destination "Library/Caches/peerless/$name" >/dev/null \
+    || { echo "Could not empty the last run's $name on the phone." >&2; exit 1; }
+done
 # Copies one of the app's result files from the phone; fails quietly if it doesn't exist yet.
 pull() {
   xcrun devicectl device copy from --device "$device" --domain-type appDataContainer --domain-identifier "$bundle" \
     --source "Library/Caches/peerless/$1" --destination "$pulled/$1" >/dev/null 2>&1
 }
-running() { xcrun devicectl device info processes --device "$device" 2>/dev/null | grep -q "/$executable.app/"; }
+# The output is captured, not piped: under pipefail, grep -q closing the pipe early would read as "not running".
+running() {
+  local processes
+  processes="$(xcrun devicectl device info processes --device "$device" 2>/dev/null)" || return 1
+  grep -qF "/$executable.app/" <<<"$processes"
+}
 
 load_before="$(uptime)"
 # "--" ends devicectl's own options, so the app's (-host and the rest) reach the app.
@@ -90,11 +101,13 @@ xcrun devicectl device process launch --device "$device" --terminate-existing "$
 echo "Waiting for the run to finish…"
 deadline=$((SECONDS + 3600))
 outcome="timeout"
+misses=0 # checks in a row that didn't see the app: one can be a failed devicectl query rather than a dead app
 sleep 10
 while ((SECONDS < deadline)); do
   # PEERLESS_DONE is the app's last line, logged after the run file is complete.
   if pull "$mode-console.txt" && grep -q "PEERLESS_DONE" "$pulled/$mode-console.txt"; then outcome="done"; break; fi
-  if ! running; then
+  if running; then misses=0; else misses=$((misses + 1)); fi
+  if ((misses >= 3)); then
     sleep 5 # the app may have logged its last line just before exiting
     if pull "$mode-console.txt" && grep -q "PEERLESS_DONE" "$pulled/$mode-console.txt"; then outcome="done"; else outcome="process-died"; fi
     break
@@ -106,9 +119,11 @@ for name in "$mode-samples.csv" "$mode-settled.csv" "$mode-run.txt"; do
   pull "$name" && cp "$pulled/$name" "$out/$name" || echo "missing: $name"
 done
 pull "$mode-console.txt" && cp "$pulled/$mode-console.txt" "$out/ios-console.txt" || echo "missing: console"
-details="$(xcrun devicectl device info details --device "$device" 2>/dev/null)"
+# Only a description: a failed query must not cost the run its host.txt and checks.
+details="$(xcrun devicectl device info details --device "$device" 2>/dev/null || true)"
 model="$(sed -n 's/.*Marketing Name: //p' <<<"$details" | head -1) ($(sed -n 's/.*Product Type: //p' <<<"$details" | head -1))"
 os="$(sed -n 's/.*OS Version: //p' <<<"$details" | head -1)"
+[[ -n "$os" ]] || { model="unknown"; os="unknown"; }
 { echo "outcome: $outcome"; echo "device: $model, iOS $os"; echo "emulator: $host:$port (over Wi-Fi)";
   echo "build args: ${BUILD_ARGS:-none}"; echo "host load before: $load_before"; echo "host load after: $(uptime)"; } | tee -a "$out/host.txt"
 echo "results: $out"

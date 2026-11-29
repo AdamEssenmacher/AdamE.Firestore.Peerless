@@ -138,7 +138,14 @@ create it is at the top of `scripts/run-android-benchmark.sh`).
 ```bash
 firebase emulators:start --only firestore --project demo-peerless     # Firestore on 8181, hub 4501 (see firebase.json)
 FIRESTORE_PORT=8181 scripts/run-android-benchmark.sh emulator-5650 peered   # or peerless-direct / peerless-bytes
-scripts/compare-android.py results/android/COMPARISON.md results/android/*/
+scripts/compare-android.py results/android/COMPARISON.md results/android/20261103-*-r[12]   # the published emulator runs
+```
+
+The comparison pools every run it is given by mode, so never mix phone and emulator runs. The phone tables come from:
+
+```bash
+scripts/compare-android.py results/android/COMPARISON-devices.md results/android/*-device-r*
+scripts/compare-ios.py results/ios/COMPARISON-devices.md results/ios/*-device-r*
 ```
 
 Findings: [step 1, peered baseline](results/android-peered/FINDINGS.md) and

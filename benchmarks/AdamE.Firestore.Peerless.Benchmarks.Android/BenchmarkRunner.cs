@@ -103,6 +103,7 @@ internal sealed class BenchmarkRunner(Context context, BenchmarkOptions options,
         writer.Note("runtime", System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription);
         writer.Note("nativeAot", (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported).ToString());
         writer.Note("device", $"{(global::Android.OS.Build.Model)} API {((int)global::Android.OS.Build.VERSION.SdkInt)} {(global::Android.OS.Build.SupportedAbis?.FirstOrDefault())}");
+        writer.Note("byteArrayCopy", "counted"); // the bytes samples include the managed copy (compare-android.py)
         writer.Note("sizes", string.Join(',', options.Plan.Sizes));
         writer.Note("updatesPerSize", options.Plan.UpdatesPerSize.ToString(CultureInfo.InvariantCulture));
         writer.Note("singleUpdates", options.Plan.SingleDocumentUpdates.ToString(CultureInfo.InvariantCulture));
