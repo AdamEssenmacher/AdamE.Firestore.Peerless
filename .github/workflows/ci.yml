@@ -142,12 +142,21 @@ jobs:
 
   ios:
     name: iOS shim, library and benchmark
-    # A single-job rerun can reuse an earlier approval. Check the current requester again.
+    # A failed-job retry can reuse approval without rerunning reject-mini. Fail unauthorized
+    # retries on GitHub before checkout so the original failure cannot turn into a skip.
     needs: approve-mini
-    if: ${{ !cancelled() && (!inputs.mac_mini || (needs.approve-mini.result == 'success' && github.triggering_actor == github.repository_owner)) }}
-    runs-on: ${{ inputs.mac_mini && 'peerless-mini' || 'xcode-27' }}
+    if: &apple-enabled ${{ !cancelled() && (!inputs.mac_mini || needs.approve-mini.result == 'success') }}
+    runs-on: &apple-runner >-
+      ${{ inputs.mac_mini && (github.triggering_actor == github.repository_owner &&
+          'peerless-mini' || 'ubuntu-latest') || 'xcode-27' }}
     timeout-minutes: ${{ inputs.mac_mini && 60 || 360 }}
     steps:
+      - &check-mini-retry
+        name: Reject unauthorized Mac mini retry
+        if: inputs.mac_mini && github.triggering_actor != github.repository_owner
+        run: |
+          echo "::error::Only the repository owner can retry Mac mini jobs."
+          exit 1
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -226,10 +235,11 @@ jobs:
   macos-pack:
     name: macOS NuGet dependencies and restore conflicts
     needs: approve-mini
-    if: ${{ !cancelled() && (!inputs.mac_mini || (needs.approve-mini.result == 'success' && github.triggering_actor == github.repository_owner)) }}
-    runs-on: ${{ inputs.mac_mini && 'peerless-mini' || 'xcode-27' }}
+    if: *apple-enabled
+    runs-on: *apple-runner
     timeout-minutes: ${{ inputs.mac_mini && 60 || 360 }}
     steps:
+      - *check-mini-retry
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
