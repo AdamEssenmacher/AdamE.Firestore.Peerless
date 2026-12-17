@@ -92,7 +92,7 @@ check "run has no passing verify check (launched with -verify NO? set ALLOW_NO_V
   "$(run_file "outcome: completed" "nativeAot: True" "emulator: 127.0.0.1:8181")" \
   "read back as written" "launched with -verify NO?" 127.0.0.1:8181
 
-for ids in "" "launchId: current\nlaunchId: stale"; do
+for ids in "" "launchId: stale" "launchId: current\nlaunchId: stale"; do
   check "run has a missing, duplicate or mismatched launchId (expected current)" \
     "$(run_file "outcome: completed" "nativeAot: True" "verify: identical" "$(printf '%b' "$ids")")" identical "x" "" current
 done
@@ -117,6 +117,10 @@ case "$cmd" in
   install) ;;
   # The run file records the emulator the app was launched with, as the real app's does.
   pull)
+    if [ "${1##*/}" = "${FAKE_FAILED_PULL:-}" ]; then
+      echo partial > "$2"
+      exit 1
+    fi
     if [[ "$1" == *-run.txt ]] && [ -f "$state/host" ]; then
       sed "s/^emulator: .*/emulator: $(cat "$state/host")/" "$FAKE_RUN/${1##*/}" > "$2"
       echo "launchId: ${FAKE_LAUNCH_ID:-$(cat "$state/launchId")}" >> "$2"
@@ -152,6 +156,8 @@ case "$cmd" in
         *[Kk]) bytes=$((${set_to%?} * 1024)) ;; *[Mm]) bytes=$((${set_to%?} * 1048576)) ;; *) bytes="$set_to" ;;
       esac
       echo "$bytes" > "$state/size.$buffer"
+    elif [ "$dump" = "1" ] && [ "${FAKE_START_FAILURE:-0}" = 1 ]; then
+      if [ -z "$tag" ]; then echo "E ActivityTaskManager: launch rejected"; fi
     elif [ "$dump" = "1" ] && [ "$tag" = "PeerlessBench" ]; then
       echo "11-06 12:00:00.000  1234  1234 I PeerlessBench: PEERLESS_DONE completed"
     elif [ "$dump" = "1" ]; then
@@ -197,8 +203,10 @@ scenario() {
   echo 0 > "$state/policy"
   shift 6
   local status=0
+  local -a launch=("$root/scripts/run-android-benchmark.sh" "$serial" peerless-direct)
+  if [ "$name" = extras ]; then launch+=(--es sizes 10 --es label "two words"); fi
   env PATH="$bin:$PATH" FAKE_STATE="$state" FAKE_RUN="$sample_run" RESULTS_DIR="$state/results" "$@" \
-    "$root/scripts/run-android-benchmark.sh" "$serial" peerless-direct > "$state/stdout" 2> "$state/stderr" || status=$?
+    "${launch[@]}" > "$state/stdout" 2> "$state/stderr" || status=$?
   expect "$name: exit status" "${expected_status:-0}" "$status"
   err="$(cat "$state/stderr")"; calls="$(cat "$state/calls")"
   host="$(cat "$state"/results/*/host.txt 2>/dev/null || true)"
@@ -225,12 +233,24 @@ contains "emulator: crash warning" "crash buffer as 1M, rounded down, and its ex
 lacks "emulator: logcat complete" "logcat may be incomplete" "$host"
 
 contains "emulator: launch identity" "launchId: $(cat "$state/launchId")" "$host"
+expect "no extras" "extras:" "$(cat "$state"/results/*/launch.txt)"
+scenario extras emulator-5650 262144 262144 262144 ""
+expect "escaped extras on one line" 'extras: --es sizes 10 --es label two\ words' "$(cat "$state"/results/*/launch.txt)"
+for suffix in samples.csv settled.csv run.txt; do
+  expected_status=1 scenario "partial-$suffix" emulator-5650 262144 262144 262144 "" FAKE_FAILED_PULL="peerless-direct-$suffix"
+  contains "failed transfer recorded" "failed to pull: peerless-direct-$suffix" "$host"
+  for file in samples.csv settled.csv run.txt; do
+    [ -s "$(echo "$state"/results/*/pending/peerless-direct-"$file")" ] || fail "missing pending $file after failed $suffix"
+  done
+  if compgen -G "$state/results/*/peerless-direct-*" >/dev/null; then fail "published partial run after failed $suffix"; fi
+done
 expected_status=1 scenario stale emulator-5650 262144 262144 262144 "" FAKE_LAUNCH_ID=old ALLOW_NO_VERIFY=1
 contains "stale intent rejected" "mismatched launchId" "$err"
 contains "stale file retained" "launchId: old" "$(cat "$state"/results/*/pending/peerless-direct-run.txt)"
 if compgen -G "$state/results/*/*-samples.csv" >/dev/null; then fail "stale run visible to compare-android"; fi
 expected_status=1 scenario launch-failed emulator-5650 262144 262144 262144 "" FAKE_START_FAILURE=1
 contains "start failure retained" "start failed" "$(cat "$state"/results/*/launch.txt)"
+contains "system startup error retained" "ActivityTaskManager: launch rejected" "$(cat "$state"/results/*/logcat.txt)"
 contains "start failure outcome" "outcome: launch-failed" "$host"
 
 # The same on Android 9's "256Kb" format, with main already 16M (nothing to do, and not reported incomplete).

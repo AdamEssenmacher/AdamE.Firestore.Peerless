@@ -183,13 +183,17 @@ echo "results: $out"
   echo "mode: $mode"
   echo "emulator: $app_host:$port"
 } > "$out/host.txt"
-printf 'extras: %q\n' "$@" > "$out/launch.txt"
+{
+  printf 'extras:'
+  if [ "$#" -gt 0 ]; then printf ' %q' "$@"; fi
+  printf '\n'
+} > "$out/launch.txt"
 # Keep evidence even when am start itself fails. Never summarize a rejected launch.
 if ! adb -s "$serial" shell am start -W --activity-clear-task -n "$activity" --es mode "$mode" --es host "$app_host" \
   --ei port "$port" --es launchId "$launch_id" "$@" >> "$out/launch.txt" 2>&1; then
   cat "$out/launch.txt" >&2
   echo "outcome: launch-failed" >> "$out/host.txt"
-  adb -s "$serial" logcat -d -s PeerlessBench > "$out/logcat.txt" || true
+  adb -s "$serial" logcat -d > "$out/logcat.txt" || true
   exit 1
 fi
 cat "$out/launch.txt"
@@ -205,8 +209,12 @@ while ((SECONDS < deadline)); do
   sleep 5
 done
 
+pull_failed=0
 for name in "$mode-samples.csv" "$mode-settled.csv" "$mode-run.txt"; do
-  adb -s "$serial" pull "$files/$name" "$out/pending/$name" >/dev/null 2>&1 || echo "missing: $name"
+  if ! adb -s "$serial" pull "$files/$name" "$out/pending/$name" >/dev/null 2>&1; then
+    echo "failed to pull: $name" | tee -a "$out/host.txt" >&2
+    pull_failed=1
+  fi
 done
 adb -s "$serial" logcat -d > "$out/logcat.txt"
 {
@@ -222,6 +230,7 @@ if [[ "$outcome" != "done" ]]; then
   [ -z "$failure" ] || echo "run failed: $failure" >&2
   exit 1
 fi
+if [ "$pull_failed" = 1 ]; then exit 1; fi
 # Completed, NativeAOT, verify passed (unless ALLOW_NO_VERIFY=1): scripts/lib/benchmark-checks.sh, shared with iOS.
 # Against the emulator address this launch passed, too: a run that read another intent used another host.
 check_run_file "$out/pending/$mode-run.txt" "identical" "launched with --ez verify false?" "$app_host:$port" "$launch_id"
