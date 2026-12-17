@@ -59,6 +59,7 @@ def check_ios(root, payload, assembly, scratch):
             require(set(architectures) == expected, f"wrong architectures in {identifier}")
             for arch in architectures:
                 symbols = subprocess.check_output(["xcrun", "nm", "-gU", "-arch", arch, library], text=True)
+                require("_obsolete_marker" not in symbols.split(), f"removed object in {identifier}/{arch}")
                 for entry in entries:
                     require(f"_{entry}" in symbols.split(), f"{identifier}/{arch} missing {entry}")
 
@@ -68,13 +69,17 @@ def validate(root, archive, package, version):
     require(metadata.findtext("{*}id") == package and metadata.findtext("{*}version") == version,
             f"wrong package identity for {package}")
     platform = package.split(".")[-1]
-    framework = {"Android": "net11.0-android37.0", "iOS": "net11.0-ios27.2",
-                 "Peerless": "net11.0"}.get(platform)
-    if framework is None:
-        return
+    tfm = "net11.0" if platform == "Peerless" else f"net11.0-{platform.lower()}"
+    # Workloads add the platform version to the package's TFM folder.
+    suffix = "" if platform == "Peerless" else r"(?:[0-9]+(?:\.[0-9]+)*)?"
+    folders = {name.split("/")[1] for name in archive.namelist() if name.startswith("lib/")}
+    require(len(folders) == 1 and re.fullmatch(re.escape(tfm) + suffix, next(iter(folders))),
+            f"expected one lib/{tfm} folder for {package}, found {sorted(folders)}")
+    framework = folders.pop()
     prefix = f"lib/{framework}/"
     assembly = archive.read(prefix + package + ".dll")
-    require(assembly.startswith(b"MZ"), "invalid assembly")
+    built = root / "src" / package / "bin/Release" / tfm / f"{package}.dll"
+    require(assembly == built.read_bytes(), f"wrong managed assembly in {package}")
     with tempfile.TemporaryDirectory() as directory:
         if platform == "Android":
             check_android(root, archive.read(prefix + AAR.name), assembly, Path(directory))

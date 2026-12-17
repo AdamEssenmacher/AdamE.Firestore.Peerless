@@ -34,6 +34,10 @@ def check_repack(root, platform, package, feed):
         suffix = ".aar"
     else:
         output = root / "src" / package / "bin/Release/net11.0-ios"
+        removed = root / "ios/build/obj/iphonesimulator-arm64/Removed.o"
+        subprocess.run(["xcrun", "--sdk", "iphonesimulator", "clang", "-target",
+                        "arm64-apple-ios15.0-simulator", "-x", "c", "-c", "-", "-o", removed],
+                       input="void obsolete_marker(void) {}", text=True, check=True)
         stale = [root / XC / "ios-arm64/libPeerlessShim.a", output / f"{package}.resources.zip"]
         suffix = ".resources.zip"
     for path in stale:
@@ -48,6 +52,18 @@ def check_repack(root, platform, package, feed):
     if skipped.returncode == 0 or "must rebuild the native shim" not in skipped.stdout:
         sys.exit(f"Expected --no-build to fail for {package}: {skipped.stdout}")
     pack(root, package, feed)
+
+    # GeneratePackageOnBuild suppresses NuGet's Build dependency. A direct
+    # Pack must fail before deleting the binding archive. A real Build must work.
+    args = [f"src/{package}", "-c", "Release", "--no-restore", f"-p:Version={VERSION}",
+            "-p:GeneratePackageOnBuild=true", f"-p:PackageOutputPath={feed / 'build-triggered'}"]
+    direct = subprocess.run(["dotnet", "pack", *args], cwd=root, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True)
+    if direct.returncode == 0 or "Use dotnet build with GeneratePackageOnBuild" not in direct.stdout:
+        sys.exit(f"Expected direct GeneratePackageOnBuild pack to fail: {direct.stdout}")
+    subprocess.run(["dotnet", "build", *args], cwd=root, check=True)
+    with ZipFile(feed / "build-triggered" / f"{package}.{VERSION}.nupkg") as built:
+        validate(root, built, package, VERSION)
 
     with ZipFile(feed / f"{package}.{VERSION}.nupkg") as archive:
         for defect in ("missing native asset", "version drift"):
@@ -73,6 +89,27 @@ def check(root, platform, feed):
     package = f"{CORE}.{platform}"
     pack(root, CORE, feed)
     pack(root, package, feed)
+    # Keep the correct file name and package manifest but substitute a real
+    # assembly from a different project.
+    with ZipFile(feed / f"{CORE}.{VERSION}.nupkg") as core:
+        swapped = BytesIO()
+        with ZipFile(swapped, "w") as output:
+            for name in core.namelist():
+                data = core.read(name)
+                if name.endswith(".dll"):
+                    data = (root / "src" / package / "bin/Release" / f"net11.0-{platform.lower()}"
+                            / f"{package}.dll").read_bytes()
+                output.writestr(name, data)
+        with ZipFile(swapped) as candidate:
+            try:
+                validate(root, candidate, CORE, VERSION)
+            except ValueError as error:
+                if "wrong managed assembly" not in str(error):
+                    raise
+                print(f"Rejected swapped DLL in {CORE}")
+            else:
+                sys.exit("Accepted swapped core DLL")
+
     if platform in ("Android", "iOS"):
         check_repack(root, platform, package, feed)
 
@@ -136,10 +173,13 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         # Confine stale artifacts to an isolated checkout even if a test is interrupted.
         root = Path(directory) / "sources"
-        paths = subprocess.check_output(["git", "ls-files", "-z", "--", "src", "android", "ios",
+        paths = subprocess.check_output(["git", "ls-files", "-z", "--cached", "--others",
+                                         "--exclude-standard", "--", "src", "android", "ios",
                                          "macos", "Package.swift", "Directory.*.props", "global.json"],
                                         cwd=ROOT, text=True)
         for path in paths.rstrip("\0").split("\0"):
+            if not (ROOT / path).is_file():
+                continue
             (root / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / path, root / path)
         check(root, sys.argv[1], Path(directory) / "feed")
