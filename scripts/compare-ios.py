@@ -13,7 +13,10 @@ sys.path.append(str(Path(__file__).resolve().parent))  # python3 -I leaves scrip
 from settle_points import kind_of, last_settled, settle_points
 
 out = Path(sys.argv[1])
-runs = [Path(arg) for arg in sys.argv[2:]]
+# The documented globs also match rejected launches whose samples remain under pending/.
+runs = [run for run in map(Path, sys.argv[2:]) if any(run.glob("*-samples.csv"))]
+if not runs:
+    sys.exit("No run folders (with a *-samples.csv) given.")
 MODES = ["peered", "peerless"]
 
 

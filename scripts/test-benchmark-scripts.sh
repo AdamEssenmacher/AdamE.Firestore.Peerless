@@ -306,6 +306,36 @@ lacks "device-unknown: main not resized" "-b main -G" "$calls"
 contains "device-unknown: main warning" "its entries, including the long ART dumps, may be cut off." "$err"
 contains "device-unknown: logcat incomplete" "logcat may be incomplete (the main buffer was not enlarged)" "$host"
 
+# Both iOS launch tools fail silently. Their callers must already have recorded the target.
+cat > "$bin/xcrun" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  "simctl get_app_container "*) echo "$FAKE_CONTAINER" ;;
+  "simctl getenv "*SIMULATOR_MODEL_IDENTIFIER) echo iPhone18,3 ;;
+  "simctl getenv "*SIMULATOR_RUNTIME_VERSION) echo 27.2 ;;
+  "devicectl device info details "*) printf '%s\n' 'Name: private-name' 'UDID: private-id' 'Marketing Name: iPhone 17' 'Product Type: iPhone18,3' 'OS Version: 27.2' ;;
+  "simctl launch "*|"devicectl device process launch "*) exit 1 ;;
+  "simctl bootstatus "*|"simctl terminate "*|"simctl install "*|"devicectl device install "*|"devicectl device info files "*) ;;
+  *) exit 2 ;;
+esac
+EOF
+chmod +x "$bin/xcrun"
+for target in simulator device; do
+  runner=run-ios-benchmark.sh
+  if [ "$target" = device ]; then runner=run-ios-device-benchmark.sh; fi
+  state="$work/ios-$target"
+  status=0
+  env PATH="$bin:$PATH" FAKE_CONTAINER="$state/container" RESULTS_DIR="$state/results" \
+    LAN_HOST=127.0.0.1 CODESIGN_KEY=fake CODESIGN_PROVISION=fake \
+    "$root/scripts/$runner" private-id peerless > "$work/$target.log" 2>&1 || status=$?
+  expect "$target rejected launch" 1 "$status"
+  host="$(cat "$state"/results/*/host.txt)"
+  contains "$target launch failure" "outcome: launch-failed" "$host"
+  contains "$target model" "iPhone18,3" "$host"
+  contains "$target OS" "iOS 27.2" "$host"
+  lacks "$target private identifiers" "private-" "$host"
+done
+
 # --- the Python summarizers and comparisons still run (and find scripts/settle_points.py under python3 -I) ---------
 mkdir -p "$work/py/android" "$work/py/ios"
 cp -R "$sample_run" "$root/results/android/20261103-143548-peered-r1" "$work/py/android/"
@@ -316,6 +346,17 @@ for script in summarize-ios-benchmark.py:"$work/py/ios/20261103-155704-peerless-
   # shellcheck disable=SC2086 # the arguments are space-separated paths without spaces
   python3 -I "$root/scripts/${script%%:*}" ${script#*:} > /dev/null || fail "${script%%:*} failed"
 done
+pending="$work/py/ios/rejected-peerless-r2"
+mkdir -p "$pending/pending"
+cp "$work/py/ios/20261103-155704-peerless-r1/peerless-samples.csv" "$pending/pending/"
+python3 -I "$root/scripts/compare-ios.py" "$work/mixed.md" "$work/py/ios/"*-peerless-r* > /dev/null
+contains "count accepted runs only" "from 1 runs." "$(cat "$work/mixed.md")"
+lacks "omit pending run" "rejected-peerless-r2" "$(cat "$work/mixed.md")"
+status=0
+error="$(python3 -I "$root/scripts/compare-ios.py" "$work/empty.md" "$pending" 2>&1)" || status=$?
+expect "all pending status" 1 "$status"
+expect "all pending error" "No run folders (with a *-samples.csv) given." "$error"
+[ ! -e "$work/empty.md" ] || fail "all pending produced a report"
 [ ! -d "$root/scripts/__pycache__" ] || fail "a script left scripts/__pycache__ behind"
 
 if [ "$failures" -gt 0 ]; then echo "$failures check(s) failed" >&2; exit 1; fi

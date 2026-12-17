@@ -70,6 +70,12 @@ curl -sf -X DELETE "http://$host:$port/emulator/v1/projects/demo-peerless/databa
 
 mkdir -p "$out/pending"
 record_ios_launch "$@"
+# Best effort before launch. Keep personal identifiers and the user-chosen name out of host.txt.
+details="$(xcrun devicectl device info details --device "$device" 2>/dev/null || true)"
+model="$(sed -n 's/.*Marketing Name: //p' <<<"$details" | sed -n '1p')"
+product="$(sed -n 's/.*Product Type: //p' <<<"$details" | sed -n '1p')"
+os="$(sed -n 's/.*OS Version: //p' <<<"$details" | sed -n '1p')"
+echo "device: ${model:-unknown} (${product:-unknown}), iOS ${os:-unknown}" >> "$out/host.txt"
 pulled="$(mktemp -d)"
 trap 'rm -rf "$pulled"' EXIT
 # Empties the result files the last run left on the phone, so its PEERLESS_DONE line and results can't pass for this
@@ -125,12 +131,7 @@ for name in "$mode-samples.csv" "$mode-settled.csv" "$mode-run.txt"; do
 done
 pull native-race.txt && cp "$pulled/native-race.txt" "$out/native-race.txt" || true
 pull "$mode-console.txt" && cp "$pulled/$mode-console.txt" "$out/ios-console.txt" || echo "missing: console"
-# Only a description: a failed query must not cost the run its host.txt and checks.
-details="$(xcrun devicectl device info details --device "$device" 2>/dev/null || true)"
-model="$(sed -n 's/.*Marketing Name: //p' <<<"$details" | head -1) ($(sed -n 's/.*Product Type: //p' <<<"$details" | head -1))"
-os="$(sed -n 's/.*OS Version: //p' <<<"$details" | head -1)"
-[[ -n "$os" ]] || { model="unknown"; os="unknown"; }
-{ echo "outcome: $outcome"; echo "device: $model, iOS $os"; echo "emulator: $host:$port (over Wi-Fi)";
+{ echo "outcome: $outcome";
   echo "build args: ${BUILD_ARGS:-none}"; echo "host load before: $load_before"; echo "host load after: $(uptime)"; } | tee -a "$out/host.txt"
 
 [[ "$outcome" == "done" ]] || { echo "run did not finish: $outcome" >&2; exit 1; }

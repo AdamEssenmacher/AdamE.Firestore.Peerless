@@ -67,6 +67,10 @@ curl -sf -X DELETE "http://$host:$port/emulator/v1/projects/demo-peerless/databa
 
 mkdir -p "$out/pending"
 record_ios_launch "$@"
+# Keep host.txt shareable. Neither the UDID nor a user-chosen simulator name belongs in it.
+model="$(xcrun simctl getenv "$udid" SIMULATOR_MODEL_IDENTIFIER 2>/dev/null || true)"
+os="$(xcrun simctl getenv "$udid" SIMULATOR_RUNTIME_VERSION 2>/dev/null || true)"
+echo "simulator: ${model:-unknown}, iOS ${os:-unknown}" >> "$out/host.txt"
 files="$container/Library/Caches/peerless"
 load_before="$(uptime)"
 # -runFiles names the files this script watches, so even a failure to parse the other arguments (-mode included)
@@ -91,7 +95,7 @@ done
 cp "$files/native-race.txt" "$out/native-race.txt" 2>/dev/null || true
 cp "$files/$mode-console.txt" "$out/ios-console.txt" 2>/dev/null || echo "missing: console"
 xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
-{ echo "outcome: $outcome"; echo "simulator: $(xcrun simctl list devices | grep "$udid" | sed 's/^ *//')";
+{ echo "outcome: $outcome";
   echo "build args: ${BUILD_ARGS:-none}"; echo "host load before: $load_before"; echo "host load after: $(uptime)"; } | tee -a "$out/host.txt"
 
 # The run only counts if it finished, as NativeAOT, with its own checks (calibration, verify) passed.
