@@ -18,11 +18,12 @@ public sealed class MainActivity : Activity
             return;
 
         string token = Intent?.GetStringExtra("run") ?? "none";
+        bool compatibility = Intent?.GetBooleanExtra("compat", false) == true;
         run = Task.Run(async () =>
         {
             try
             {
-                await TestRunner.RunAsync(ReceiverTests.All, token).ConfigureAwait(false);
+                await TestRunner.RunAsync(compatibility ? MetadataTests.All : ReceiverTests.All, token).ConfigureAwait(false);
             }
             catch (Exception exception)
             {

@@ -3,7 +3,7 @@ using Android.Util;
 namespace AdamE.Firestore.Peerless.Tests.Android;
 
 /// <summary>One named test. Synchronous tests return a completed task.</summary>
-internal sealed record TestCase(string Name, Func<Task> Run);
+internal sealed record TestCase(string Name, Func<Task> Run, int TimeoutSeconds = 10);
 
 /// <summary>Thrown by <see cref="Check.That"/>; its message is the failure detail.</summary>
 internal sealed class TestFailure(string message) : Exception(message);
@@ -26,8 +26,6 @@ internal static class TestRunner
 {
     /// <summary>The logcat tag every runner line goes to.</summary>
     public const string Tag = "PeerlessTests";
-
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
     // logd truncates an entry near 4 KB; a stack trace is cut well before that so the line stays whole.
     private const int MaxLine = 3000;
@@ -75,8 +73,8 @@ internal static class TestRunner
         {
             // Task.Run, so a test that blocks synchronously can't hold up the timeout either.
             Task task = Task.Run(test.Run);
-            if (await Task.WhenAny(task, Task.Delay(Timeout)).ConfigureAwait(false) != task)
-                return ($"timed out after {Timeout.TotalSeconds:0}s", true);
+            if (await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(test.TimeoutSeconds))).ConfigureAwait(false) != task)
+                return ($"timed out after {test.TimeoutSeconds}s", true);
             await task.ConfigureAwait(false);
             return (null, false);
         }
