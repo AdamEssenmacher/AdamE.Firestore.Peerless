@@ -173,6 +173,7 @@ case "$cmd" in
       "cmd package resolve-activity"*) echo "com.adame.firestore.peerless.benchmarks/.MainActivity" ;;
       "am start"*)
         if [ "${FAKE_START_FAILURE:-0}" = 1 ]; then echo "start failed" >&2; exit 1; fi
+        if [ -n "${FAKE_START_MESSAGE:-}" ]; then echo "$FAKE_START_MESSAGE"; exit 0; fi
         # Remembers --es host and --ei port, for the run file pull hands back.
         args=("$@"); host="" port=""
         for ((i = 0; i < ${#args[@]}; i++)); do
@@ -252,6 +253,25 @@ expected_status=1 scenario launch-failed emulator-5650 262144 262144 262144 "" F
 contains "start failure retained" "start failed" "$(cat "$state"/results/*/launch.txt)"
 contains "system startup error retained" "ActivityTaskManager: launch rejected" "$(cat "$state"/results/*/logcat.txt)"
 contains "start failure outcome" "outcome: launch-failed" "$host"
+
+for kind in error warning; do
+  message="Error: unable to resolve Intent"
+  if [ "$kind" = warning ]; then message="Warning: Activity not started, task brought to front"; fi
+  expected_status=1 scenario "$kind" emulator-5650 262144 262144 262144 "" FAKE_START_MESSAGE="$message"
+  contains "zero-exit $kind outcome" "outcome: launch-failed" "$host"
+  contains "zero-exit $kind evidence" "$message" "$(cat "$state"/results/*/launch.txt)"
+  lacks "zero-exit $kind skips wait" "logcat -d -s PeerlessBench" "$calls"
+done
+project=/tmp/project
+benchmark_build_options android android-arm64 --ez traceRace true
+expect "android tracing" "-p:PeerlessDiagnostics=true" "${benchmark_args[0]}"
+contains "isolated android build" "/obj/diagnostic/" "$benchmark_bin"
+benchmark_build_options android android-arm64 --ez traceRace false --es label traceRace
+expect "android ordinary" "-p:PeerlessDiagnostics=false" "${benchmark_args[0]}"
+benchmark_build_options ios iossimulator-arm64 -traceRace YES
+contains "isolated simulator build" "/obj/diagnostic/" "$benchmark_bin"
+benchmark_build_options ios ios-arm64 -traceRace NO
+expect "ios ordinary" "$project/bin/Release/net11.0-ios/ios-arm64" "$benchmark_bin"
 
 # The same on Android 9's "256Kb" format, with main already 16M (nothing to do, and not reported incomplete).
 scenario legacy emulator-5650 16777216 262144 65536 "" FAKE_LEGACY=1

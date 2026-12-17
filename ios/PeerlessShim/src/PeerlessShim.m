@@ -81,6 +81,9 @@ const char *adame_peerless_runtime_firestore_version(void) {
     adame_peerless_release_callback _deferredRelease; // removal from inside a callback: released when it returns
     BOOL _releaseDeferred;
     id<FIRListenerRegistration> _deferredRegistration; // taken out by a removal from inside a callback
+#if ADAME_PEERLESS_DIAGNOSTICS
+    NSString *_race;
+#endif
     BOOL _timed;
 }
 
@@ -114,6 +117,10 @@ static AdamEPeerlessListener *AdamEPeerlessNewListener(void *context, adame_peer
         listener->_writer = nil;
 #endif
     listener->_writer.timesData = timed;
+#if ADAME_PEERLESS_DIAGNOSTICS
+    if (timed)
+        listener->_race = [NSUserDefaults.standardUserDefaults stringForKey:@"peerless.race"];
+#endif
     listener->_timed = timed;
     listener->_context = context;
     listener->_onFrame = onFrame;
@@ -153,9 +160,28 @@ static void AdamEPeerlessAttach(AdamEPeerlessListener *listener, id<FIRListenerR
         [registration remove];
 }
 
+#if ADAME_PEERLESS_DIAGNOSTICS
+// Write before returning to managed code so a stalled encode or callback still leaves evidence.
+static void PLSTrace(AdamEPeerlessListener *listener, const char *stage) {
+    if (!listener->_race) return;
+    NSString *directory = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *path = [directory stringByAppendingPathComponent:@"peerless/native-race.txt"];
+    if (!path) return;
+    FILE *file = fopen(path.fileSystemRepresentation, "a");
+    if (file) {
+        fprintf(file, "%s ns=%llu native %s\n", listener->_race.UTF8String,
+                (unsigned long long)adame_peerless_now_nanos(), stage);
+        fclose(file);
+    }
+}
+#else
+#define PLSTrace(listener, stage) ((void)0)
+#endif
+
 // One Firestore callback. `encode` writes the snapshot into the writer.
 static void AdamEPeerlessHandle(AdamEPeerlessListener *listener, id snapshot, NSError *error,
                                 void (^encode)(AdamEPeerlessFrameWriter *writer)) {
+    PLSTrace(listener, "entry");
     pthread_mutex_lock(&listener->_lock);
     if (listener->_stopped) {
         pthread_mutex_unlock(&listener->_lock);
@@ -168,6 +194,7 @@ static void AdamEPeerlessHandle(AdamEPeerlessListener *listener, id snapshot, NS
     atomic_store(&listener->_callbackThread, AdamEPeerlessThisThread());
 
     if (snapshot == nil) {
+        PLSTrace(listener, "sdk-error");
         int32_t code = (int32_t)FIRFirestoreErrorCodeUnknown;
         NSString *message = @"Firestore sent neither a snapshot nor an error.";
         if (error != nil) {
@@ -184,6 +211,7 @@ static void AdamEPeerlessHandle(AdamEPeerlessListener *listener, id snapshot, NS
             // reaching .NET as an empty (malformed) frame.
             if (listener->_writer == nil)
                 [NSException raise:NSMallocException format:@"Peerless could not allocate its frame buffer."];
+            PLSTrace(listener, "encoding");
             encode(listener->_writer);
             if (listener->_writer.length > INT32_MAX)
                 failure = [NSString stringWithFormat:@"The frame is %zu bytes, over the 2 GB limit.", listener->_writer.length];
@@ -193,6 +221,7 @@ static void AdamEPeerlessHandle(AdamEPeerlessListener *listener, id snapshot, NS
         }
 
         if (failure != nil) {
+            PLSTrace(listener, "encode-error");
             removeAfterUnlock = AdamEPeerlessStopLocked(listener);
             listener->_onError(listener->_context, ADAME_PEERLESS_ENCODE_FAILED, failure.UTF8String, (__bridge void *)raised);
         } else {
@@ -208,6 +237,7 @@ static void AdamEPeerlessHandle(AdamEPeerlessListener *listener, id snapshot, NS
                 };
                 timingArg = &timing;
             }
+            PLSTrace(listener, "encoded");
             listener->_onFrame(listener->_context, listener->_writer.bytes, listener->_writer.length, timingArg);
             // Only now: .NET reads the bytes during the call, and a shrink frees them.
             [listener->_writer shrinkIfIdle];

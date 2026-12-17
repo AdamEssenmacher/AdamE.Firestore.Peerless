@@ -39,22 +39,34 @@ public final class PeerlessListeners {
     public static ListenerRegistration listen(@NonNull Query query, @NonNull FrameSink sink, int delivery,
                                               boolean timed, boolean includeMetadataChanges) {
         Encoder encoder = new Encoder(sink, delivery, timed);
+        // The benchmark sets this only around synchronous registration. Capture once, before callbacks can race.
+        String trace = BuildConfig.TRACE_RACE && timed ? System.getProperty("peerless.race") : null;
         MetadataChanges metadata = includeMetadataChanges ? MetadataChanges.INCLUDE : MetadataChanges.EXCLUDE;
         return query.addSnapshotListener(metadata, new EventListener<QuerySnapshot>() {
             @Override
             public void onEvent(@Nullable QuerySnapshot snapshot, @Nullable FirebaseFirestoreException error) {
+                if (BuildConfig.TRACE_RACE && trace != null)
+                    android.util.Log.i("PeerlessBench", trace + " ns=" + System.nanoTime() + " native entry");
                 long start = encoder.timed ? System.nanoTime() : 0;
                 long cpu = encoder.timed ? Debug.threadCpuTimeNanos() : 0;
                 if (snapshot == null) {
+                    if (BuildConfig.TRACE_RACE && trace != null)
+                        android.util.Log.i("PeerlessBench", trace + " ns=" + System.nanoTime() + " native sdk-error");
                     encoder.fail(error);
                     return;
                 }
                 try {
+                    if (BuildConfig.TRACE_RACE && trace != null)
+                        android.util.Log.i("PeerlessBench", trace + " ns=" + System.nanoTime() + " native encoding");
                     encoder.writer.writeQuery(snapshot);
                 } catch (RuntimeException | OutOfMemoryError failure) {
+                    if (BuildConfig.TRACE_RACE && trace != null)
+                        android.util.Log.i("PeerlessBench", trace + " ns=" + System.nanoTime() + " native encode-error");
                     encoder.encodingFailed(failure);
                     return;
                 }
+                if (BuildConfig.TRACE_RACE && trace != null)
+                    android.util.Log.i("PeerlessBench", trace + " ns=" + System.nanoTime() + " native encoded");
                 encoder.deliver(start, cpu);
             }
         });

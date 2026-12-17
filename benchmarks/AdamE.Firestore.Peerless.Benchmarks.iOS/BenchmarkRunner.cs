@@ -21,7 +21,8 @@ internal enum ListenMode
 /// Where the run reaches the Firestore emulator, how it listens and how much it does. Read from the launch arguments,
 /// which NSUserDefaults exposes as keys: <c>-mode peerless -port 8181 -sizes 10,100 -updates 5 -verify NO</c>.
 /// </summary>
-internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, BenchmarkPlan Plan, bool Verify)
+internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, BenchmarkPlan Plan, bool Verify,
+    string LaunchId, bool TraceRace, bool FailRace)
 {
     public string ModeName => Mode == ListenMode.Peered ? "peered" : "peerless";
 
@@ -45,7 +46,10 @@ internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, 
                 BenchmarkPlan.ParseSizes(Text("sizes")) ?? BenchmarkPlan.DefaultSizes,
                 Number("updates", BenchmarkPlan.DefaultUpdatesPerSize),
                 Number("singleUpdates", BenchmarkPlan.DefaultSingleDocumentUpdates)),
-            Flag(Text("verify"), "verify", fallback: true));
+            Flag(Text("verify"), "verify", fallback: true),
+            Text("launchId") ?? "manual",
+            Flag(Text("traceRace"), "traceRace", fallback: false),
+            Flag(Text("failRace"), "failRace", fallback: false));
     }
 
     // NSUserDefaults spellings (YES/NO) and the usual ones; anything else is refused rather than silently ignored.
@@ -108,6 +112,8 @@ internal sealed class BenchmarkRunner(BenchmarkOptions options, Action<string> s
         try
         {
             writer.Note("mode", options.ModeName);
+            writer.Note("launchId", options.LaunchId);
+            writer.Note("traceRace", options.TraceRace.ToString());
             writer.Note("project", BenchmarkPlan.ProjectId);
             writer.Note("emulator", $"{options.Host}:{options.Port}");
             writer.Note("runtime", RuntimeInformation.FrameworkDescription);
@@ -351,6 +357,16 @@ internal sealed class BenchmarkRunner(BenchmarkOptions options, Action<string> s
         }
     }
 
+    private sealed class RaceTrace(string launchId, int listener, Action<string> log) : IFrameObserver
+    {
+        public void Write(string stage) =>
+            log($"race launch={launchId} listener={listener} ns={PeerlessListener.NowNanoseconds()} {stage}");
+
+        public void Arrived(in FrameArrival arrival) => Write($"arrived bytes={arrival.Length}");
+
+        public void Completed() => Write("callback returned");
+    }
+
     /// <summary>
     /// Checks PeerlessListener's removal contract under load, as on Android: disposed from a thread-pool thread while
     /// frames keep arriving, no callback may still be running when Dispose returns, and none may start after it. Every
@@ -375,71 +391,98 @@ internal sealed class BenchmarkRunner(BenchmarkOptions options, Action<string> s
             bool forceMidCallback = iteration % 2 == 0;
             var flowing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            IDisposable registration = PeerlessListener.Listen(
-                query,
-                _ =>
-                {
-                    if (Volatile.Read(ref returned) == 1)
-                        Interlocked.Increment(ref violations); // started after Dispose returned
-                    Volatile.Write(ref inside, 1);
-                    int frame = Interlocked.Increment(ref frames);
-                    if (forceMidCallback && frame >= 2)
+            RaceTrace? trace = options.TraceRace ? new RaceTrace(options.LaunchId, iteration, Log) : null;
+            trace?.Write($"registering midCallback={forceMidCallback}");
+            if (trace is not null)
+                NSUserDefaults.StandardUserDefaults.SetString($"race launch={options.LaunchId} listener={iteration}", "peerless.race");
+            IDisposable registration;
+            try
+            {
+                registration = PeerlessListener.Listen(
+                    query,
+                    _ =>
                     {
-                        started.TrySetResult();
-                        Thread.Sleep(50); // Dispose is called during this sleep and must wait for it
-                    }
-                    else
-                    {
-                        Thread.Sleep(3); // widen the window a disposal can land in
-                    }
+                        if (Volatile.Read(ref returned) == 1)
+                            Interlocked.Increment(ref violations); // started after Dispose returned
+                        Volatile.Write(ref inside, 1);
+                        int frame = Interlocked.Increment(ref frames);
+                        trace?.Write($"delivered frame={frame}");
+                        if (forceMidCallback && frame >= 2)
+                        {
+                            started.TrySetResult();
+                            Thread.Sleep(50); // Dispose is called during this sleep and must wait for it
+                        }
+                        else
+                        {
+                            Thread.Sleep(3); // widen the window a disposal can land in
+                        }
 
-                    if (frame >= 2)
-                        flowing.TrySetResult();
-                    Volatile.Write(ref inside, 0);
-                },
-                error =>
-                {
-                    // Whichever one this round waits on, an error surfaces as itself rather than as a timeout.
-                    flowing.TrySetException(error);
-                    started.TrySetException(error);
-                });
+                        if (frame >= 2)
+                            flowing.TrySetResult();
+                        Volatile.Write(ref inside, 0);
+                    },
+                    error =>
+                    {
+                        trace?.Write($"error={error.GetType().Name}");
+                        // Both, since forced mid-callback rounds wait on started: an error must not become a timeout.
+                        flowing.TrySetException(error);
+                        started.TrySetException(error);
+                    },
+                    observer: trace);
+            }
+            finally
+            {
+                if (trace is not null)
+                    NSUserDefaults.StandardUserDefaults.RemoveObject("peerless.race");
+            }
+            trace?.Write("registered");
 
             using var stop = new CancellationTokenSource();
             Exception? bodyFailure = null;
             Task writes = Task.Run(async () =>
             {
                 for (int write = 0; !stop.IsCancellationRequested; write++)
+                {
                     await PrepareUpdate(collection, BenchmarkPlan.DocumentId(write % 50), write)().ConfigureAwait(false);
+                    if (write == 0)
+                        trace?.Write("first write completed");
+                }
             });
 
             try
             {
                 await (forceMidCallback ? started.Task : flowing.Task).WaitAsync(VerifyTimeout).ConfigureAwait(false);
+                if (trace is not null && options.FailRace)
+                    throw new InvalidOperationException("Injected dispose-race failure after frame delivery.");
                 await Task.Run(() =>
                 {
                     if (Volatile.Read(ref inside) == 1)
                         Interlocked.Increment(ref disposedMidCallback);
+                    trace?.Write("disposing");
                     registration.Dispose();
                     if (Volatile.Read(ref inside) == 1)
                         Interlocked.Increment(ref violations); // still running after Dispose returned
                     Volatile.Write(ref returned, 1);
+                    trace?.Write("disposed");
                 }).ConfigureAwait(false);
 
                 await Task.Delay(300).ConfigureAwait(false); // writes continue: frames for the removed listener must not arrive
             }
             catch (Exception exception)
             {
+                trace?.Write($"failed={exception.GetType().Name} frames={Volatile.Read(ref frames)} writer={writes.Status}");
                 bodyFailure = exception;
                 throw;
             }
             finally
             {
-                // As on Android. A timeout must not leave the listener or the writes running into the checks that follow.
-                // A write fault is observed here (and, as the likely cause, replaces a timeout it led to); the bound keeps
-                // a stalled write from hanging the run. The writes are cancelled first, so a Dispose that throws can't
-                // leave them running. The registration is already disposed unless the round failed first.
+                // A timeout must not leave the listener or the writes running into the checks that follow. A write
+                // fault is observed here (and, as the likely cause, replaces a timeout it led to); the bound keeps a
+                // stalled write from hanging the run. The writes are cancelled first, so a Dispose that throws can't
+                // leave them running.
                 await stop.CancelAsync().ConfigureAwait(false);
                 registration.Dispose();
+                trace?.Write("cleanup disposed");
                 try
                 {
                     await writes.WaitAsync(VerifyTimeout).ConfigureAwait(false);

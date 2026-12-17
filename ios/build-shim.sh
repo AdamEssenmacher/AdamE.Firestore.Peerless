@@ -13,6 +13,11 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 shim="$root/ios/PeerlessShim"
 out="$root/ios/build"
+diagnostic=0
+if [[ "${PEERLESS_DIAGNOSTICS:-}" == true ]]; then
+  diagnostic=1
+  out="$out/diagnostic"
+fi
 version="${1:-$(sed -n 's/.*"AdamE.Firebase.iOS.CloudFirestore" Version="\([^"]*\)".*/\1/p' "$root/Directory.Packages.props")}"
 packages="${NUGET_PACKAGES:-$HOME/.nuget/packages}"
 min_ios=15.0
@@ -46,7 +51,7 @@ compile() { # sdk slice target...
       local object="$dir/$(basename "${source%.m}").o"
       xcrun --sdk "$sdk" clang -c "$source" -o "$object" -target "$target" -isysroot "$sysroot" \
         -fobjc-arc -fobjc-arc-exceptions -fmodules -O2 -g -Wall -Wextra -Werror -Wno-unused-parameter \
-        -DADAME_PEERLESS_FIREBASE_VERSION="\"$version\"" \
+        -DADAME_PEERLESS_DIAGNOSTICS="$diagnostic" -DADAME_PEERLESS_FIREBASE_VERSION="\"$version\"" \
         -I "$shim/include" \
         -F "$headers/FirebaseFirestoreInternal.xcframework/$slice" -F "$headers/FirebaseCore.xcframework/$slice"
       objects+=("$object")

@@ -19,7 +19,7 @@ internal enum ListenMode
 
 /// <summary>Where the run reaches the Firestore emulator, how it listens, and how much it does.</summary>
 internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, BenchmarkPlan Plan, bool Verify,
-    string LaunchId, bool TraceRace)
+    string LaunchId, bool TraceRace, bool FailRace)
 {
     public string ModeName => Mode switch
     {
@@ -45,7 +45,8 @@ internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, 
                 ?? BenchmarkPlan.DefaultSingleDocumentUpdates),
         intent?.GetBooleanExtra("verify", true) ?? true,
         intent?.GetStringExtra("launchId") ?? "manual",
-        intent?.GetBooleanExtra("traceRace", false) ?? false);
+        intent?.GetBooleanExtra("traceRace", false) ?? false,
+        intent?.GetBooleanExtra("failRace", false) ?? false);
 }
 
 /// <summary>
@@ -326,38 +327,49 @@ internal sealed class BenchmarkRunner(Context context, BenchmarkOptions options,
                 var delivery = iteration % 4 < 2 ? FrameDelivery.DirectBuffer : FrameDelivery.ByteArray;
                 RaceTrace? trace = options.TraceRace ? new RaceTrace(options.LaunchId, iteration) : null;
                 trace?.Write($"registering delivery={delivery} midCallback={forceMidCallback}");
-                IDisposable registration = PeerlessListener.Listen(
-                    query,
-                    _ =>
-                    {
-                        if (Volatile.Read(ref returned) == 1)
-                            Interlocked.Increment(ref violations); // started after Dispose returned
-                        Volatile.Write(ref inside, 1);
-                        int frame = Interlocked.Increment(ref frames);
-                        trace?.Write($"delivered frame={frame}");
-                        if (forceMidCallback && frame >= 2)
+                if (trace is not null)
+                    Java.Lang.JavaSystem.SetProperty("peerless.race", $"race launch={options.LaunchId} listener={iteration}");
+                IDisposable registration;
+                try
+                {
+                    registration = PeerlessListener.Listen(
+                        query,
+                        _ =>
                         {
-                            started.TrySetResult();
-                            Thread.Sleep(50); // Dispose is called during this sleep and must wait for it
-                        }
-                        else
-                        {
-                            Thread.Sleep(3); // widen the window a disposal can land in
-                        }
+                            if (Volatile.Read(ref returned) == 1)
+                                Interlocked.Increment(ref violations); // started after Dispose returned
+                            Volatile.Write(ref inside, 1);
+                            int frame = Interlocked.Increment(ref frames);
+                            trace?.Write($"delivered frame={frame}");
+                            if (forceMidCallback && frame >= 2)
+                            {
+                                started.TrySetResult();
+                                Thread.Sleep(50); // Dispose is called during this sleep and must wait for it
+                            }
+                            else
+                            {
+                                Thread.Sleep(3); // widen the window a disposal can land in
+                            }
 
-                        if (frame >= 2)
-                            flowing.TrySetResult();
-                        Volatile.Write(ref inside, 0);
-                    },
-                    error =>
-                    {
-                        trace?.Write($"error={error.GetType().Name}");
-                        // Both, since forced mid-callback rounds wait on started: an error must not become a timeout.
-                        flowing.TrySetException(error);
-                        started.TrySetException(error);
-                    },
-                    delivery,
-                    observer: trace);
+                            if (frame >= 2)
+                                flowing.TrySetResult();
+                            Volatile.Write(ref inside, 0);
+                        },
+                        error =>
+                        {
+                            trace?.Write($"error={error.GetType().Name}");
+                            // Both, since forced mid-callback rounds wait on started: an error must not become a timeout.
+                            flowing.TrySetException(error);
+                            started.TrySetException(error);
+                        },
+                        delivery,
+                        observer: trace);
+                }
+                finally
+                {
+                    if (trace is not null)
+                        Java.Lang.JavaSystem.ClearProperty("peerless.race");
+                }
                 trace?.Write("registered");
 
                 using var stop = new CancellationTokenSource();
@@ -375,6 +387,8 @@ internal sealed class BenchmarkRunner(Context context, BenchmarkOptions options,
                 try
                 {
                     await (forceMidCallback ? started.Task : flowing.Task).WaitAsync(VerifyTimeout).ConfigureAwait(false);
+                    if (trace is not null && options.FailRace)
+                        throw new InvalidOperationException("Injected dispose-race failure after frame delivery.");
                     await Task.Run(() =>
                     {
                         if (Volatile.Read(ref inside) == 1)

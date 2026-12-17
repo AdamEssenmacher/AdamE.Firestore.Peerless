@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the iOS benchmark under NativeAOT for a physical iPhone, runs it there against the Firestore emulator on this
-# Mac, and copies the files it writes into results/ios/<timestamp>-<mode>/ (the app's console stays local, uncommitted).
+# Mac, and copies the files it writes into results/ios/<timestamp>-<launch-id>-<mode>/ (the app's console stays local, uncommitted).
 # The simulator equivalent is scripts/run-ios-benchmark.sh.
 #
 # The phone reaches the emulator over Wi-Fi, so both must be on the same network, and the emulator must listen there.
@@ -20,6 +20,7 @@
 # The app is installed over the previous one (keeping the local-network permission) and the previous run's files on
 # the phone are emptied before the launch. Exits nonzero unless
 # the run completed under NativeAOT with every self-check passing, as scripts/run-ios-benchmark.sh does.
+# Add -traceRace YES to retain per-listener disposal diagnostics. This changes race timing.
 set -euo pipefail
 
 usage="usage: run-ios-device-benchmark.sh <device-udid> [peered|peerless] [launch args, e.g. -sizes 10,100]"
@@ -32,8 +33,8 @@ esac
 shift 2 || shift $# || true
 for arg in "$@"; do
   case "$arg" in
-    -host|-host=*|-port|-port=*|-runFiles|-runFiles=*|-mode|-mode=*)
-      echo "The runner controls -host, -port, -runFiles and -mode; give the mode as the second argument." >&2
+    -launchId|-launchId=*|-host|-host=*|-port|-port=*|-runFiles|-runFiles=*|-mode|-mode=*)
+      echo "The runner controls -launchId, -host, -port, -runFiles and -mode; give the mode as the second argument." >&2
       exit 2
       ;;
   esac
@@ -47,7 +48,8 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 project="$root/benchmarks/AdamE.Firestore.Peerless.Benchmarks.iOS"
 bundle="com.adame.firestore.peerless.benchmarks"
 executable="AdamE.Firestore.Peerless.Benchmarks.iOS"
-out="${RESULTS_DIR:-$root/results/ios}/$(date +%Y%m%d-%H%M%S)-$mode${RUN_LABEL:+-$RUN_LABEL}"
+launch_id="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+out="${RESULTS_DIR:-$root/results/ios}/$(date +%Y%m%d-%H%M%S)-$launch_id-$mode${RUN_LABEL:+-$RUN_LABEL}"
 # shellcheck source-path=SCRIPTDIR source=lib/benchmark-checks.sh
 source "$root/scripts/lib/benchmark-checks.sh"
 
@@ -56,16 +58,18 @@ check_firestore_emulator "$host" "$port"
 curl -sf -o /dev/null "http://$host:$port/" \
   || { echo "The Firestore emulator isn't reachable at $host:$port; start it with --config firebase.lan.json." >&2; exit 1; }
 
+benchmark_build_options ios ios-arm64 "$@"
 dotnet build "$project" -c Release -p:RuntimeIdentifier=ios-arm64 \
-  -p:CodesignKey="$CODESIGN_KEY" -p:CodesignProvision="$CODESIGN_PROVISION" ${BUILD_ARGS:-}
-app="$project/bin/Release/net11.0-ios/ios-arm64/$executable.app"
+  -p:CodesignKey="$CODESIGN_KEY" -p:CodesignProvision="$CODESIGN_PROVISION" ${BUILD_ARGS:-} "${benchmark_args[@]}"
+app="$benchmark_bin/$executable.app"
 
 # Installed over the existing app, not after an uninstall: an uninstall would also reset the phone's local-network
 # permission and ask again. The last run's files are emptied below instead.
 xcrun devicectl device install app --device "$device" "$app" >/dev/null
 curl -sf -X DELETE "http://$host:$port/emulator/v1/projects/demo-peerless/databases/(default)/documents" >/dev/null
 
-mkdir -p "$out"
+mkdir -p "$out/pending"
+record_ios_launch "$@"
 pulled="$(mktemp -d)"
 trap 'rm -rf "$pulled"' EXIT
 # Empties the result files the last run left on the phone, so its PEERLESS_DONE line and results can't pass for this
@@ -75,7 +79,7 @@ existing="$(xcrun devicectl device info files --device "$device" --domain-type a
   --domain-identifier "$bundle" --subdirectory Library/Caches)" \
   || { echo "Could not list the app's files on the phone, so the last run's can't be ruled out." >&2; exit 1; }
 : >"$pulled/empty"
-for name in "$mode-console.txt" "$mode-run.txt" "$mode-samples.csv" "$mode-settled.csv"; do
+for name in native-race.txt "$mode-console.txt" "$mode-run.txt" "$mode-samples.csv" "$mode-settled.csv"; do
   grep -qF "peerless/$name" <<<"$existing" || continue
   xcrun devicectl device copy to --device "$device" --domain-type appDataContainer --domain-identifier "$bundle" \
     --source "$pulled/empty" --destination "Library/Caches/peerless/$name" >/dev/null \
@@ -95,8 +99,8 @@ running() {
 
 load_before="$(uptime)"
 # "--" ends devicectl's own options, so the app's (-host and the rest) reach the app.
-xcrun devicectl device process launch --device "$device" --terminate-existing "$bundle" -- \
-  -runFiles "$mode" -mode "$mode" -host "$host" -port "$port" "$@" >/dev/null
+launch_ios xcrun devicectl device process launch --device "$device" --terminate-existing "$bundle" -- \
+  -launchId "$launch_id" -runFiles "$mode" -mode "$mode" -host "$host" -port "$port" "$@"
 
 echo "Waiting for the run to finish…"
 deadline=$((SECONDS + 3600))
@@ -115,9 +119,11 @@ while ((SECONDS < deadline)); do
   sleep 15
 done
 
+failed=0
 for name in "$mode-samples.csv" "$mode-settled.csv" "$mode-run.txt"; do
-  pull "$name" && cp "$pulled/$name" "$out/$name" || echo "missing: $name"
+  pull "$name" && cp "$pulled/$name" "$out/pending/$name" || { echo "missing: $name"; failed=1; }
 done
+pull native-race.txt && cp "$pulled/native-race.txt" "$out/native-race.txt" || true
 pull "$mode-console.txt" && cp "$pulled/$mode-console.txt" "$out/ios-console.txt" || echo "missing: console"
 # Only a description: a failed query must not cost the run its host.txt and checks.
 details="$(xcrun devicectl device info details --device "$device" 2>/dev/null || true)"
@@ -126,8 +132,10 @@ os="$(sed -n 's/.*OS Version: //p' <<<"$details" | head -1)"
 [[ -n "$os" ]] || { model="unknown"; os="unknown"; }
 { echo "outcome: $outcome"; echo "device: $model, iOS $os"; echo "emulator: $host:$port (over Wi-Fi)";
   echo "build args: ${BUILD_ARGS:-none}"; echo "host load before: $load_before"; echo "host load after: $(uptime)"; } | tee -a "$out/host.txt"
-echo "results: $out"
 
 [[ "$outcome" == "done" ]] || { echo "run did not finish: $outcome" >&2; exit 1; }
-check_run_file "$out/$mode-run.txt" "read back as written" "launched with -verify NO?" "$host:$port"
+check_run_file "$out/pending/$mode-run.txt" "read back as written" "launched with -verify NO?" "$host:$port" "$launch_id"
+if [ "$failed" = 1 ]; then exit 1; fi
+mv "$out/pending/"* "$out/"
+rmdir "$out/pending"
 python3 -I "$root/scripts/summarize-ios-benchmark.py" "$out" >/dev/null

@@ -41,3 +41,50 @@ check_run_file() {
   grep -q "^verify: $verify" "$run_file" || [[ "${ALLOW_NO_VERIFY:-0}" == "1" ]] \
     || { echo "run has no passing verify check ($skipped set ALLOW_NO_VERIFY=1 to accept)" >&2; exit 1; }
 }
+
+# Build the native diagnostic variant only for an explicit race trace. Separate .NET intermediate
+# and output directories prevent a diagnostic shim from leaking into a subsequent ordinary build.
+# shellcheck disable=SC2154,SC2034 # project is set by the caller, which consumes benchmark_bin and benchmark_args
+benchmark_build_options() {
+  local platform="$1" rid="$2" diagnostic=false
+  shift 2
+  while [ "$#" -gt 0 ]; do
+    if [ "$platform" = android ] && [ "$1" = --ez ] && [ "${2:-}" = traceRace ]; then
+      case "${3:-}" in [Tt][Rr][Uu][Ee]|1) diagnostic=true ;; *) diagnostic=false ;; esac
+    elif [ "$platform" = ios ] && [ "$1" = -traceRace ]; then
+      case "${2:-}" in [Yy][Ee][Ss]|[Tt][Rr][Uu][Ee]|1) diagnostic=true ;; *) diagnostic=false ;; esac
+    fi
+    shift
+  done
+  benchmark_args=("-p:PeerlessDiagnostics=$diagnostic")
+  benchmark_bin="$project/bin/Release/net11.0-$platform/$rid"
+  if [ "$diagnostic" = true ]; then
+    benchmark_args+=(--artifacts-path "$project/obj/diagnostic")
+    benchmark_bin="$project/obj/diagnostic/bin/${project##*/}/release_$rid"
+  fi
+}
+
+# A signed device launch may fail before the app creates its first result file.
+# shellcheck disable=SC2154 # run metadata comes from the simulator or device runner
+record_ios_launch() {
+  {
+    echo "launchId: $launch_id"
+    echo "commit: $(git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)"
+    echo "mode: $mode"
+    echo "emulator: $host:$port"
+  } > "$out/host.txt"
+  {
+    printf 'extras:'
+    if [ "$#" -gt 0 ]; then printf ' %q' "$@"; fi
+    printf '\n'
+  } > "$out/launch.txt"
+  echo "results: $out"
+}
+
+launch_ios() {
+  if ! "$@" >> "$out/launch.txt" 2>&1; then
+    cat "$out/launch.txt" >&2
+    echo "outcome: launch-failed" >> "$out/host.txt"
+    exit 1
+  fi
+}
