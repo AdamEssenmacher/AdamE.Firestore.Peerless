@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the mobile package's real manifest and restore behavior against a local feed."""
+"""Check the platform package's real manifest and restore behavior against a local feed."""
 from pathlib import Path
 import subprocess
 import sys
@@ -71,7 +71,7 @@ def check(platform, feed):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] not in (["Android"], ["iOS"]):
-        sys.exit(f"Usage: {sys.argv[0]} Android|iOS")
+    if sys.argv[1:] not in (["Android"], ["iOS"], ["macOS"]):
+        sys.exit(f"Usage: {sys.argv[0]} Android|iOS|macOS")
     with tempfile.TemporaryDirectory() as directory:
         check(sys.argv[1], Path(directory))

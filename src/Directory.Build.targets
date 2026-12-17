@@ -1,8 +1,7 @@
 <Project>
-  <!-- Mobile listeners use core internals through InternalsVisibleTo. NuGet normally
+  <!-- Platform listeners use core internals through InternalsVisibleTo. NuGet normally
        treats the referenced project's version as a lower bound during pack. -->
-  <Target Name="PinPeerlessCoreDependency" AfterTargets="_GetProjectReferenceVersions"
-          Condition="'$(MSBuildProjectName)' == 'AdamE.Firestore.Peerless.Android' or '$(MSBuildProjectName)' == 'AdamE.Firestore.Peerless.iOS'">
+  <Target Name="PinPeerlessCoreDependency" AfterTargets="_GetProjectReferenceVersions">
     <ItemGroup>
       <_ProjectReferencesWithVersions Update="@(_ProjectReferencesWithVersions)"
           Condition="'%(_ProjectReferencesWithVersions.Filename)' == 'AdamE.Firestore.Peerless'">
