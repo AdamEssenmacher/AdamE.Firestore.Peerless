@@ -102,8 +102,8 @@ xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
 [[ "$outcome" == "done" ]] || { echo "run did not finish: $outcome" >&2; exit 1; }
 # Completed, NativeAOT, against the emulator this script checked and cleared, verify passed (unless ALLOW_NO_VERIFY=1):
 # scripts/lib/benchmark-checks.sh, shared with Android.
-check_run_file "$out/pending/$mode-run.txt" "read back as written" "launched with -verify NO?" "$host:$port" "$launch_id"
 if [ "$failed" = 1 ]; then exit 1; fi
+check_run_file "$out/pending/$mode-run.txt" "read back as written" "launched with -verify NO?" "$host:$port" "$launch_id"
 mv "$out/pending/"* "$out/"
 rmdir "$out/pending"
 # Only a finished, passing run is summarized; a summarizer error still fails the script.

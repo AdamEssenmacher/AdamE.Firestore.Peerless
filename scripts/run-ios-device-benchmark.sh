@@ -81,15 +81,20 @@ trap 'rm -rf "$pulled"' EXIT
 # Empties the result files the last run left on the phone, so its PEERLESS_DONE line and results can't pass for this
 # run's. Only files that exist: on a first run there are none. Any failure ends the script, since an old file left in
 # place could be published as this run's.
+cleanup_failed() {
+  echo "outcome: cleanup-failed" >> "$out/host.txt"
+  echo "$1" >&2
+  exit 1
+}
 existing="$(xcrun devicectl device info files --device "$device" --domain-type appDataContainer \
   --domain-identifier "$bundle" --subdirectory Library/Caches)" \
-  || { echo "Could not list the app's files on the phone, so the last run's can't be ruled out." >&2; exit 1; }
+  || cleanup_failed "Could not list the app's files on the phone, so the last run's can't be ruled out."
 : >"$pulled/empty"
 for name in native-race.txt "$mode-console.txt" "$mode-run.txt" "$mode-samples.csv" "$mode-settled.csv"; do
   grep -qF "peerless/$name" <<<"$existing" || continue
   xcrun devicectl device copy to --device "$device" --domain-type appDataContainer --domain-identifier "$bundle" \
     --source "$pulled/empty" --destination "Library/Caches/peerless/$name" >/dev/null \
-    || { echo "Could not empty the last run's $name on the phone." >&2; exit 1; }
+    || cleanup_failed "Could not empty the last run's $name on the phone."
 done
 # Copies one of the app's result files from the phone; fails quietly if it doesn't exist yet.
 pull() {
@@ -135,8 +140,8 @@ pull "$mode-console.txt" && cp "$pulled/$mode-console.txt" "$out/ios-console.txt
   echo "build args: ${BUILD_ARGS:-none}"; echo "host load before: $load_before"; echo "host load after: $(uptime)"; } | tee -a "$out/host.txt"
 
 [[ "$outcome" == "done" ]] || { echo "run did not finish: $outcome" >&2; exit 1; }
-check_run_file "$out/pending/$mode-run.txt" "read back as written" "launched with -verify NO?" "$host:$port" "$launch_id"
 if [ "$failed" = 1 ]; then exit 1; fi
+check_run_file "$out/pending/$mode-run.txt" "read back as written" "launched with -verify NO?" "$host:$port" "$launch_id"
 mv "$out/pending/"* "$out/"
 rmdir "$out/pending"
 python3 -I "$root/scripts/summarize-ios-benchmark.py" "$out" >/dev/null

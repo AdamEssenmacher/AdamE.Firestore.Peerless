@@ -61,7 +61,21 @@ benchmark_build_options() {
       shift
       continue
     fi
-    case "$value" in [Yy][Ee][Ss]|[Tt][Rr][Uu][Ee]|1) enabled=true ;; *) enabled=false ;; esac
+    case "$key" in
+      traceRace|failRace|verify) ;;
+      *) shift; continue ;;
+    esac
+    if [ "$platform" = ios ]; then
+      # Match the app's Trim before checking NSUserDefaults flag spellings.
+      value="${value#"${value%%[![:space:]]*}"}"
+      value="${value%"${value##*[![:space:]]}"}"
+    fi
+    # Reject alternate integer spellings instead of silently selecting the wrong native build.
+    case "$platform:$value" in
+      android:[Tt]|ios:[Yy][Ee][Ss]|*:[Tt][Rr][Uu][Ee]|*:1) enabled=true ;;
+      android:[Ff]|ios:[Nn][Oo]|*:[Ff][Aa][Ll][Ss][Ee]|*:0) enabled=false ;;
+      *) echo "Unsupported boolean for $key on $platform. Use true or false." >&2; exit 2 ;;
+    esac
     case "$key" in
       traceRace) diagnostic="$enabled" ;;
       failRace) inject="$enabled" ;;

@@ -319,6 +319,12 @@ BUILD_ARGS=/property:peerlessdiagnostics=false reject_options "runner controls P
 reject_options "failRace requires traceRace" android android-arm64 --ez failRace true
 reject_options "failRace requires traceRace" ios ios-arm64 -failRace YES
 reject_options "failRace requires traceRace" ios ios-arm64 -failRace YES -traceRace YES -verify NO
+benchmark_build_options android android-arm64 --ez traceRace t
+expect "Android short true" "-p:PeerlessDiagnostics=true" "${benchmark_args[0]}"
+benchmark_build_options ios ios-arm64 -traceRace ' YES '
+expect "iOS trimmed true" "-p:PeerlessDiagnostics=true" "${benchmark_args[0]}"
+reject_options "Unsupported boolean" android android-arm64 --ez traceRace 2
+reject_options "Unsupported boolean" ios ios-arm64 -traceRace t
 benchmark_build_options ios ios-arm64 -traceRace YES -failRace YES
 expect "explicit injection" "-p:PeerlessDiagnostics=true" "${benchmark_args[0]}"
 
@@ -330,27 +336,57 @@ case "$*" in
   "simctl getenv "*SIMULATOR_MODEL_IDENTIFIER) echo iPhone18,3 ;;
   "simctl getenv "*SIMULATOR_RUNTIME_VERSION) echo 27.2 ;;
   "devicectl device info details "*) printf '%s\n' 'Name: private-name' 'UDID: private-id' 'Marketing Name: iPhone 17' 'Product Type: iPhone18,3' 'OS Version: 27.2' ;;
-  "simctl launch "*|"devicectl device process launch "*) exit 1 ;;
-  "simctl bootstatus "*|"simctl terminate "*|"simctl install "*|"devicectl device install "*|"devicectl device info files "*) ;;
+  "devicectl device info files "*)
+    if [ "$FAULT" = list ]; then exit 1; fi
+    if [ "$FAULT" = empty ]; then echo peerless/peerless-console.txt; fi ;;
+  "devicectl device copy to "*) exit 1 ;;
+  "devicectl device copy from "*)
+    case "${!#}" in
+      *console.txt) echo "PEERLESS_DONE completed" > "${!#}" ;;
+      *.csv) echo sample > "${!#}" ;;
+      *) exit 1 ;;
+    esac ;;
+  "simctl launch "*|"devicectl device process launch "*)
+    if [ "$FAULT" != missing ]; then exit 1; fi
+    files="$FAKE_CONTAINER/Library/Caches/peerless"
+    mkdir -p "$files"
+    echo "PEERLESS_DONE completed" > "$files/peerless-console.txt"
+    touch "$files/peerless-samples.csv" "$files/peerless-settled.csv" ;;
+  "simctl bootstatus "*|"simctl terminate "*|"simctl install "*|"devicectl device install "*) ;;
   *) exit 2 ;;
 esac
 EOF
-chmod +x "$bin/xcrun"
-for target in simulator device; do
+printf '#!/bin/sh\nexit 0\n' > "$bin/sleep"
+chmod +x "$bin/xcrun" "$bin/sleep"
+ios_failure() {
+  local target="$1" fault="$2" runner status
   runner=run-ios-benchmark.sh
   if [ "$target" = device ]; then runner=run-ios-device-benchmark.sh; fi
-  state="$work/ios-$target"
+  state="$work/ios-$target-$fault"
   status=0
-  env PATH="$bin:$PATH" FAKE_CONTAINER="$state/container" RESULTS_DIR="$state/results" \
+  env PATH="$bin:$PATH" FAULT="$fault" FAKE_CONTAINER="$state/container" RESULTS_DIR="$state/results" \
     LAN_HOST=127.0.0.1 CODESIGN_KEY=fake CODESIGN_PROVISION=fake \
     "$root/scripts/$runner" private-id peerless > "$work/$target.log" 2>&1 || status=$?
   expect "$target rejected launch" 1 "$status"
   host="$(cat "$state"/results/*/host.txt)"
+  log="$(cat "$work/$target.log")"
+}
+for target in simulator device; do
+  ios_failure "$target" launch
   contains "$target launch failure" "outcome: launch-failed" "$host"
   contains "$target model" "iPhone18,3" "$host"
   contains "$target OS" "iOS 27.2" "$host"
   expect "$target unique endpoint" 1 "$(grep -c '^emulator:' <<<"$host")"
   lacks "$target private identifiers" "private-" "$host"
+  ios_failure "$target" missing
+  contains "$target missing result" "missing: peerless-run.txt" "$log"
+  lacks "$target no empty verdict" "run failed:" "$log"
+  lacks "$target no grep error" "grep:" "$log"
+done
+for fault in list empty; do
+  ios_failure device "$fault"
+  contains "device $fault failure" "outcome: cleanup-failed" "$host"
+  contains "device $fault reason" "Could not $fault" "$log"
 done
 
 # --- the Python summarizers and comparisons still run (and find scripts/settle_points.py under python3 -I) ---------
