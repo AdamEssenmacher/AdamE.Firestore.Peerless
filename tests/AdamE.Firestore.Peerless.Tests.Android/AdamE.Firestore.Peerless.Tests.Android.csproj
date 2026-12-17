@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Runs managed tests against the real Android receiver (FrameReceiver, Handler/Looper, JNI peers) on an emulator:
        scripts/test-android-managed.sh builds, installs and launches it and reads its MANAGED_TESTS line from logcat.
-       No Firebase app is configured and no backend is needed: the tests call the receiver as the shim would. -->
+       Only the opt-in compatibility suite connects to a backend (the local Firestore emulator). -->
   <PropertyGroup>
     <TargetFramework>net11.0-android</TargetFramework>
     <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
@@ -18,6 +18,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../Compatibility/*.cs" Link="Compatibility/%(Filename)%(Extension)" />
+    <Compile Include="../../benchmarks/AdamE.Firestore.Peerless.Benchmarks.Android/GmsTasks.cs" Link="GmsTasks.cs" />
     <!-- A golden frame for the frame-path test, read with GetManifestResourceStream. -->
     <EmbeddedResource Include="../../fixtures/wire/document-scalars.bin" LogicalName="document-scalars.bin" />
   </ItemGroup>

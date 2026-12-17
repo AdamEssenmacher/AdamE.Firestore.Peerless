@@ -5,7 +5,11 @@
 # every test passed (and at least one ran).
 #
 # Usage: scripts/test-android-managed.sh [adb-serial]
-#   The serial may be left out only when exactly one device is attached. Nothing global is changed on the device:
+# For Firestore metadata parity only, run a dedicated emulator on the host (from this repository):
+#   firebase emulators:start --only firestore --project demo-peerless
+#   scripts/test-android-managed.sh --compat emulator-5554
+# This uses the standard Android emulator host alias 10.0.2.2 and the repository port 8181.
+#   For receiver tests the serial may be left out only when exactly one device is attached. Nothing global is changed on the device:
 #   logcat isn't cleared; the app logs the run token first and only lines after it are read. The app is built for
 #   the device's ABI (arm64-v8a or x86_64, so an x86_64 CI emulator runs it natively).
 set -euo pipefail
@@ -16,6 +20,16 @@ package="com.adame.firestore.peerless.tests"
 tag="PeerlessTests"
 timeout_seconds=120
 boot_timeout_seconds=300
+
+compat=false
+if [[ "${1:-}" == --compat ]]; then
+  shift
+  if [[ $# != 1 || ! "$1" =~ ^emulator-[0-9]+$ ]]; then
+    echo "Pass --compat emulator-<port> for a dedicated Android emulator." >&2
+    exit 2
+  fi
+  compat=true
+fi
 
 if [[ $# -ge 1 ]]; then
   serial="$1"
@@ -69,7 +83,7 @@ adb -s "$serial" logcat -v raw -s "$tag:I" -T "$since" >"$log" 2>/dev/null &
 reader=$!
 disown "$reader" # no "Terminated" notice when the trap stops it
 trap 'kill "$reader" 2>/dev/null || true; rm -f "$log"' EXIT
-adb -s "$serial" shell am start -n "$activity" --es run "$run" >/dev/null
+adb -s "$serial" shell am start -n "$activity" --es run "$run" --ez compat "$compat" >/dev/null
 
 # This run's lines: everything the app logged under its tag after its own begin marker.
 lines() { tr -d '\r' <"$log" | awk -v begin="MANAGED_TESTS_BEGIN $run" '$0 == begin { on = 1; next } on'; }
@@ -97,5 +111,10 @@ passed="$(sed 's/.*passed=\([0-9]*\).*/\1/' <<<"$result")"
 failed="$(sed 's/.*failed=\([0-9]*\).*/\1/' <<<"$result")"
 if [[ "$failed" != 0 || "$passed" -eq 0 ]]; then
   echo "Managed tests failed: $result" >&2
+  exit 1
+fi
+
+if [[ "$compat" == true ]] && ! grep -Fxq "PASS metadata-reconnect" <<<"$output"; then
+  echo "The requested metadata test did not run." >&2
   exit 1
 fi
