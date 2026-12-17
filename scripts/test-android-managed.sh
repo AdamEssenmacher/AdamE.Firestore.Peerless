@@ -7,12 +7,9 @@
 # Receiver tests (no backend): scripts/test-android-managed.sh [adb-serial]
 # Omit the serial only when exactly one device is attached.
 #
-# Firestore metadata test only: scripts/test-android-managed.sh --compat emulator-<port>
-# Start Firestore from the repository root in a separate terminal:
-#   firebase emulators:start --only firestore --project demo-peerless
-# Then run against a dedicated Android emulator, for example:
-#   scripts/test-android-managed.sh --compat emulator-5554
-# The test reaches the host at 10.0.2.2:8181. The flag must precede the emulator serial.
+# Firestore metadata test only: python3 scripts/test-compatibility.py android emulator-5554
+# The wrapper starts its own Firestore emulator on port 8181 and invokes this script with
+# --compat before the Android emulator serial. The test reaches the host at 10.0.2.2:8181.
 #
 # Both modes leave logcat intact and read only lines after the app's run token. The app is built for
 # the device's ABI (arm64-v8a or x86_64, so an x86_64 CI emulator runs it natively).

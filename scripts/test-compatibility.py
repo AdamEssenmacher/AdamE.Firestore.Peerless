@@ -14,23 +14,33 @@ SHA256 = "9b6498b7f62714d67f48f59b3818883cd682dbcd46b9f59511de81c97bb5166c"
 
 
 def emulator_jar(work):
-    jar = Path.home() / ".cache/firebase/emulators" / JAR
-    if not jar.exists():
-        jar = work / JAR
-        subprocess.run(["curl", "--fail", "--silent", "--show-error", "--retry", "3",
-                        "--max-time", "120", "-o", jar,
-                        f"https://storage.googleapis.com/firebase-preview-drop/emulator/{JAR}"], check=True)
+    cached = Path.home() / ".cache/firebase/emulators" / JAR
+    if cached.is_file() and hashlib.sha256(cached.read_bytes()).hexdigest() == SHA256:
+        return cached
+
+    # Leave the Firebase CLI's cache untouched, even if its copy is incomplete.
+    jar = work / JAR
+    subprocess.run(["curl", "--fail", "--silent", "--show-error", "--retry", "3",
+                    "--max-time", "120", "-o", jar,
+                    f"https://storage.googleapis.com/firebase-preview-drop/emulator/{JAR}"], check=True)
     if hashlib.sha256(jar.read_bytes()).hexdigest() != SHA256:
         raise RuntimeError(f"Unexpected SHA-256 for {jar}")
     return jar
 
 
 def run(work, platform, device):
-    jar = emulator_jar(work)
     # Never reuse a server that might belong to another test or developer.
     with socket.socket() as probe:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        probe.bind(("127.0.0.1", 8181))
+        try:
+            probe.bind(("127.0.0.1", 8181))
+        except OSError as error:
+            raise SystemExit(
+                f"Cannot bind 127.0.0.1:8181 ({error}). This wrapper starts its own Firestore emulator. "
+                "Stop any existing emulator on port 8181 before retrying."
+            ) from None
+
+    jar = emulator_jar(work)
 
     log = work / "firestore.log"
     with log.open("wb") as out:
