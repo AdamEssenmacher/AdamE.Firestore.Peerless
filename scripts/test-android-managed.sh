@@ -49,13 +49,16 @@ else
   serial="$devices"
 fi
 
-# wait-for-device returns once adbd is up, well before the package manager: wait for a full boot, as a freshly
-# started CI emulator needs.
-adb -s "$serial" wait-for-device
-for ((waited = 0; ; waited++)); do
-  [[ "$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && break
-  if ((waited >= boot_timeout_seconds)); then
-    echo "Device $serial did not finish booting within ${boot_timeout_seconds}s." >&2
+# Share one deadline between device discovery and boot. adb wait-for-device would wait forever
+# for a mistyped serial and keep the compatibility runner's Firestore emulator alive.
+deadline=$((SECONDS + boot_timeout_seconds))
+while true; do
+  if [[ "$(adb -s "$serial" get-state 2>/dev/null)" == device ]] &&
+     [[ "$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then
+    break
+  fi
+  if ((SECONDS >= deadline)); then
+    echo "Device $serial was not found or did not finish booting within ${boot_timeout_seconds}s." >&2
     exit 1
   fi
   sleep 1
