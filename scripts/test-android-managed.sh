@@ -4,14 +4,18 @@
 # launches it with a run token, and waits for its 'MANAGED_TESTS passed=N failed=M' line in logcat. Exit code 0 means
 # every test passed (and at least one ran).
 #
-# Usage: scripts/test-android-managed.sh [adb-serial]
-# For Firestore metadata parity only, run a dedicated emulator on the host (from this repository):
+# Receiver tests (no backend): scripts/test-android-managed.sh [adb-serial]
+# Omit the serial only when exactly one device is attached.
+#
+# Firestore metadata test only: scripts/test-android-managed.sh --compat emulator-<port>
+# Start Firestore from the repository root in a separate terminal:
 #   firebase emulators:start --only firestore --project demo-peerless
+# Then run against a dedicated Android emulator, for example:
 #   scripts/test-android-managed.sh --compat emulator-5554
-# This uses the standard Android emulator host alias 10.0.2.2 and the repository port 8181.
-#   For receiver tests the serial may be left out only when exactly one device is attached. Nothing global is changed on the device:
-#   logcat isn't cleared; the app logs the run token first and only lines after it are read. The app is built for
-#   the device's ABI (arm64-v8a or x86_64, so an x86_64 CI emulator runs it natively).
+# The test reaches the host at 10.0.2.2:8181. The flag must precede the emulator serial.
+#
+# Both modes leave logcat intact and read only lines after the app's run token. The app is built for
+# the device's ABI (arm64-v8a or x86_64, so an x86_64 CI emulator runs it natively).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,6 +33,9 @@ if [[ "${1:-}" == --compat ]]; then
     exit 2
   fi
   compat=true
+elif (( $# > 1 )) || [[ $# == 1 && ( -z "$1" || "$1" == -* ) ]]; then
+  echo "Usage: $0 [adb-serial] | $0 --compat emulator-<port>" >&2
+  exit 2
 fi
 
 if [[ $# -ge 1 ]]; then
