@@ -119,7 +119,7 @@ static AdamEPeerlessListener *AdamEPeerlessNewListener(void *context, adame_peer
     listener->_writer.timesData = timed;
 #if ADAME_PEERLESS_DIAGNOSTICS
     if (timed)
-        listener->_race = [NSUserDefaults.standardUserDefaults stringForKey:@"peerless.race"];
+        listener->_race = [NSUserDefaults.standardUserDefaults volatileDomainForName:@"peerless.race"][@"identity"];
 #endif
     listener->_timed = timed;
     listener->_context = context;

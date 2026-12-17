@@ -306,6 +306,22 @@ lacks "device-unknown: main not resized" "-b main -G" "$calls"
 contains "device-unknown: main warning" "its entries, including the long ART dumps, may be cut off." "$err"
 contains "device-unknown: logcat incomplete" "logcat may be incomplete (the main buffer was not enlarged)" "$host"
 
+# Reject ambiguous build selection and failure requests that would silently skip the injected check.
+reject_options() {
+  local reason="$1" result=0 msg
+  shift
+  msg="$(benchmark_build_options "$@" 2>&1)" || result=$?
+  expect "invalid benchmark options: $*" 2 "$result"
+  contains "rejection reason: $*" "$reason" "$msg"
+}
+BUILD_ARGS=-p:PeerlessDiagnostics=true reject_options "runner controls PeerlessDiagnostics" android android-arm64
+BUILD_ARGS=/property:peerlessdiagnostics=false reject_options "runner controls PeerlessDiagnostics" ios ios-arm64 -traceRace YES
+reject_options "failRace requires traceRace" android android-arm64 --ez failRace true
+reject_options "failRace requires traceRace" ios ios-arm64 -failRace YES
+reject_options "failRace requires traceRace" ios ios-arm64 -failRace YES -traceRace YES -verify NO
+benchmark_build_options ios ios-arm64 -traceRace YES -failRace YES
+expect "explicit injection" "-p:PeerlessDiagnostics=true" "${benchmark_args[0]}"
+
 # Both iOS launch tools fail silently. Their callers must already have recorded the target.
 cat > "$bin/xcrun" <<'EOF'
 #!/usr/bin/env bash
@@ -333,6 +349,7 @@ for target in simulator device; do
   contains "$target launch failure" "outcome: launch-failed" "$host"
   contains "$target model" "iPhone18,3" "$host"
   contains "$target OS" "iOS 27.2" "$host"
+  expect "$target unique endpoint" 1 "$(grep -c '^emulator:' <<<"$host")"
   lacks "$target private identifiers" "private-" "$host"
 done
 

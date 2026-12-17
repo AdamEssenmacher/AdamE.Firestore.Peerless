@@ -46,16 +46,33 @@ check_run_file() {
 # and output directories prevent a diagnostic shim from leaking into a subsequent ordinary build.
 # shellcheck disable=SC2154,SC2034 # project is set by the caller, which consumes benchmark_bin and benchmark_args
 benchmark_build_options() {
-  local platform="$1" rid="$2" diagnostic=false
+  local platform="$1" rid="$2" diagnostic=false inject=false verify=true key value enabled
+  if grep -Eiq '(^|[[:space:]:;,])PeerlessDiagnostics[[:space:]]*=' <<<"${BUILD_ARGS:-}"; then
+    echo "The runner controls PeerlessDiagnostics. Use traceRace instead of setting PeerlessDiagnostics in BUILD_ARGS." >&2
+    exit 2
+  fi
   shift 2
   while [ "$#" -gt 0 ]; do
-    if [ "$platform" = android ] && [ "$1" = --ez ] && [ "${2:-}" = traceRace ]; then
-      case "${3:-}" in [Tt][Rr][Uu][Ee]|1) diagnostic=true ;; *) diagnostic=false ;; esac
-    elif [ "$platform" = ios ] && [ "$1" = -traceRace ]; then
-      case "${2:-}" in [Yy][Ee][Ss]|[Tt][Rr][Uu][Ee]|1) diagnostic=true ;; *) diagnostic=false ;; esac
+    if [ "$platform" = android ] && [ "$1" = --ez ]; then
+      key="${2:-}"; value="${3:-}"
+    elif [ "$platform" = ios ] && [[ "$1" == -* ]]; then
+      key="${1#-}"; value="${2:-}"
+    else
+      shift
+      continue
     fi
+    case "$value" in [Yy][Ee][Ss]|[Tt][Rr][Uu][Ee]|1) enabled=true ;; *) enabled=false ;; esac
+    case "$key" in
+      traceRace) diagnostic="$enabled" ;;
+      failRace) inject="$enabled" ;;
+      verify) verify="$enabled" ;;
+    esac
     shift
   done
+  if [ "$inject" = true ] && { [ "$diagnostic" != true ] || [ "$verify" != true ]; }; then
+    echo "failRace requires traceRace and verification enabled." >&2
+    exit 2
+  fi
   benchmark_args=("-p:PeerlessDiagnostics=$diagnostic")
   benchmark_bin="$project/bin/Release/net11.0-$platform/$rid"
   if [ "$diagnostic" = true ]; then

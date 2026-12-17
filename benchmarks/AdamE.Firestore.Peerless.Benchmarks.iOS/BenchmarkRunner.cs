@@ -24,6 +24,10 @@ internal enum ListenMode
 internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, BenchmarkPlan Plan, bool Verify,
     string LaunchId, bool TraceRace, bool FailRace)
 {
+    public bool FailRace { get; } = FailRace && (!TraceRace || !Verify)
+        ? throw new ArgumentException("failRace requires traceRace and verification enabled.")
+        : FailRace;
+
     public string ModeName => Mode == ListenMode.Peered ? "peered" : "peerless";
 
     public static BenchmarkOptions FromLaunchArguments()
@@ -394,7 +398,12 @@ internal sealed class BenchmarkRunner(BenchmarkOptions options, Action<string> s
             RaceTrace? trace = options.TraceRace ? new RaceTrace(options.LaunchId, iteration, Log) : null;
             trace?.Write($"registering midCallback={forceMidCallback}");
             if (trace is not null)
-                NSUserDefaults.StandardUserDefaults.SetString($"race launch={options.LaunchId} listener={iteration}", "peerless.race");
+            {
+                // A crash during registration must not tag callbacks from a later process.
+                using var identity = NSDictionary.FromObjectAndKey(
+                    new NSString($"race launch={options.LaunchId} listener={iteration}"), new NSString("identity"));
+                NSUserDefaults.StandardUserDefaults.SetVolatileDomain(identity, "peerless.race");
+            }
             IDisposable registration;
             try
             {
@@ -433,7 +442,7 @@ internal sealed class BenchmarkRunner(BenchmarkOptions options, Action<string> s
             finally
             {
                 if (trace is not null)
-                    NSUserDefaults.StandardUserDefaults.RemoveObject("peerless.race");
+                    NSUserDefaults.StandardUserDefaults.RemoveVolatileDomain("peerless.race");
             }
             trace?.Write("registered");
 

@@ -21,6 +21,10 @@ internal enum ListenMode
 internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, BenchmarkPlan Plan, bool Verify,
     string LaunchId, bool TraceRace, bool FailRace)
 {
+    public bool FailRace { get; } = FailRace && (!TraceRace || !Verify)
+        ? throw new ArgumentException("failRace requires traceRace and verification enabled.")
+        : FailRace;
+
     public string ModeName => Mode switch
     {
         ListenMode.Peered => "peered",
