@@ -1,0 +1,12 @@
+<Project>
+  <!-- Platform listeners use core internals through InternalsVisibleTo. NuGet normally
+       treats the referenced project's version as a lower bound during pack. -->
+  <Target Name="PinPeerlessCoreDependency" AfterTargets="_GetProjectReferenceVersions">
+    <ItemGroup>
+      <_ProjectReferencesWithVersions Update="@(_ProjectReferencesWithVersions)"
+          Condition="'%(_ProjectReferencesWithVersions.Filename)' == 'AdamE.Firestore.Peerless'">
+        <ProjectVersion>[$(PackageVersion)]</ProjectVersion>
+      </_ProjectReferencesWithVersions>
+    </ItemGroup>
+  </Target>
+</Project>

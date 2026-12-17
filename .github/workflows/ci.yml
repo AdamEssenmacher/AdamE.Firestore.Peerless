@@ -64,6 +64,8 @@ jobs:
         run: ./gradlew :peerless-shim:testReleaseUnitTest --console=plain
       - name: Build (no Apple projects)
         run: dotnet build AdamE.Firestore.Peerless.NoApple.slnf -c Release
+      - name: Verify Android NuGet dependencies and restore conflicts
+        run: python3 scripts/test-package-dependencies.py Android
 
   android-managed:
     name: Android managed receiver tests (emulator)
@@ -126,6 +128,8 @@ jobs:
         run: dotnet workload install ios --version "$WORKLOAD_VERSION"
       - name: Build the iOS library
         run: dotnet build src/AdamE.Firestore.Peerless.iOS -c Release
+      - name: Verify iOS NuGet dependencies and restore conflicts
+        run: python3 scripts/test-package-dependencies.py iOS
       - name: Build the iOS benchmark (for the simulator)
         run: dotnet build benchmarks/AdamE.Firestore.Peerless.Benchmarks.iOS -c Release
       - name: Boot a simulator
@@ -147,3 +151,18 @@ jobs:
         run: scripts/test-ios-shim.sh "${{ steps.simulator.outputs.udid }}"
       - name: Managed receiver tests
         run: scripts/test-ios-managed.sh "${{ steps.simulator.outputs.udid }}"
+
+  macos-pack:
+    name: macOS NuGet dependencies and restore conflicts
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 27.2
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app && xcodebuild -version
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Install the macOS workload
+        run: dotnet workload install macos --version "$WORKLOAD_VERSION"
+      - name: Verify macOS NuGet dependencies and restore conflicts
+        run: python3 scripts/test-package-dependencies.py macOS

@@ -26,6 +26,17 @@ get one version, which defaults to `0.1.0-preview.g<commit>`:
 scripts/pack-local.sh ~/RiderProjects/peerless-feed
 ```
 
+The Android, iOS and macOS packages require the exact same core version because they use internal core APIs.
+The Android shim targets Firestore 26 and the package constrains `Xamarin.Firebase.Firestore` to
+`[126.0.2.4,127)`. A direct package reference in your app can override these constraints. NuGet normally
+reports NU1608 as a warning. To fail restore on that warning, add the following to your app project.
+
+```xml
+<PropertyGroup>
+  <WarningsAsErrors>$(WarningsAsErrors);NU1608</WarningsAsErrors>
+</PropertyGroup>
+```
+
 | path | what |
 |---|---|
 | [docs/wire-format.md](docs/wire-format.md) | The frame format both shims write (version 1.0) |
