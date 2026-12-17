@@ -41,4 +41,23 @@ internal sealed class MetadataTrace(string name, Action<string> log)
         if (actual != expected)
             throw new InvalidOperationException($"{name} expected {expected}, got {actual}");
     }
+
+    // Exercise the failure path inside each mobile app, including trimmed Release builds.
+    public static async Task VerifyDiagnostics()
+    {
+        var trace = new MetadataTrace("query default", _ => { });
+        var expected = new Observation("items/doc", "change", new(false, false));
+        trace.Record(() => new("items/doc", "seed", new(true, false)));
+        trace.Record(() => expected);
+        try
+        {
+            await trace.Expect(expected);
+        }
+        catch (InvalidOperationException error) when (
+            error.Message.Contains("query default") && error.Message.Contains("seed") && error.Message.Contains("change"))
+        {
+            return;
+        }
+        throw new InvalidOperationException("Unexpected metadata event was skipped.");
+    }
 }

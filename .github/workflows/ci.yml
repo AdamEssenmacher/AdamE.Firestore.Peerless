@@ -1,7 +1,5 @@
-# Builds everything and runs every test that needs no Firestore emulator: the core library's tests, the Java shim's
-# unit tests, the Objective-C shim's tests on an iOS Simulator, and the managed receiver tests (test apps that drive
-# the real platform receivers) on an Android emulator and the iOS Simulator. The benchmarks are built, not run (they
-# need the Firestore emulator).
+# Build the libraries and benchmarks and exercise both native shims, managed receivers and the
+# shared mobile compatibility scenario. Only the compatibility runs start a local Firestore emulator.
 name: CI
 
 on:
@@ -101,7 +99,7 @@ jobs:
       # cold build; the script's own build afterwards is incremental. x64 matches the emulator's x86_64 ABI.
       - name: Build the managed test app (x86_64)
         run: dotnet build tests/AdamE.Firestore.Peerless.Tests.Android -c Release -p:RuntimeIdentifier=android-x64
-      - name: Managed receiver tests
+      - name: Managed receiver and Firestore compatibility tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
           # A widely used combination for this action; x86_64 so the emulator runs natively under KVM (the script
@@ -111,7 +109,9 @@ jobs:
           arch: x86_64
           disable-animations: true
           # The first emulator the action starts listens on port 5554.
-          script: scripts/test-android-managed.sh emulator-5554
+          script: |
+            scripts/test-android-managed.sh emulator-5554
+            python3 scripts/test-compatibility.py android emulator-5554
 
   ios:
     name: iOS shim, library and benchmark
@@ -151,6 +151,13 @@ jobs:
         run: scripts/test-ios-shim.sh "${{ steps.simulator.outputs.udid }}"
       - name: Managed receiver tests
         run: scripts/test-ios-managed.sh "${{ steps.simulator.outputs.udid }}"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Firestore compatibility tests
+        run: python3 scripts/test-compatibility.py ios "${{ steps.simulator.outputs.udid }}"
 
   macos-pack:
     name: macOS NuGet dependencies and restore conflicts

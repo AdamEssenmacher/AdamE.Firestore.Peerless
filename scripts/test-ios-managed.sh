@@ -4,10 +4,21 @@
 # launches it with its console attached, and waits for its 'MANAGED_TESTS passed=N failed=M' line. Exit code 0 means
 # every test passed (and at least one ran).
 #
-# Usage: scripts/test-ios-managed.sh <simulator-udid>
+# Usage: scripts/test-ios-managed.sh [--compat] <simulator-udid>
+# --compat only runs metadata parity against demo-peerless on 127.0.0.1:8181.
+# scripts/test-compatibility.py ios <simulator-udid> manages the Firestore emulator.
 set -euo pipefail
 
-udid="${1:?usage: test-ios-managed.sh <simulator-udid>}"
+compat=0
+if [[ "${1:-}" == --compat ]]; then
+  compat=1
+  shift
+fi
+if [[ $# != 1 || -z "$1" || "$1" == -* ]]; then
+  echo "Usage: $0 [--compat] <simulator-udid>" >&2
+  exit 2
+fi
+udid="$1"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 project="$root/tests/AdamE.Firestore.Peerless.Tests.iOS"
 app="$project/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Firestore.Peerless.Tests.iOS.app"
@@ -59,7 +70,7 @@ summary() { grep -aoE 'MANAGED_TESTS passed=[0-9]+ failed=[0-9]+' "$log" | tail 
 # Polls until the summary appears, the launcher exits (the app ended, perhaps crashing), or the timeout. A launch that
 # CoreSimulatorService dropped (see simctl above) is tried once more.
 for launch in 1 2; do
-  xcrun simctl launch --console-pty --terminate-running-process "$udid" "$bundle" >"$log" 2>&1 &
+  SIMCTL_CHILD_PEERLESS_COMPAT="$compat" xcrun simctl launch --console-pty --terminate-running-process "$udid" "$bundle" >"$log" 2>&1 &
   launcher=$!
   for ((waited = 0; waited < timeout_seconds; waited++)); do
     [[ -n "$(summary)" ]] && break
@@ -90,5 +101,10 @@ passed="$(sed -E 's/.*passed=([0-9]+).*/\1/' <<<"$result")"
 failed="$(sed -E 's/.*failed=([0-9]+).*/\1/' <<<"$result")"
 if [[ "$failed" != 0 || "$passed" -eq 0 ]]; then
   echo "Managed tests failed: $result" >&2
+  exit 1
+fi
+
+if [[ "$compat" == 1 ]] && ! tr -d '\r' <"$log" | grep -aE "(^|[[:space:]])PASS metadata-reconnect$" >/dev/null; then
+  echo "The requested metadata test did not run." >&2
   exit 1
 fi
