@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Builds the Android benchmark under NativeAOT, runs one mode of it on an Android emulator against the Firestore
-# emulator, and copies the files it writes into results/android/<timestamp>-<mode>/ (logcat stays local, uncommitted).
+# emulator, and copies the files it writes into results/android/<timestamp>-<launch-id>-<mode>/ (raw logs stay local).
 #
 # Start the Firestore emulator first, from the repo root (alternate ports; see firebase.json):
 #   firebase emulators:start --only firestore --project demo-peerless
 #
 # Usage: scripts/run-android-benchmark.sh [adb-serial] [peered|peerless-direct|peerless-bytes] [extra `am start` args,
 #        e.g. --es sizes 10,100 --ei updates 5]
+#   Add --ez traceRace true for per-listener disposal diagnostics in logcat.txt (can perturb race timing).
 #   ALLOW_DEVICE=1  run against a physical device too: the app then reaches the Firestore emulator through
 #                   `adb reverse` at 127.0.0.1 instead of 10.0.2.2. The script changes a global setting (restored on
 #                   exit, with the port forward) and clears logcat; without it, non-emulator serials are refused
@@ -36,7 +37,8 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 project="$root/benchmarks/AdamE.Firestore.Peerless.Benchmarks.Android"
 package="com.adame.firestore.peerless.benchmarks"
 files="/sdcard/Android/data/$package/files"
-out="${RESULTS_DIR:-$root/results/android}/$(date +%Y%m%d-%H%M%S)-$mode${RUN_LABEL:+-$RUN_LABEL}"
+launch_id="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+out="${RESULTS_DIR:-$root/results/android}/$(date +%Y%m%d-%H%M%S)-$launch_id-$mode${RUN_LABEL:+-$RUN_LABEL}"
 # shellcheck source-path=SCRIPTDIR source=lib/benchmark-checks.sh
 source "$root/scripts/lib/benchmark-checks.sh"
 # shellcheck source-path=SCRIPTDIR source=lib/logcat-buffers.sh
@@ -171,8 +173,30 @@ load_before="$(uptime)"
 # Pixel with Android 17). A plain launch would then only bring that task to the front, without creating an activity
 # or delivering this intent, so the run would never see these extras. Clearing the task makes the launch create a
 # fresh activity from this intent.
-adb -s "$serial" shell am start -W --activity-clear-task -n "$activity" --es mode "$mode" --es host "$app_host" \
-  --ei port "$port" "$@"
+# compare-android.py discovers runs by their top-level *-samples.csv. Keep rejected artifacts
+# nested so a later results/android/*/ comparison cannot silently publish a stale launch.
+mkdir -p "$out/pending"
+echo "results: $out"
+{
+  echo "launchId: $launch_id"
+  echo "commit: $(git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)"
+  echo "mode: $mode"
+  echo "emulator: $app_host:$port"
+} > "$out/host.txt"
+{
+  printf 'extras:'
+  if [ "$#" -gt 0 ]; then printf ' %q' "$@"; fi
+  printf '\n'
+} > "$out/launch.txt"
+# Keep evidence even when am start itself fails. Never summarize a rejected launch.
+if ! adb -s "$serial" shell am start -W --activity-clear-task -n "$activity" --es mode "$mode" --es host "$app_host" \
+  --ei port "$port" --es launchId "$launch_id" "$@" >> "$out/launch.txt" 2>&1; then
+  cat "$out/launch.txt" >&2
+  echo "outcome: launch-failed" >> "$out/host.txt"
+  adb -s "$serial" logcat -d > "$out/logcat.txt" || true
+  exit 1
+fi
+cat "$out/launch.txt"
 
 echo "Waiting for the run to finish…"
 deadline=$((SECONDS + 1800))
@@ -185,27 +209,32 @@ while ((SECONDS < deadline)); do
   sleep 5
 done
 
-mkdir -p "$out"
+pull_failed=0
 for name in "$mode-samples.csv" "$mode-settled.csv" "$mode-run.txt"; do
-  adb -s "$serial" pull "$files/$name" "$out/$name" >/dev/null 2>&1 || echo "missing: $name"
+  if ! adb -s "$serial" pull "$files/$name" "$out/pending/$name" >/dev/null 2>&1; then
+    echo "failed to pull: $name" | tee -a "$out/host.txt" >&2
+    pull_failed=1
+  fi
 done
 adb -s "$serial" logcat -d > "$out/logcat.txt"
 {
   echo "outcome: $outcome"; echo "build args: ${BUILD_ARGS:-none}"; echo "host load before: $load_before"; echo "host load after: $(uptime)"
   if [ "$main_not_enlarged" = "1" ]; then echo "logcat may be incomplete (the main buffer was not enlarged)"; fi
 } | tee -a "$out/host.txt"
-echo "results: $out"
 
 # The run only counts if it finished, as NativeAOT, with its own checks (verify, dispose race) passed.
 if [[ "$outcome" != "done" ]]; then
   echo "run did not finish: $outcome" >&2
   # A failed run (a self-check, or a startup failure) names its reason in the run file.
-  failure="$(grep '^failure:' "$out/$mode-run.txt" 2>/dev/null | cut -c1-400 || true)"
+  failure="$(grep '^failure:' "$out/pending/$mode-run.txt" 2>/dev/null | cut -c1-400 || true)"
   [ -z "$failure" ] || echo "run failed: $failure" >&2
   exit 1
 fi
+if [ "$pull_failed" = 1 ]; then exit 1; fi
 # Completed, NativeAOT, verify passed (unless ALLOW_NO_VERIFY=1): scripts/lib/benchmark-checks.sh, shared with iOS.
 # Against the emulator address this launch passed, too: a run that read another intent used another host.
-check_run_file "$out/$mode-run.txt" "identical" "launched with --ez verify false?" "$app_host:$port"
+check_run_file "$out/pending/$mode-run.txt" "identical" "launched with --ez verify false?" "$app_host:$port" "$launch_id"
+mv "$out/pending/"* "$out/"
+rmdir "$out/pending"
 # Only a finished, passing run is summarized; a summarizer error still fails the script.
 python3 -I "$root/scripts/summarize-benchmark.py" "$out" >/dev/null

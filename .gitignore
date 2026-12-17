@@ -10,6 +10,7 @@ obj/
 
 # Raw logcat captured by scripts/run-android-benchmark.sh (large; summaries keep what matters)
 results/**/logcat.txt
+results/**/launch.txt
 
 # Gradle (android/)
 .gradle/
