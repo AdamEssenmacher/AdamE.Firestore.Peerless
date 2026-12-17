@@ -9,9 +9,14 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      mac_mini:
+        description: Run Apple jobs on the Mac mini (requires approval)
+        type: boolean
+        default: false
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ inputs.mac_mini && 'mini-' || '' }}${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -113,18 +118,43 @@ jobs:
           # The first emulator the action starts listens on port 5554.
           script: scripts/test-android-managed.sh emulator-5554
 
+  # One approval covers both Apple jobs. No runner on the Mac is allocated while waiting.
+  approve-mini:
+    if: github.event_name == 'workflow_dispatch' && inputs.mac_mini && github.actor == github.repository_owner
+    environment: peerless-mini
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Approved Apple jobs for $GITHUB_SHA"
+
   ios:
     name: iOS shim, library and benchmark
     # GitHub's macOS image with Xcode 27 (a preview label; see actions/runner-images#14404).
-    runs-on: xcode-27
+    needs: approve-mini
+    if: ${{ !cancelled() && (!inputs.mac_mini || needs.approve-mini.result == 'success') }}
+    runs-on: ${{ inputs.mac_mini && 'peerless-mini' || 'xcode-27' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - &mini-toolchain
+        name: Use preinstalled Mac mini toolchain
+        if: inputs.mac_mini
+        run: |
+          export DEVELOPER_DIR=/Applications/Xcode-27.2.0.app/Contents/Developer
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          dotnet --version
+          dotnet workload list
       - name: Select Xcode 27.2
+        if: ${{ !inputs.mac_mini }}
         run: sudo xcode-select -s /Applications/Xcode_27.2.app && xcodebuild -version
       - uses: actions/setup-dotnet@v4
+        if: ${{ !inputs.mac_mini }}
         with:
           global-json-file: global.json
       - name: Install the iOS workload
+        if: ${{ !inputs.mac_mini }}
         run: dotnet workload install ios --version "$WORKLOAD_VERSION"
       - name: Build the iOS library
         run: dotnet build src/AdamE.Firestore.Peerless.iOS -c Release
@@ -144,25 +174,39 @@ jobs:
           print(newest["identifier"], iphones[-1]["identifier"])')
           echo "runtime=$runtime device=$device"
           udid="$(xcrun simctl create peerless-ci "$device" "$runtime")"
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
-          echo "udid=$udid" >> "$GITHUB_OUTPUT"
       - name: Objective-C shim tests
         run: scripts/test-ios-shim.sh "${{ steps.simulator.outputs.udid }}"
       - name: Managed receiver tests
         run: scripts/test-ios-managed.sh "${{ steps.simulator.outputs.udid }}"
+      - name: Delete the CI simulator
+        if: always() && steps.simulator.outputs.udid != ''
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+        run: xcrun simctl delete "$UDID"
 
   macos-pack:
     name: macOS NuGet dependencies and restore conflicts
-    runs-on: xcode-27
+    needs: approve-mini
+    if: ${{ !cancelled() && (!inputs.mac_mini || needs.approve-mini.result == 'success') }}
+    runs-on: ${{ inputs.mac_mini && 'peerless-mini' || 'xcode-27' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - *mini-toolchain
       - name: Select Xcode 27.2
+        if: ${{ !inputs.mac_mini }}
         run: sudo xcode-select -s /Applications/Xcode_27.2.app && xcodebuild -version
       - uses: actions/setup-dotnet@v4
+        if: ${{ !inputs.mac_mini }}
         with:
           global-json-file: global.json
       - name: Install the macOS workload
+        if: ${{ !inputs.mac_mini }}
         run: dotnet workload install macos --version "$WORKLOAD_VERSION"
       - name: Verify macOS NuGet dependencies and restore conflicts
         run: python3 scripts/test-package-dependencies.py macOS

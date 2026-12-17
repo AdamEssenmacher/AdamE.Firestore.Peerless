@@ -55,6 +55,12 @@ reports NU1608 as a warning. To fail restore on that warning, add the following 
 `AdamE.Firestore.Peerless.NoApple.slnf` is the solution without its iOS projects, for machines without the `ios`
 workload (for example Linux CI): `dotnet build AdamE.Firestore.Peerless.NoApple.slnf`.
 
+For a trusted branch, the repository owner can choose **Actions → CI → Run workflow → Run Apple jobs on the Mac mini**.
+Review the selected commit before approving the `peerless-mini` deployment. This runs the iOS and macOS checks
+serially on the Mac with its installed Xcode and .NET workloads. Core and Android stay on GitHub. Pushes, pull
+requests and manual runs with the box unchecked use GitHub-hosted runners throughout. If the Mac is offline,
+start a hosted run with the box unchecked.
+
 ```bash
 dotnet test --project tests/AdamE.Firestore.Peerless.Tests        # decoder, properties, golden frames
 dotnet run -c Release --project benchmarks/AdamE.Firestore.Peerless.Benchmarks.Decoder   # decode time and allocation
