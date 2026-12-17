@@ -121,7 +121,9 @@ jobs:
 
   # Fail explicitly instead of reporting success with both Apple jobs skipped.
   reject-mini:
-    if: inputs.mac_mini && (github.actor != github.repository_owner || github.ref_type != 'branch')
+    if: >-
+      inputs.mac_mini && (github.actor != github.repository_owner ||
+      github.triggering_actor != github.repository_owner || github.ref_type != 'branch')
     runs-on: ubuntu-latest
     steps:
       - run: |
@@ -130,7 +132,9 @@ jobs:
 
   # One approval covers both Apple jobs. No runner on the Mac is allocated while waiting.
   approve-mini:
-    if: github.event_name == 'workflow_dispatch' && inputs.mac_mini && github.actor == github.repository_owner && github.ref_type == 'branch'
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.mac_mini && github.ref_type == 'branch' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     environment: peerless-mini
     runs-on: ubuntu-latest
     steps:
@@ -138,10 +142,11 @@ jobs:
 
   ios:
     name: iOS shim, library and benchmark
+    # A single-job rerun can reuse an earlier approval. Check the current requester again.
     needs: approve-mini
-    if: ${{ !cancelled() && (!inputs.mac_mini || needs.approve-mini.result == 'success') }}
+    if: ${{ !cancelled() && (!inputs.mac_mini || (needs.approve-mini.result == 'success' && github.triggering_actor == github.repository_owner)) }}
     runs-on: ${{ inputs.mac_mini && 'peerless-mini' || 'xcode-27' }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.mac_mini && 60 || 360 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -188,6 +193,8 @@ jobs:
           for devices in json.load(sys.stdin)["devices"].values():
               for device in devices:
                   if device["name"] == "peerless-ci":
+                      if device["state"] != "Shutdown":
+                          subprocess.run(["xcrun", "simctl", "shutdown", device["udid"]], check=False)
                       subprocess.run(["xcrun", "simctl", "delete", device["udid"]], check=True)'
       - name: Boot a simulator
         id: simulator
@@ -212,14 +219,16 @@ jobs:
         if: always() && steps.simulator.outputs.udid != ''
         env:
           UDID: ${{ steps.simulator.outputs.udid }}
-        run: xcrun simctl delete "$UDID"
+        run: |
+          xcrun simctl shutdown "$UDID" || true
+          xcrun simctl delete "$UDID"
 
   macos-pack:
     name: macOS NuGet dependencies and restore conflicts
     needs: approve-mini
-    if: ${{ !cancelled() && (!inputs.mac_mini || needs.approve-mini.result == 'success') }}
+    if: ${{ !cancelled() && (!inputs.mac_mini || (needs.approve-mini.result == 'success' && github.triggering_actor == github.repository_owner)) }}
     runs-on: ${{ inputs.mac_mini && 'peerless-mini' || 'xcode-27' }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.mac_mini && 60 || 360 }}
     steps:
       - uses: actions/checkout@v4
         with:
