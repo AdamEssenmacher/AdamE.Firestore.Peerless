@@ -35,7 +35,10 @@ def check_android(root, payload, assembly, scratch):
 
 def check_ios(root, payload, assembly, scratch):
     source = (root / "src/AdamE.Firestore.Peerless.iOS/Native.cs").read_text()
-    version = re.search(r"const int AbiVersion = (\d+);", source).group(1)
+    match = re.search(r"const int AbiVersion = (\d+);", source)
+    require(match, "Could not read AbiVersion from AdamE.Firestore.Peerless.iOS/Native.cs. "
+                   "Check the constant declaration and update the ABI pattern in scripts/package_assets.py.")
+    version = match.group(1)
     entries = re.findall(r'EntryPoint = "(adame_peerless_\w+)"', source)
     require(entries and all(entry.encode() in assembly for entry in entries), "missing managed imports")
     with ZipFile(BytesIO(payload)) as resources:

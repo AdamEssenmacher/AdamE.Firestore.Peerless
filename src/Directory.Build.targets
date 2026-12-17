@@ -36,8 +36,9 @@
           Condition="'$(DesignTimeBuild)' != 'true' And
                      ('$(_PeerlessPacking)' == 'true' Or '$(GeneratePackageOnBuild)' == 'true')">
     <Delete Files="$(PeerlessShimAar)" Condition="'$(PeerlessShimAar)' != ''" />
+    <Delete Files="$(PeerlessShimXcframework)/Info.plist" Condition="'$(PeerlessShimXcframework)' != ''" />
     <!-- A separate SDK stamp controls creation of the binding resource zip. -->
-    <Delete Files="$(PeerlessShimXcframework)/Info.plist;$(BindingResourcePath).stamp;$(BindingResourcePath).zip"
+    <Delete Files="$(BindingResourcePath).stamp;$(BindingResourcePath).zip"
             Condition="'$(PeerlessShimXcframework)' != '' And '$(BindingResourcePath)' != ''" />
   </Target>
 </Project>
