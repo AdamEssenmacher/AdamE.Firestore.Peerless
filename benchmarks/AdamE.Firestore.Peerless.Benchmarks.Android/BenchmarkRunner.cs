@@ -18,7 +18,8 @@ internal enum ListenMode
 }
 
 /// <summary>Where the run reaches the Firestore emulator, how it listens, and how much it does.</summary>
-internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, BenchmarkPlan Plan, bool Verify)
+internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, BenchmarkPlan Plan, bool Verify,
+    string LaunchId, bool TraceRace)
 {
     public string ModeName => Mode switch
     {
@@ -42,7 +43,9 @@ internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, 
             intent?.GetIntExtra("updates", BenchmarkPlan.DefaultUpdatesPerSize) ?? BenchmarkPlan.DefaultUpdatesPerSize,
             intent?.GetIntExtra("singleUpdates", BenchmarkPlan.DefaultSingleDocumentUpdates)
                 ?? BenchmarkPlan.DefaultSingleDocumentUpdates),
-        intent?.GetBooleanExtra("verify", true) ?? true);
+        intent?.GetBooleanExtra("verify", true) ?? true,
+        intent?.GetStringExtra("launchId") ?? "manual",
+        intent?.GetBooleanExtra("traceRace", false) ?? false);
 }
 
 /// <summary>
@@ -98,6 +101,8 @@ internal sealed class BenchmarkRunner(Context context, BenchmarkOptions options,
         using var writer = new ResultWriter(directory, options.ModeName);
         results = writer;
         writer.Note("mode", options.ModeName);
+        writer.Note("launchId", options.LaunchId);
+        writer.Note("traceRace", options.TraceRace.ToString());
         writer.Note("project", BenchmarkPlan.ProjectId);
         writer.Note("emulator", $"{options.Host}:{options.Port}");
         writer.Note("runtime", System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription);
@@ -280,6 +285,18 @@ internal sealed class BenchmarkRunner(Context context, BenchmarkOptions options,
             first.TrySetResult(snapshot);
     }
 
+    // Opt in only for the race self-check. No document data, no change to production listeners or measured samples.
+    private sealed class RaceTrace(string launchId, int listener) : IFrameObserver
+    {
+        public void Write(string stage) =>
+            Log.Info(Tag, $"race launch={launchId} listener={listener} ticks={Stopwatch.GetTimestamp()} {stage}");
+
+        public void Arrived(in FrameArrival arrival) =>
+            Write($"arrived javaStartNs={arrival.StartNanos} encodeNs={arrival.EncodeNanos} bytes={arrival.Length}");
+
+        public void Completed() => Write("callback returned");
+    }
+
     /// <summary>
     /// Checks PeerlessListener's removal contract under load: disposed from a thread-pool thread while frames keep
     /// arriving (both deliveries), no callback may still be running when Dispose returns, and none may start after it.
@@ -306,6 +323,9 @@ internal sealed class BenchmarkRunner(Context context, BenchmarkOptions options,
                 bool forceMidCallback = iteration % 2 == 0; // every other round disposes while a callback is certainly running
                 var flowing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var delivery = iteration % 4 < 2 ? FrameDelivery.DirectBuffer : FrameDelivery.ByteArray;
+                RaceTrace? trace = options.TraceRace ? new RaceTrace(options.LaunchId, iteration) : null;
+                trace?.Write($"registering delivery={delivery} midCallback={forceMidCallback}");
                 IDisposable registration = PeerlessListener.Listen(
                     query,
                     _ =>
@@ -314,6 +334,7 @@ internal sealed class BenchmarkRunner(Context context, BenchmarkOptions options,
                             Interlocked.Increment(ref violations); // started after Dispose returned
                         Volatile.Write(ref inside, 1);
                         int frame = Interlocked.Increment(ref frames);
+                        trace?.Write($"delivered frame={frame}");
                         if (forceMidCallback && frame >= 2)
                         {
                             started.TrySetResult();
@@ -330,19 +351,25 @@ internal sealed class BenchmarkRunner(Context context, BenchmarkOptions options,
                     },
                     error =>
                     {
+                        trace?.Write($"error={error.GetType().Name}");
                         // Both, since forced mid-callback rounds wait on started: an error must not become a timeout.
                         flowing.TrySetException(error);
                         started.TrySetException(error);
                     },
-                    iteration % 4 < 2 ? FrameDelivery.DirectBuffer : FrameDelivery.ByteArray,
-                    observer: null);
+                    delivery,
+                    observer: trace);
+                trace?.Write("registered");
 
                 using var stop = new CancellationTokenSource();
                 Exception? bodyFailure = null;
                 Task writes = Task.Run(async () =>
                 {
                     for (int write = 0; !stop.IsCancellationRequested; write++)
+                    {
                         await PrepareUpdate(collection, BenchmarkPlan.DocumentId(write % 50), write)().ConfigureAwait(false);
+                        if (write == 0)
+                            trace?.Write("first write completed");
+                    }
                 });
 
                 try
@@ -352,16 +379,19 @@ internal sealed class BenchmarkRunner(Context context, BenchmarkOptions options,
                     {
                         if (Volatile.Read(ref inside) == 1)
                             Interlocked.Increment(ref disposedMidCallback);
+                        trace?.Write("disposing");
                         registration.Dispose();
                         if (Volatile.Read(ref inside) == 1)
                             Interlocked.Increment(ref violations); // still running after Dispose returned
                         Volatile.Write(ref returned, 1);
+                        trace?.Write("disposed");
                     }).ConfigureAwait(false);
 
                     await Task.Delay(300).ConfigureAwait(false); // writes continue: frames for the removed listener must not arrive
                 }
                 catch (Exception exception)
                 {
+                    trace?.Write($"failed={exception.GetType().Name} frames={Volatile.Read(ref frames)} writer={writes.Status}");
                     bodyFailure = exception;
                     throw;
                 }
@@ -373,6 +403,7 @@ internal sealed class BenchmarkRunner(Context context, BenchmarkOptions options,
                     // leave them running.
                     await stop.CancelAsync().ConfigureAwait(false);
                     registration.Dispose();
+                    trace?.Write("cleanup disposed");
                     try
                     {
                         await writes.WaitAsync(VerifyTimeout).ConfigureAwait(false);

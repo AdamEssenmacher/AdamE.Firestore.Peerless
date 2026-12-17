@@ -21,9 +21,9 @@ check_firestore_emulator() {
 
 # The run only counts if it completed, as NativeAOT, with its verify check passed (unless ALLOW_NO_VERIFY=1), and,
 # when <emulator> is given, against that emulator (the run file's "emulator: <host>:<port>" line).
-# Usage: check_run_file <run-file> <verify-line-prefix> <how verify gets skipped, for the message> [<emulator>]
+# Usage: check_run_file <run-file> <verify-line-prefix> <how verify gets skipped, for the message> [<emulator>] [<launch-id>]
 check_run_file() {
-  local run_file="$1" verify="$2" skipped="$3" emulator="${4:-}"
+  local run_file="$1" verify="$2" skipped="$3" emulator="${4:-}" launch_id="${5:-}"
   grep -qx "outcome: completed" "$run_file" \
     || { echo "run failed: $(grep '^failure:' "$run_file" | cut -c1-400)" >&2; exit 1; }
   grep -qx "nativeAot: True" "$run_file" || { echo "not a NativeAOT run" >&2; exit 1; }
@@ -31,6 +31,11 @@ check_run_file() {
     # The run must have used the emulator the script checked and cleared, however its launch arguments were spelled.
     grep -qx "emulator: $emulator" "$run_file" \
       || { echo "run used a different emulator than $emulator: $(grep '^emulator:' "$run_file")" >&2; exit 1; }
+  fi
+  # The same host and mode can still come from a relaunched task with stale options.
+  if [ -n "$launch_id" ] && [ "$(grep '^launchId:' "$run_file")" != "launchId: $launch_id" ]; then
+    echo "run has a missing, duplicate or mismatched launchId (expected $launch_id)" >&2
+    exit 1
   fi
   # A run without its verify check proves nothing about its values: refused unless ALLOW_NO_VERIFY=1.
   grep -q "^verify: $verify" "$run_file" || [[ "${ALLOW_NO_VERIFY:-0}" == "1" ]] \

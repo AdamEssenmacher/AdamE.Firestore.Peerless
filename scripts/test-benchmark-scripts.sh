@@ -92,6 +92,11 @@ check "run has no passing verify check (launched with -verify NO? set ALLOW_NO_V
   "$(run_file "outcome: completed" "nativeAot: True" "emulator: 127.0.0.1:8181")" \
   "read back as written" "launched with -verify NO?" 127.0.0.1:8181
 
+for ids in "" "launchId: current\nlaunchId: stale"; do
+  check "run has a missing, duplicate or mismatched launchId (expected current)" \
+    "$(run_file "outcome: completed" "nativeAot: True" "verify: identical" "$(printf '%b' "$ids")")" identical "x" "" current
+done
+
 out="$( (check_firestore_emulator 127.0.0.1 8080) 2>&1)" && status=0 || status=$?
 expect "port 8080 refused" "1:Port 8080 belongs to another Firebase emulator setup on this machine (the CI runner's); use 8181." "$status:$out"
 
@@ -114,6 +119,7 @@ case "$cmd" in
   pull)
     if [[ "$1" == *-run.txt ]] && [ -f "$state/host" ]; then
       sed "s/^emulator: .*/emulator: $(cat "$state/host")/" "$FAKE_RUN/${1##*/}" > "$2"
+      echo "launchId: ${FAKE_LAUNCH_ID:-$(cat "$state/launchId")}" >> "$2"
     else
       cp "$FAKE_RUN/${1##*/}" "$2"
     fi ;;
@@ -160,14 +166,17 @@ case "$cmd" in
       "settings delete global hidden_api_policy") echo null > "$state/policy" ;;
       "cmd package resolve-activity"*) echo "com.adame.firestore.peerless.benchmarks/.MainActivity" ;;
       "am start"*)
+        if [ "${FAKE_START_FAILURE:-0}" = 1 ]; then echo "start failed" >&2; exit 1; fi
         # Remembers --es host and --ei port, for the run file pull hands back.
         args=("$@"); host="" port=""
         for ((i = 0; i < ${#args[@]}; i++)); do
+          [ "${args[$i]}" = "launchId" ] && echo "${args[$((i + 1))]}" > "$state/launchId"
           [ "${args[$i]}" = "host" ] && host="${args[$((i + 1))]}"
           [ "${args[$i]}" = "port" ] && port="${args[$((i + 1))]}"
         done
         echo "$host:$port" > "$state/host" ;;
-      *) ;; # am force-stop, rm -f, pidof
+      pidof*) exit 1 ;; # no process remains after the force-stop
+      *) ;; # am force-stop, rm -f
     esac ;;
   *) echo "fake adb: unexpected $cmd" >&2; exit 1 ;;
 esac
@@ -190,10 +199,15 @@ scenario() {
   local status=0
   env PATH="$bin:$PATH" FAKE_STATE="$state" FAKE_RUN="$sample_run" RESULTS_DIR="$state/results" "$@" \
     "$root/scripts/run-android-benchmark.sh" "$serial" peerless-direct > "$state/stdout" 2> "$state/stderr" || status=$?
-  expect "$name: exit status" 0 "$status"
+  expect "$name: exit status" "${expected_status:-0}" "$status"
   err="$(cat "$state/stderr")"; calls="$(cat "$state/calls")"
   host="$(cat "$state"/results/*/host.txt 2>/dev/null || true)"
-  [ -f "$(echo "$state"/results/*/summary.md)" ] || fail "$name: no summary.md"
+  if [ "${expected_status:-0}" = 0 ]; then
+    [ -f "$(echo "$state"/results/*/summary.md)" ] || fail "$name: no summary.md"
+  else
+    [ ! -f "$(echo "$state"/results/*/summary.md)" ] || fail "$name: summarized rejected run"
+    [ -s "$(echo "$state"/results/*/logcat.txt)" ] || fail "$name: missing failure log"
+  fi
   expect "$name: hidden_api_policy restored" 0 "$(cat "$state/policy")"
 }
 size() { cat "$state/size.$1"; }
@@ -209,6 +223,15 @@ contains "emulator: main restored" "logcat -b main -G 256K" "$calls"
 lacks "emulator: system not resized" "-b system -G" "$calls"
 contains "emulator: crash warning" "crash buffer as 1M, rounded down, and its exact size is unknown; if it is enlarged, it won't be restored afterwards." "$err"
 lacks "emulator: logcat complete" "logcat may be incomplete" "$host"
+
+contains "emulator: launch identity" "launchId: $(cat "$state/launchId")" "$host"
+expected_status=1 scenario stale emulator-5650 262144 262144 262144 "" FAKE_LAUNCH_ID=old ALLOW_NO_VERIFY=1
+contains "stale intent rejected" "mismatched launchId" "$err"
+contains "stale file retained" "launchId: old" "$(cat "$state"/results/*/pending/peerless-direct-run.txt)"
+if compgen -G "$state/results/*/*-samples.csv" >/dev/null; then fail "stale run visible to compare-android"; fi
+expected_status=1 scenario launch-failed emulator-5650 262144 262144 262144 "" FAKE_START_FAILURE=1
+contains "start failure retained" "start failed" "$(cat "$state"/results/*/launch.txt)"
+contains "start failure outcome" "outcome: launch-failed" "$host"
 
 # The same on Android 9's "256Kb" format, with main already 16M (nothing to do, and not reported incomplete).
 scenario legacy emulator-5650 16777216 262144 65536 "" FAKE_LEGACY=1
