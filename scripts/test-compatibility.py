@@ -1,8 +1,11 @@
 """Run the mobile compatibility suite against a private, ephemeral Firestore emulator."""
 
 import argparse
+from contextlib import contextmanager
 import hashlib
+import os
 from pathlib import Path
+import signal
 import socket
 import subprocess
 import tempfile
@@ -13,6 +16,52 @@ JAR = "cloud-firestore-emulator-v1.22.0.jar"
 SHA256 = "9b6498b7f62714d67f48f59b3818883cd682dbcd46b9f59511de81c97bb5166c"
 
 
+# Only record cancellation in the handler. Raising there can interrupt Popen before we
+# have a process handle, or interrupt cleanup when a second signal arrives.
+cancelled = None
+
+
+def cancel(signum, frame):
+    global cancelled
+    cancelled = cancelled or signum
+
+
+def check_cancelled():
+    if cancelled:
+        raise SystemExit(128 + cancelled)
+
+
+@contextmanager
+def process_group(command, **kwargs):
+    check_cancelled()
+    child = subprocess.Popen(command, start_new_session=True, **kwargs)
+    try:
+        yield child
+    finally:
+        # A script may leave children running even if its own process already exited.
+        try:
+            os.killpg(child.pid, signal.SIGTERM)
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                child.poll()
+                os.killpg(child.pid, 0)
+                time.sleep(0.05)
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        child.wait(timeout=2)
+
+
+def run_command(command, **kwargs):
+    with process_group(command, **kwargs) as child:
+        while child.poll() is None:
+            check_cancelled()
+            time.sleep(0.1)
+        check_cancelled()
+        if child.returncode:
+            raise subprocess.CalledProcessError(child.returncode, command)
+
+
 def emulator_jar(work):
     cached = Path.home() / ".cache/firebase/emulators" / JAR
     if cached.is_file() and hashlib.sha256(cached.read_bytes()).hexdigest() == SHA256:
@@ -20,9 +69,9 @@ def emulator_jar(work):
 
     # Leave the Firebase CLI's cache untouched, even if its copy is incomplete.
     jar = work / JAR
-    subprocess.run(["curl", "--fail", "--silent", "--show-error", "--retry", "3",
-                    "--max-time", "120", "-o", jar,
-                    f"https://storage.googleapis.com/firebase-preview-drop/emulator/{JAR}"], check=True)
+    run_command(["curl", "--fail", "--silent", "--show-error", "--retry", "3",
+                 "--max-time", "120", "-o", jar,
+                 f"https://storage.googleapis.com/firebase-preview-drop/emulator/{JAR}"])
     if hashlib.sha256(jar.read_bytes()).hexdigest() != SHA256:
         raise RuntimeError(f"Unexpected SHA-256 for {jar}")
     return jar
@@ -43,11 +92,13 @@ def run(work, platform, device):
     jar = emulator_jar(work)
 
     log = work / "firestore.log"
-    with log.open("wb") as out:
-        server = subprocess.Popen(["java", "-jar", jar, "--host", "127.0.0.1", "--port", "8181",
-                                   "--project_id", "demo-peerless"], cwd=work, stdout=out, stderr=subprocess.STDOUT)
+    command = ["java", "-jar", jar, "--host", "127.0.0.1", "--port", "8181", "--project_id", "demo-peerless"]
+    with log.open("wb") as out, process_group(
+        command, cwd=work, stdout=out, stderr=subprocess.STDOUT
+    ) as server:
         try:
             for _ in range(120):
+                check_cancelled()
                 if server.poll() is not None:
                     raise RuntimeError("Firestore emulator exited at startup")
                 if "Dev App Server is now running" in log.read_text(errors="replace"):
@@ -55,26 +106,26 @@ def run(work, platform, device):
                 time.sleep(0.25)
             else:
                 raise TimeoutError("Firestore emulator did not start within 30 seconds")
-            subprocess.run([ROOT / f"scripts/test-{platform}-managed.sh", "--compat", device],
-                           cwd=ROOT, check=True)
+            run_command([ROOT / f"scripts/test-{platform}-managed.sh", "--compat", device],
+                        cwd=ROOT)
             if server.poll() is not None:
                 raise RuntimeError("Firestore emulator exited during the test")
         except Exception:
             print(log.read_text(errors="replace"))
             raise
-        finally:
-            server.terminate()
-            try:
-                server.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                server.kill()
-                server.wait()
 
 
-if __name__ == "__main__":
+def main():
+    signal.signal(signal.SIGTERM, cancel)
+    signal.signal(signal.SIGINT, cancel)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("platform", choices=["android", "ios"])
     parser.add_argument("device", help="Android emulator serial or iOS simulator UDID")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="peerless-compat-") as directory:
         run(Path(directory), args.platform, args.device)
+    check_cancelled()
+
+
+if __name__ == "__main__":
+    main()

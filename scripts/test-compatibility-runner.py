@@ -1,6 +1,11 @@
 """Offline regressions for the compatibility runner's cache and port handling."""
 
 import hashlib
+import os
+import signal
+import subprocess
+import sys
+import time
 import importlib.util
 from pathlib import Path
 import tempfile
@@ -25,18 +30,17 @@ class RunnerTests(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
-    @patch.object(compat.subprocess, "run")
+    @patch.object(compat, "run_command")
     def test_valid_cache_avoids_network(self, download):
         self.cached.write_bytes(b"valid")
         self.assertEqual(compat.emulator_jar(self.work), self.cached)
         download.assert_not_called()
 
-    @patch.object(compat.subprocess, "run")
+    @patch.object(compat, "run_command")
     def test_corrupt_cache_is_preserved_and_download_verified(self, download):
         self.cached.write_bytes(b"partial")
         def provide(data):
-            def write(command, check):
-                self.assertTrue(check)
+            def write(command):
                 destination = command[command.index("-o") + 1]
                 self.assertEqual(destination, self.work / compat.JAR)
                 destination.write_bytes(data)
@@ -56,6 +60,67 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "8181.*starts its own Firestore emulator"):
             compat.run(self.work, "android", "emulator-5554")
         jar.assert_not_called()
+
+    def test_sigterm_reaps_server_and_stubborn_runner_and_signals_descendant(self):
+        # Never touch a device, a real jar or a host port. Only signal the wrapper.
+        scripts = self.work / "scripts"
+        scripts.mkdir()
+        server = self.work / "java"
+        server.write_text("""#!/bin/sh
+echo $$ > "$STUB_DIR/server.pid"
+echo 'Dev App Server is now running'
+exec sleep 60
+""")
+        runner = scripts / "test-android-managed.sh"
+        runner.write_text("""#!/bin/sh
+echo $$ > runner.pid
+sh -c 'trap "touch signalled; exit 0" TERM; touch ready; while true; do sleep 1; done' &
+trap '' TERM
+wait
+exec sleep 60
+""")
+        server.chmod(0o755)
+        runner.chmod(0o755)
+        bootstrap = """
+import importlib.util, sys
+from pathlib import Path
+from unittest.mock import MagicMock
+spec = importlib.util.spec_from_file_location("compat", sys.argv.pop(1))
+compat = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(compat)
+compat.socket.socket = MagicMock()
+compat.emulator_jar = lambda work: work / "stub.jar"
+compat.ROOT = Path.cwd()
+compat.main()
+"""
+        env = dict(os.environ, STUB_DIR=str(self.work), PATH=f"{self.work}:{os.environ['PATH']}")
+        wrapper = subprocess.Popen([sys.executable, "-B", "-c", bootstrap, compat.__file__, "android", "emulator-5554"],
+                                   cwd=self.work, env=env)
+        try:
+            for _ in range(100):
+                if (self.work / "ready").exists():
+                    break
+                self.assertIsNone(wrapper.poll())
+                time.sleep(0.05)
+            else:
+                self.fail("Managed runner did not start")
+            wrapper.terminate()
+            time.sleep(0.25)
+            wrapper.terminate()  # A repeated signal must not interrupt cleanup.
+            self.assertEqual(wrapper.wait(timeout=10), 128 + signal.SIGTERM)
+            self.assertTrue((self.work / "signalled").exists())
+            for name in ("server.pid", "runner.pid"):
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int((self.work / name).read_text()), 0)
+        finally:
+            if wrapper.poll() is None:
+                wrapper.kill()
+                wrapper.wait(timeout=5)
+            for path in self.work.glob("*.pid"):
+                try:
+                    os.killpg(int(path.read_text()), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
 
 if __name__ == "__main__":

@@ -97,6 +97,10 @@ jobs:
         run: dotnet workload install android --version "$WORKLOAD_VERSION"
       # Built before the emulator boots so build errors get their own step and the emulator doesn't idle through a
       # cold build; the script's own build afterwards is incremental. x64 matches the emulator's x86_64 ABI.
+      - name: Offline compatibility runner and Android argument tests
+        run: |
+          python3 -B scripts/test-compatibility-runner.py
+          scripts/test-android-managed-args.sh
       - name: Build the managed test app (x86_64)
         run: dotnet build tests/AdamE.Firestore.Peerless.Tests.Android -c Release -p:RuntimeIdentifier=android-x64
       - name: Managed receiver and Firestore compatibility tests
