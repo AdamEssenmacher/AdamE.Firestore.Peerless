@@ -25,3 +25,5 @@ results/**/ios-console.txt
 
 # The iOS shim build (ios/build-shim.sh)
 ios/build/
+
+scripts/__pycache__/

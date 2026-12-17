@@ -26,6 +26,10 @@ get one version, which defaults to `0.1.0-preview.g<commit>`:
 scripts/pack-local.sh ~/RiderProjects/peerless-feed
 ```
 
+Use a normal `dotnet pack` for a mobile project. Packing refreshes the shim before binding it, even
+after switching commits. Mobile packages reject `--no-build` because it bypasses that check.
+Ordinary builds keep the incremental shim build.
+
 The Android, iOS and macOS packages require the exact same core version because they use internal core APIs.
 The Android shim targets Firestore 26 and the package constrains `Xamarin.Firebase.Firestore` to
 `[126.0.2.4,127)`. A direct package reference in your app can override these constraints. NuGet normally

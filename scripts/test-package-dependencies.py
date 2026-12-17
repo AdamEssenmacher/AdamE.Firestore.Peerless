@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """Check the platform package's real manifest and restore behavior against a local feed."""
+from io import BytesIO
 from pathlib import Path
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
+
+from package_assets import AAR, XC, validate
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = "AdamE.Firestore.Peerless"
@@ -13,11 +19,62 @@ FIRESTORE = "Xamarin.Firebase.Firestore"
 VERSION = "0.1.0-preview.dependencytest"
 
 
-def check(platform, feed):
+def pack(root, name, feed):
+    subprocess.run(["dotnet", "pack", f"src/{name}", "-c", "Release",
+                    f"-p:Version={VERSION}", "-o", feed], cwd=root, check=True)
+    with ZipFile(feed / f"{name}.{VERSION}.nupkg") as archive:
+        validate(root, archive, name, VERSION)
+
+
+def check_repack(root, platform, package, feed):
+    # Simulate a checkout with newer generated artifacts. Touch the iOS SDK's
+    # own binding stamp too, so refreshing only the xcframework is insufficient.
+    if platform == "Android":
+        stale = [root / AAR]
+        suffix = ".aar"
+    else:
+        output = root / "src" / package / "bin/Release/net11.0-ios"
+        stale = [root / XC / "ios-arm64/libPeerlessShim.a", output / f"{package}.resources.zip"]
+        suffix = ".resources.zip"
+    for path in stale:
+        path.write_bytes(b"stale shim")
+    if platform == "iOS":
+        stale.extend([root / XC / "Info.plist", output / f"{package}.resources.stamp"])
+    future = time.time() + 3600
+    for path in stale:
+        os.utime(path, (future, future))
+    skipped = subprocess.run(["dotnet", "pack", f"src/{package}", "--no-build", "-c", "Release",
+                              "-o", feed], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if skipped.returncode == 0 or "must rebuild the native shim" not in skipped.stdout:
+        sys.exit(f"Expected --no-build to fail for {package}: {skipped.stdout}")
+    pack(root, package, feed)
+
+    with ZipFile(feed / f"{package}.{VERSION}.nupkg") as archive:
+        for defect in ("missing native asset", "version drift"):
+            broken = BytesIO()
+            with ZipFile(broken, "w") as output:
+                for name in archive.namelist():
+                    if defect == "missing native asset" and name.endswith(suffix):
+                        continue
+                    data = archive.read(name)
+                    if defect == "version drift" and name.endswith(".nuspec"):
+                        data = data.replace(VERSION.encode(), b"9.9.9")
+                    output.writestr(name, data)
+            with ZipFile(broken) as candidate:
+                try:
+                    validate(root, candidate, package, VERSION)
+                except (KeyError, ValueError):
+                    print(f"Rejected {defect} in {package}")
+                else:
+                    sys.exit(f"Accepted {defect} in {package}")
+
+
+def check(root, platform, feed):
     package = f"{CORE}.{platform}"
-    for name in (CORE, package):
-        subprocess.run(["dotnet", "pack", f"src/{name}", "-c", "Release",
-                        f"-p:Version={VERSION}", "-o", feed], cwd=ROOT, check=True)
+    pack(root, CORE, feed)
+    pack(root, package, feed)
+    if platform in ("Android", "iOS"):
+        check_repack(root, platform, package, feed)
 
     with ZipFile(feed / f"{package}.{VERSION}.nupkg") as archive:
         manifest = ET.fromstring(archive.read(f"{package}.nuspec"))
@@ -26,6 +83,9 @@ def check(platform, feed):
     if platform == "Android":
         expected[FIRESTORE] = "[126.0.2.4,127.0.0)"
         conflicts[FIRESTORE] = "127.0.0"
+        expected["Xamarin.Grpc.Core"] = "1.82.0.2"
+    elif platform == "iOS":
+        expected["AdamE.Firebase.iOS.CloudFirestore"] = "12.18.0"
     for name, constraint in expected.items():
         versions = [d.get("version", "").replace(" ", "") for d in manifest.findall(".//{*}dependency")
                     if d.get("id") == name]
@@ -74,4 +134,12 @@ if __name__ == "__main__":
     if sys.argv[1:] not in (["Android"], ["iOS"], ["macOS"]):
         sys.exit(f"Usage: {sys.argv[0]} Android|iOS|macOS")
     with tempfile.TemporaryDirectory() as directory:
-        check(sys.argv[1], Path(directory))
+        # Confine stale artifacts to an isolated checkout even if a test is interrupted.
+        root = Path(directory) / "sources"
+        paths = subprocess.check_output(["git", "ls-files", "-z", "--", "src", "android", "ios",
+                                         "macos", "Package.swift", "Directory.*.props", "global.json"],
+                                        cwd=ROOT, text=True)
+        for path in paths.rstrip("\0").split("\0"):
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / path, root / path)
+        check(root, sys.argv[1], Path(directory) / "feed")

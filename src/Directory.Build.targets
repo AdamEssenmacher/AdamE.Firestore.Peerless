@@ -9,4 +9,24 @@
       </_ProjectReferencesWithVersions>
     </ItemGroup>
   </Target>
+
+  <!-- NuGet runs _IntermediatePack before the normal Build dependency of
+       GenerateNuspec. Invalidate generated inputs before the binding targets
+       read them, even when checkout timestamps make them appear up to date. -->
+  <Target Name="PreparePeerlessPack" BeforeTargets="_IntermediatePack"
+          Condition="'$(PeerlessShimDirectory)' != ''">
+    <Error Condition="'$(NoBuild)' == 'true'"
+           Text="Peerless mobile packages must rebuild the native shim. Run dotnet pack without --no-build." />
+    <PropertyGroup>
+      <_PeerlessPacking>true</_PeerlessPacking>
+    </PropertyGroup>
+  </Target>
+
+  <Target Name="InvalidatePeerlessShim" BeforeTargets="BuildPeerlessShim"
+          Condition="'$(_PeerlessPacking)' == 'true' Or '$(GeneratePackageOnBuild)' == 'true'">
+    <Delete Files="$(PeerlessShimAar)" Condition="'$(PeerlessShimAar)' != ''" />
+    <!-- A separate SDK stamp controls creation of the binding resource zip. -->
+    <Delete Files="$(PeerlessShimXcframework)/Info.plist;$(BindingResourcePath).stamp;$(BindingResourcePath).zip"
+            Condition="'$(PeerlessShimXcframework)' != '' And '$(BindingResourcePath)' != ''" />
+  </Target>
 </Project>
