@@ -98,6 +98,12 @@ static async Task ExerciseLifecycle(bool broken, bool retainLast = false, string
             listeners[0].Deliver(-1);
             listeners[0].Deliver(2);
         }
+        if (message == "converged 2" && fault == "stale-pair")
+        {
+            // A brief app switch while still visible must not preload the round-two waits.
+            ListenerLifecycle.SetBackground(true);
+            ListenerLifecycle.SetBackground(false);
+        }
         if (message == "converged 6" && fault == "background")
             ListenerLifecycle.SetBackground(true);
         if (message is "converged 2" or "converged 4" or "converged 6")
@@ -121,6 +127,7 @@ foreach ((string fault, string reason) in new[]
 {
     ("empty", "Invalid lifecycle snapshot on listener 0 after version 2"),
     ("background", "Unexpected lifecycle transition in round 3"),
+    ("stale-pair", "Unexpected lifecycle transition in round 1"),
 })
 {
     try

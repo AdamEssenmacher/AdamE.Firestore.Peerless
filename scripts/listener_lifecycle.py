@@ -48,6 +48,23 @@ def check_transitions(lines, marker):
         raise RuntimeError(f"Unexpected lifecycle transitions at {marker}: {observed}")
 
 
+def wait_for_marker(read, launch, marker):
+    deadline = time.monotonic() + 75
+    while time.monotonic() < deadline:
+        try:
+            lines = read().splitlines()
+        except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            lines = []
+        if f"launchId: {launch}" in lines:
+            if "outcome: failed" in lines:
+                raise RuntimeError(f"App failed while waiting for {marker}")
+            if f"lifecycle: {marker}" in lines:
+                check_transitions(lines, marker)
+                print(marker, flush=True)
+                return
+        time.sleep(0.5)
+    raise TimeoutError(f"No {marker} for launch {launch}")
+
 def run(platform, target, launch, port, path, out, host):
     def adb(*args):
         return command("adb", "-s", target, "shell", *args)
@@ -67,21 +84,7 @@ def run(platform, target, launch, port, path, out, host):
         return data
 
     def wait(marker):
-        deadline = time.monotonic() + 75
-        while time.monotonic() < deadline:
-            try:
-                lines = read().splitlines()
-            except (FileNotFoundError, subprocess.CalledProcessError):
-                lines = []
-            if f"launchId: {launch}" in lines:
-                if "outcome: failed" in lines:
-                    raise RuntimeError(f"App failed while waiting for {marker}")
-                if f"lifecycle: {marker}" in lines:
-                    check_transitions(lines, marker)
-                    print(marker, flush=True)
-                    return
-            time.sleep(0.5)
-        raise TimeoutError(f"No {marker} for launch {launch}")
+        wait_for_marker(read, launch, marker)
 
     def background():
         if platform == "android":

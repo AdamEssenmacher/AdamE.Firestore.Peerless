@@ -1,7 +1,9 @@
 """Offline tests for the ordering of the launch-specific emulator writes."""
+import subprocess
 import unittest
+from unittest.mock import Mock, patch
 
-from listener_lifecycle import check_transitions, coordinate
+from listener_lifecycle import check_transitions, coordinate, wait_for_marker
 
 
 class LifecycleDriver(unittest.TestCase):
@@ -46,6 +48,22 @@ class LifecycleDriver(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Unexpected lifecycle transitions"):
             coordinate(wait, lambda: None, lambda: None, writes.append, lambda _: None)
         self.assertEqual(writes, [2, 3, 4, 5, 6])
+
+    @patch("listener_lifecycle.time.sleep")
+    def test_slow_device_read_retries(self, sleep):
+        read = Mock(side_effect=[subprocess.TimeoutExpired("adb", 15),
+                                 "launchId: unit\nlifecycle: away 1\n"])
+        wait_for_marker(read, "unit", "away 1")
+        self.assertEqual(read.call_count, 2)
+        sleep.assert_called_once()
+
+    @patch("listener_lifecycle.time.sleep")
+    @patch("listener_lifecycle.time.monotonic", side_effect=[0, 0, 20, 75])
+    def test_persistent_read_timeouts_respect_original_deadline(self, clock, sleep):
+        read = Mock(side_effect=subprocess.TimeoutExpired("devicectl", 15))
+        with self.assertRaisesRegex(TimeoutError, "No away 1"):
+            wait_for_marker(read, "unit", "away 1")
+        self.assertEqual(read.call_count, 2)
 
     def test_missing_background_marker_stops_external_writes(self):
         def wait(marker):
