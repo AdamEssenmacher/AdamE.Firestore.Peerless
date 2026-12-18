@@ -1,0 +1,149 @@
+"""Validate the two physical runs and export only fixed labels and validated metrics."""
+import csv
+import json
+import re
+from collections import Counter
+
+from listener_lifecycle import check_transitions
+
+
+def require(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def one(lines, name):
+    prefix = name + ": "
+    values = [line[len(prefix):] for line in lines if line.startswith(prefix)]
+    require(len(values) == 1, f"Missing or repeated {name}.")
+    return values[0]
+
+
+def stress(lines, seed):
+    cases = Counter()
+    points = []
+    for line in lines:
+        if line.startswith("stress: begin"):
+            match = re.fullmatch(r"stress: begin seed=(\d+) cycle=(\d+) timing=(\w+) gc=(True|False) ticks=\d+", line)
+            require(match and int(match[1]) == seed and int(match[2]) == sum(cases.values()) + 1,
+                    "Wrong stress seed or cycle order.")
+            cases[match[3]] += 1
+        if line.startswith("stress: settled"):
+            count = 100 * len(points)
+            name = f"after-{count}" if count else "before"
+            match = re.fullmatch(f"stress: settled {name} registered={2*count} disposed={2*count} "
+                                 r"callbacks=(\d+) errors=0 liveCallbackTargets=0", line)
+            require(match and count == sum(cases.values()), "Incomplete or unbalanced stress checkpoint.")
+            callbacks = int(match[1])
+            require(not points or callbacks > points[-1]["callbacks"], "Missing listener delivery.")
+            points.append(dict(cycles=count, registered=count*2, disposed=count*2, callbacks=callbacks,
+                               errors=0, live_targets=0))
+    require(len(points) == 11 and cases == dict(Inside=250, Concurrent=250, BeforeFirst=250, MidCallback=250),
+            "Expected 1,000 cycles covering each disposal schedule.")
+    verdict = f"stress: passed seed={seed} cycles=1000 registered=2000 disposed=2000 callbacks={points[-1]['callbacks']} errors=0"
+    require([x for x in lines if x.startswith("stress: passed")] == [verdict], "Invalid stress verdict.")
+    return points
+
+
+def lifecycle(lines, driver):
+    check_transitions(lines, "passed")
+    markers, deliveries = [], []
+    versions = {}
+    page = 0
+    for line in lines:
+        if not line.startswith("lifecycle: "):
+            continue
+        marker = line.removeprefix("lifecycle: ")
+        if marker.startswith("frame "):
+            match = re.fullmatch(r"frame id=(\d+) version=(\d+) ticks=\d+", marker)
+            require(match, "Invalid lifecycle frame.")
+            listener, version = int(match[1]), int(match[2])
+            require(listener in (0, page) and versions.get(listener, 0) < version <= 7,
+                    "Delivery to stale listener or duplicate version.")
+            versions[listener] = version
+            continue
+        if marker.startswith("away "):
+            page = 0
+        if marker.startswith("attached id="):
+            page = int(marker.split("=")[1])
+        if marker.startswith("converged "):
+            version = int(marker.split()[1])
+            require(page and versions.get(0) == versions.get(page) == version,
+                    "Missing persistent or visible page delivery.")
+            deliveries.append(dict(page=page, version=version))
+        markers.append(marker)
+    expected = ["attached id=0", "attached id=1", "converged 1"]
+    for i in range(1, 4):
+        expected.extend([f"away {i}", f"transition {i} background", f"transition {i} foreground",
+                         f"attached id={i+1}", f"converged {2*i}", f"converged {2*i+1}"])
+    expected.extend(["settled liveCallbackTargets=0", "passed rounds=3 version=7 registrations=5 disposed=5"])
+    require(markers == expected, "Incomplete or unexpected lifecycle transitions.")
+    writes = [line for line in driver if line.startswith("emulator confirmed")]
+    require(writes == [f"emulator confirmed {i}" for i in range(2, 8)], "Missing external writes.")
+    return dict(rounds=3, host_versions=list(range(2, 8)), registered=5, disposed=5, live_targets=0,
+                trace=expected, deliveries=deliveries, suspension="not independently confirmed")
+
+
+def report(folder):
+    meta = json.loads((folder / "manifest.json").read_text())
+    platform, commit, seed = meta["platform"], meta["commit"], meta["seed"]
+    model, version = meta["model"], meta["os"]
+    require(platform in ("android", "iphone") and re.fullmatch("[0-9a-f]{40}", commit)
+            and type(seed) is int and 0 <= seed < 10**9 and re.fullmatch(r"\d+(\.\d+){0,2}", version),
+            "Invalid physical run manifest.")
+    android = platform == "android"
+    if android:
+        require(model and "sdk_gphone" not in model.lower() and meta["host"] == "127.0.0.1",
+                "Expected USB Android with a reversed endpoint.")
+    else:
+        require(re.fullmatch(r"iPhone\d+,\d+", model), "Expected physical iPhone.")
+    result = dict(platform=platform, commit=commit, seed=seed, os_api=version)
+    mode = "peerless-direct" if android else "peerless"
+    launches = set()
+    for phase in ("stress", "lifecycle"):
+        runs = [path for path in (folder / phase).iterdir() if path.is_dir()]
+        require(len(runs) == 1, "Each phase needs exactly one run.")
+        run = runs[0]
+        require(not (run / "pending").exists() and (run / "summary.md").is_file(),
+                "Missing summary or unpromoted artifacts.")
+        host = (run / "host.txt").read_text().splitlines()
+        lines = (run / f"{mode}-run.txt").read_text().splitlines()
+        launch = one(host, "launchId")
+        require(re.fullmatch("[0-9a-f]{32}", launch) and launch not in launches and
+                launch == one(lines, "launchId") and f"-{launch}-{mode}-" in run.name,
+                "Stale, malformed or repeated launch identity.")
+        launches.add(launch)
+        require(one(host, "outcome") == "done" and one(host, "commit") == commit
+                and one(lines, "outcome") == "completed" and one(lines, "nativeAot") == "True"
+                and one(lines, "mode") == mode and one(lines, "project") == "demo-peerless"
+                and one(lines, "emulator") == one(host, "emulator") == f"{meta['host']}:{meta['port']}"
+                and one(lines, "disposeRace").startswith("ok (")
+                and one(lines, "verify" if android else "verifyPeerless").startswith("identical ("),
+                "Rejected build, endpoint, outcome or verification.")
+        runtime = one(lines, "runtime")
+        require(re.fullmatch(r"\.NET 11\.\d+\.\d+", runtime) and result.get("runtime", runtime) == runtime,
+                "Inconsistent or unsupported runtime.")
+        result["runtime"] = runtime
+        device = one(lines, "device")
+        if android:
+            require(device == f"{model} API {version} arm64-v8a", "Android hardware mismatch.")
+        else:
+            require(device == f"iPhone iOS {version} Arm64 simulator=False model=device" and
+                    f"({model}), iOS {version}" in one(host, "device"), "iPhone hardware mismatch.")
+        with (run / f"{mode}-settled.csv").open() as source:
+            rows = [row for row in csv.DictReader(source) if row["phase"] == phase]
+        if phase == "stress":
+            points = stress(lines, seed)
+            result[phase] = dict(checkpoints=points, schedule_counts=dict.fromkeys(
+                ["Inside", "Concurrent", "BeforeFirst", "MidCallback"], 250))
+            names = ["before"] + [f"after-{i}" for i in range(100, 1001, 100)]
+        else:
+            result[phase] = lifecycle(lines, (run / "lifecycle-host.txt").read_text().splitlines())
+            points = [result[phase]]
+            names = ["after"]
+        require([row["point"] for row in rows] == names, "Missing settle measurements.")
+        for row, point in zip(rows, points):
+            for key in (("gref", "wgref", "surfaced_peers") if android else ("peers", "peers_alive")):
+                require(row[key].isdigit(), "Invalid resource reading.")
+                point[key] = int(row[key])
+    return result
