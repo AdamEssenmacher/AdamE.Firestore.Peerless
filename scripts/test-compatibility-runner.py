@@ -76,6 +76,38 @@ class RunnerTests(unittest.TestCase):
                 server.wait.assert_called_with(timeout=2 if slow else 10)
                 killpg.assert_not_called()
 
+    @patch.object(compat.os, "killpg")
+    @patch.object(compat.subprocess, "Popen")
+    def test_group_permission_error_preserves_command_result(self, popen, killpg):
+        for status in (0, 23):
+            with self.subTest(status=status):
+                child = popen.return_value
+                child.reset_mock()
+                child.poll.return_value = child.returncode = status
+                # TERM succeeds, then Darwin rejects the group liveness probe.
+                killpg.side_effect = [None, PermissionError()]
+                if status:
+                    with self.assertRaises(subprocess.CalledProcessError) as failure:
+                        compat.run_command(["curl"])
+                    self.assertEqual(failure.exception.returncode, status)
+                else:
+                    compat.run_command(["test-ios-managed.sh"])
+                child.wait.assert_called_once_with(timeout=2)
+                child.kill.assert_not_called()
+
+    @patch.object(compat.os, "killpg", side_effect=PermissionError)
+    @patch.object(compat.subprocess, "Popen")
+    def test_group_permission_error_still_reaps_running_child_on_cancellation(self, popen, killpg):
+        child = popen.return_value
+        child.wait.side_effect = [subprocess.TimeoutExpired("runner", 2), -signal.SIGKILL]
+        with self.assertRaises(SystemExit) as failure:
+            with compat.process_group(["runner"]):
+                raise SystemExit(143)
+        self.assertEqual(failure.exception.code, 143)
+        child.kill.assert_called_once_with()
+        self.assertEqual(child.wait.call_count, 2)
+        child.wait.assert_called_with(timeout=2)
+
     def test_sigterm_reaps_server_and_stubborn_runner_and_signals_descendant(self):
         # Never touch a device, a real jar or a host port. Only signal the wrapper.
         scripts = self.work / "scripts"
@@ -135,7 +167,7 @@ compat.main()
                 try:
                     stop = os.kill if path.name == "server.pid" else os.killpg
                     stop(int(path.read_text()), signal.SIGKILL)
-                except ProcessLookupError:
+                except (ProcessLookupError, PermissionError):
                     pass
 
 

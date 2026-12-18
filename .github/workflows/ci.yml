@@ -160,6 +160,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - name: Offline compatibility runner tests on macOS
+        run: python3 -B scripts/test-compatibility-runner.py
       - name: Firestore compatibility tests
         run: python3 scripts/test-compatibility.py ios "${{ steps.simulator.outputs.udid }}"
 

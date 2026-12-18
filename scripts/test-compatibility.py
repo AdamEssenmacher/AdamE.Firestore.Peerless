@@ -47,9 +47,15 @@ def process_group(command, **kwargs):
                 os.killpg(child.pid, 0)
                 time.sleep(0.05)
             os.killpg(child.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
+            # Darwin can report EPERM for a group containing only zombies.
+            # Reap our own child regardless of whether group signalling worked.
             pass
-        child.wait(timeout=2)
+        try:
+            child.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait(timeout=2)
 
 
 def run_command(command, **kwargs):
