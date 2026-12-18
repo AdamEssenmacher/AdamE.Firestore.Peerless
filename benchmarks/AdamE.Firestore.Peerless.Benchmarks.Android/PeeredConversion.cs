@@ -5,7 +5,7 @@ namespace AdamE.Firestore.Peerless.Benchmarks;
 /// <summary>
 /// Converts a snapshot into the Peerless value model through the peered binding, for the benchmark's equality check:
 /// what Peerless decodes must equal what this produces. It is not the measured peered path; that is
-/// <see cref="PlainValues"/>, step 1's conversion, unchanged so the baseline stays step 1's. Modelled on Scavos's
+/// <c>PlainValues</c>, step 1's conversion, unchanged so the baseline stays step 1's. Modelled on Scavos's
 /// FirestoreValues.
 /// </summary>
 internal static class PeeredConversion

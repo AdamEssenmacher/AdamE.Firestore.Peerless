@@ -20,6 +20,8 @@
   <ItemGroup>
     <Compile Include="../Compatibility/*.cs" Link="Compatibility/%(Filename)%(Extension)" />
     <Compile Include="../../benchmarks/AdamE.Firestore.Peerless.Benchmarks.Android/GmsTasks.cs" Link="GmsTasks.cs" />
+    <Compile Include="../../benchmarks/AdamE.Firestore.Peerless.Benchmarks.Android/PeeredConversion.cs" Link="PeeredConversion.cs" />
+    <Compile Include="../../benchmarks/Shared/SnapshotAssertions.cs" Link="SnapshotAssertions.cs" />
     <!-- A golden frame for the frame-path test, read with GetManifestResourceStream. -->
     <EmbeddedResource Include="../../fixtures/wire/document-scalars.bin" LogicalName="document-scalars.bin" />
   </ItemGroup>

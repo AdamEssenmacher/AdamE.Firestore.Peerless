@@ -5,7 +5,7 @@
 # every test passed (and at least one ran).
 #
 # Usage: scripts/test-ios-managed.sh [--compat] <simulator-udid>
-# --compat only runs metadata parity against demo-peerless on 127.0.0.1:8181.
+# --compat runs metadata, query and offline parity against demo-peerless on 127.0.0.1:8181.
 # scripts/test-compatibility.py ios <simulator-udid> manages the Firestore emulator.
 set -euo pipefail
 
@@ -66,11 +66,22 @@ xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
 simctl install "$udid" "$app"
 
 summary() { grep -aoE 'MANAGED_TESTS passed=[0-9]+ failed=[0-9]+' "$log" | tail -n 1 || true; }
+fixture=unused
+if [[ "$compat" == 1 ]]; then
+  # The first launch allows 10 + 90 + 10 + 90 seconds, plus process startup and logging.
+  timeout_seconds=240
+  fixture="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+fi
+
+launch_tests() {
+local restart="$1"
 # --console-pty keeps the app's stdout attached until it exits; the app exits by itself once the summary is printed.
 # Polls until the summary appears, the launcher exits (the app ended, perhaps crashing), or the timeout. A launch that
 # CoreSimulatorService dropped (see simctl above) is tried once more.
 for launch in 1 2; do
-  SIMCTL_CHILD_PEERLESS_COMPAT="$compat" xcrun simctl launch --console-pty --terminate-running-process "$udid" "$bundle" >"$log" 2>&1 &
+  : >"$log" # Never read the previous process summary while the new launcher starts.
+  SIMCTL_CHILD_PEERLESS_FIXTURE="$fixture" SIMCTL_CHILD_PEERLESS_RESTART="$restart" \
+    SIMCTL_CHILD_PEERLESS_COMPAT="$compat" xcrun simctl launch --console-pty --terminate-running-process "$udid" "$bundle" >"$log" 2>&1 &
   launcher=$!
   for ((waited = 0; waited < timeout_seconds; waited++)); do
     [[ -n "$(summary)" ]] && break
@@ -104,7 +115,17 @@ if [[ "$failed" != 0 || "$passed" -eq 0 ]]; then
   exit 1
 fi
 
-if [[ "$compat" == 1 ]] && ! tr -d '\r' <"$log" | grep -aE "(^|[[:space:]])PASS metadata-reconnect$" >/dev/null; then
-  echo "The requested metadata test did not run." >&2
-  exit 1
+if [[ "$compat" == 1 ]]; then
+  required=(metadata-mismatch-diagnostics metadata-reconnect batch-rejection-filter snapshot-semantics)
+  if [[ "$restart" == 1 ]]; then required=(offline-restart); fi
+  for expected in "${required[@]}"; do
+    if ! tr -d '\r' <"$log" | grep -aE "(^|[[:space:]])PASS $expected$" >/dev/null; then
+      echo "The requested $expected test did not run." >&2
+      exit 1
+    fi
+  done
 fi
+}
+
+launch_tests 0
+if [[ "$compat" == 1 ]]; then launch_tests 1; fi

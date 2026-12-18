@@ -19,11 +19,13 @@ public sealed class MainActivity : Activity
 
         string token = Intent?.GetStringExtra("run") ?? "none";
         bool compatibility = Intent?.GetBooleanExtra("compat", false) == true;
+        string fixture = Intent?.GetStringExtra("fixture") ?? "";
+        bool restart = Intent?.GetBooleanExtra("restart", false) == true;
         run = Task.Run(async () =>
         {
             try
             {
-                await TestRunner.RunAsync(compatibility ? MetadataTests.All : ReceiverTests.All, token).ConfigureAwait(false);
+                await TestRunner.RunAsync(compatibility ? MetadataTests.Cases(fixture, restart) : ReceiverTests.All, token).ConfigureAwait(false);
             }
             catch (Exception exception)
             {

@@ -1,0 +1,86 @@
+using System.Threading.Channels;
+using AdamE.Firestore.Peerless.Benchmarks;
+
+namespace AdamE.Firestore.Peerless.Tests.Compatibility;
+
+internal enum View { Document, Ordered, First }
+internal enum Transition { Strict, Initial, Reconnect }
+
+/// <summary>Each subscription pair receives the same target through the binding and through Peerless.
+/// Compare complete snapshots at observable milestones, independently of callback scheduling.</summary>
+internal sealed class SnapshotPair(View view, Action<string> log) : IDisposable
+{
+    private readonly Channel<FirestoreSnapshot> binding = Channel.CreateUnbounded<FirestoreSnapshot>();
+    private readonly Channel<FirestoreSnapshot> peerless = Channel.CreateUnbounded<FirestoreSnapshot>();
+
+    public IDisposable? Peerless { private get; set; }
+    public Action? Remove { private get; set; }
+
+    public void Dispose()
+    {
+        try { Peerless?.Dispose(); }
+        finally { Remove?.Invoke(); }
+    }
+
+    public void Receive(FirestoreSnapshot snapshot) => peerless.Writer.TryWrite(snapshot);
+
+    public void Native(Func<FirestoreSnapshot> read)
+    {
+        try { binding.Writer.TryWrite(read()); }
+        catch (Exception error) { Fail(error); }
+    }
+
+    public void Fail(Exception error)
+    {
+        binding.Writer.TryComplete(error);
+        peerless.Writer.TryComplete(error);
+    }
+
+    public Task<FirestoreDocument[]> Expect(string phase, SnapshotMetadata expected, params string[] paths) =>
+        Expect(Transition.Strict, phase, expected, paths);
+
+    public async Task<FirestoreDocument[]> Expect(
+        Transition transition, string phase, SnapshotMetadata expected, params string[] paths)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        async Task<FirestoreSnapshot> Next(ChannelReader<FirestoreSnapshot> reader, string source)
+        {
+            while (true)
+            {
+                FirestoreSnapshot snapshot;
+                try
+                {
+                    timeout.Token.ThrowIfCancellationRequested();
+                    snapshot = await reader.ReadAsync(timeout.Token);
+                }
+                catch (Exception error) { throw new InvalidOperationException($"{phase} {source} {view} waiting for {expected}", error); }
+                log($"{phase} {source} {view}: {snapshot.Metadata}");
+                if (transition == Transition.Strict || snapshot.Metadata == expected)
+                    return snapshot;
+                // Initial registration and reconnect can deliver cache and pending states in either order.
+                if (transition == Transition.Initial && snapshot.Metadata.HasPendingWrites)
+                    throw new InvalidOperationException($"{phase} {source} {view} expected {expected}, got {snapshot.Metadata}");
+            }
+        }
+
+        FirestoreSnapshot actual;
+        do
+        {
+            var control = await Next(binding.Reader, "binding");
+            actual = await Next(peerless.Reader, "Peerless");
+            if (SnapshotAssertions.Difference(control, actual) is string difference)
+                throw new InvalidOperationException($"{phase} {view} mismatch: {difference}");
+            // Overlapping query targets can briefly return to cache while resolving a deletion.
+            // Demand an exact pair for every such event before the final server snapshot.
+            if (actual.Metadata != expected &&
+                (expected != default || actual.Metadata != new SnapshotMetadata(true, false)))
+                throw new InvalidOperationException($"{phase} {view} expected {expected}, got {actual.Metadata}");
+        } while (actual.Metadata != expected);
+
+        FirestoreDocument[] docs = actual is FirestoreQuerySnapshot query
+            ? [.. query.Documents] : [((FirestoreDocumentSnapshot)actual).Document];
+        if (!docs.Select(d => d.Path).SequenceEqual(paths))
+            throw new InvalidOperationException($"{phase} {view} expected [{string.Join(", ", paths)}], got [{string.Join(", ", docs.Select(d => d.Path))}]");
+        return docs;
+    }
+}
