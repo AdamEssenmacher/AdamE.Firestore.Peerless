@@ -19,6 +19,19 @@ check_firestore_emulator() {
   fi
 }
 
+# Preserve the ordinary runner budget for benchmark verification and measurement. Each stress
+# round and settle has its own 30-second app deadline (ListenerStress.cs). Allow them all to finish.
+benchmark_timeout_seconds() {
+  local base="$1" expected="${PEERLESS_EXPECT_STRESS:-}" cycles
+  case "$expected" in
+    "") echo "$base" ;;
+    *" cycles=12"|*" cycles=1000")
+      cycles="${expected##*=}"
+      echo $((base + 30 * (cycles + 1 + (cycles + 99) / 100))) ;;
+    *) echo "Unsupported stress run: $expected" >&2; exit 2 ;;
+  esac
+}
+
 # The run only counts if it completed, as NativeAOT, with its verify check passed (unless ALLOW_NO_VERIFY=1), and,
 # when <emulator> is given, against that emulator (the run file's "emulator: <host>:<port>" line).
 # Usage: check_run_file <run-file> <verify-line-prefix> <how verify gets skipped, for the message> [<emulator>] [<launch-id>]
@@ -36,6 +49,10 @@ check_run_file() {
   if [ -n "$launch_id" ] && [ "$(grep '^launchId:' "$run_file")" != "launchId: $launch_id" ]; then
     echo "run has a missing, duplicate or mismatched launchId (expected $launch_id)" >&2
     exit 1
+  fi
+  if [ -n "${PEERLESS_EXPECT_STRESS:-}" ]; then
+    grep -q "^stress: passed $PEERLESS_EXPECT_STRESS " "$run_file" \
+      || { echo "missing successful stress run with $PEERLESS_EXPECT_STRESS" >&2; exit 1; }
   fi
   # A run without its verify check proves nothing about its values: refused unless ALLOW_NO_VERIFY=1.
   grep -q "^verify: $verify" "$run_file" || [[ "${ALLOW_NO_VERIFY:-0}" == "1" ]] \

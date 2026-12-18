@@ -1,0 +1,79 @@
+using AdamE.Firestore.Peerless.Benchmarks;
+
+// A serial callback queue keeps the coordinator test device-free. The mobile runners use the real SDKs.
+static async Task<string[]> Exercise(int seed, bool broken = false, Exception? writeFailure = null)
+{
+    List<string> log = [];
+    List<Subscription> listeners = [];
+    object sync = new();
+    IDisposable Listen(int _, Action<long> callback, Action<Exception> error)
+    {
+        var subscription = new Subscription(callback, broken);
+        lock (sync) listeners.Add(subscription);
+        return subscription;
+    }
+
+    Task Write(long version) => Task.Run(() =>
+    {
+        if (version == 2 && writeFailure is not null)
+            throw writeFailure;
+        Subscription[] current;
+        lock (sync) current = listeners.ToArray();
+        foreach (Subscription listener in current)
+            listener.Deliver(version);
+    });
+
+    var stress = new ListenerStress(action => { action(); return Task.CompletedTask; }, Listen, Write,
+        _ => { GC.Collect(); return Task.CompletedTask; }, log.Add);
+    await stress.Run(12, seed);
+    if (!log.Last().StartsWith($"passed seed={seed} cycles=12 registered=24 disposed=24", StringComparison.Ordinal))
+        throw new InvalidOperationException(log.Last());
+    return log.Where(s => s.StartsWith("begin ", StringComparison.Ordinal)).Select(s => s.Split(" ticks=")[0]).ToArray();
+}
+
+// Seed 7501 starts Inside. An unsuccessful write cannot deliver a frame, so fail before the 30 s deadline.
+var failure = new IOException("Injected commit failure.");
+try
+{
+    await Exercise(7501, writeFailure: failure).WaitAsync(TimeSpan.FromSeconds(5));
+    throw new InvalidOperationException("The failed write passed.");
+}
+catch (InvalidOperationException e) when (ReferenceEquals(e.InnerException, failure) && e.Message.Contains("timing=Inside"))
+{
+    Console.WriteLine("The original commit failure surfaced before the listener deadline.");
+}
+
+// Write completes only after Deliver returns. MidCallback waits inside Deliver for the disposal
+// signal, so awaiting the write before starting disposal would time out and fail this replay.
+string[] first = await Exercise(7501);
+string[] repeat = await Exercise(7501);
+string[] different = await Exercise(7502);
+if (!first.SequenceEqual(repeat) ||
+    first.Select(line => line.Split("timing=")[1]).SequenceEqual(different.Select(line => line.Split("timing=")[1])))
+    throw new InvalidOperationException("The randomized schedule must be reproducible and seed-dependent.");
+foreach (string timing in new[] { "BeforeFirst", "Inside", "MidCallback", "Concurrent" })
+    if (first.Count(line => line.Contains($"timing={timing} ")) != 3)
+        throw new InvalidOperationException($"Missing coverage of {timing}.");
+try
+{
+    await Exercise(7501, broken: true);
+    throw new InvalidOperationException("Post-disposal callback was missed.");
+}
+catch (InvalidOperationException e) when (e.InnerException?.Message.Contains("unexpected callback") == true)
+{
+    Console.WriteLine("Seed replay, disposal variants, handle balance and late callback detection passed.");
+}
+
+sealed class Subscription(Action<long> callback, bool broken) : IDisposable
+{
+    private Action<long>? onFrame = callback;
+    public void Deliver(long version)
+    {
+        lock (this) onFrame?.Invoke(version);
+    }
+    public void Dispose()
+    {
+        lock (this)
+            if (!broken) onFrame = null;
+    }
+}

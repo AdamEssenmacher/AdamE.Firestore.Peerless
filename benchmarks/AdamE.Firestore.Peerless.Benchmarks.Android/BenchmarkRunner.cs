@@ -19,7 +19,7 @@ internal enum ListenMode
 
 /// <summary>Where the run reaches the Firestore emulator, how it listens, and how much it does.</summary>
 internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, BenchmarkPlan Plan, bool Verify,
-    string LaunchId, bool TraceRace, bool FailRace)
+    string LaunchId, bool TraceRace, bool FailRace, int StressCycles, int StressSeed)
 {
     public bool FailRace { get; } = FailRace && (!TraceRace || !Verify)
         ? throw new ArgumentException("failRace requires traceRace and verification enabled.")
@@ -50,7 +50,9 @@ internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, 
         intent?.GetBooleanExtra("verify", true) ?? true,
         intent?.GetStringExtra("launchId") ?? "manual",
         intent?.GetBooleanExtra("traceRace", false) ?? false,
-        intent?.GetBooleanExtra("failRace", false) ?? false);
+        intent?.GetBooleanExtra("failRace", false) ?? false,
+        intent?.GetIntExtra("stressCycles", 0) ?? 0,
+        intent?.GetIntExtra("stressSeed", 7501) ?? 7501);
 }
 
 /// <summary>
@@ -132,6 +134,9 @@ internal sealed class BenchmarkRunner(Context context, BenchmarkOptions options,
             // Created once per run, inside the try: a host it can't make a URL of fails the run with a reason.
             using var emulatorWriter = new EmulatorWriter(options.Host, options.Port);
             emulator = emulatorWriter;
+
+            if (options.StressCycles != 0)
+                await StressAsync().ConfigureAwait(false);
 
             if (options.Verify)
             {
@@ -288,6 +293,39 @@ internal sealed class BenchmarkRunner(Context context, BenchmarkOptions options,
     {
         if (!snapshot.Metadata.IsFromCache)
             first.TrySetResult(snapshot);
+    }
+
+    private async Task StressAsync()
+    {
+        const string collection = "listener-stress";
+        await Emulator.SeedBatchAsync(collection, 0, 1).ConfigureAwait(false);
+        using Query query = Listening.Collection(collection);
+        using var handler = new global::Android.OS.Handler(global::Android.OS.Looper.MainLooper!);
+        Task OnMain(Action action)
+        {
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!handler.Post(() =>
+                {
+                    try { action(); done.TrySetResult(); }
+                    catch (Exception error) { done.TrySetException(error); }
+                }))
+                throw new InvalidOperationException("Could not post stress registration.");
+            return done.Task;
+        }
+        IDisposable ListenStress(int id, Action<long> frame, Action<Exception> error) =>
+            PeerlessListener.Listen(query, snapshot =>
+            {
+                if (snapshot.Documents.Count == 1)
+                    frame(snapshot.Documents[0].Fields["version"].AsInteger());
+                else
+                    frame(-1);
+            }, error, id % 4 < 2 ? FrameDelivery.DirectBuffer : FrameDelivery.ByteArray, observer: null);
+
+        var stress = new ListenerStress(OnMain, ListenStress,
+            version => PrepareUpdate(collection, BenchmarkPlan.DocumentId(0), version)(),
+            point => SettleAsync("stress", options.StressCycles, point),
+            message => Results.Note("stress", message));
+        await stress.Run(options.StressCycles, options.StressSeed).ConfigureAwait(false);
     }
 
     // Opt in only for the race self-check. No document data, no change to production listeners or measured samples.

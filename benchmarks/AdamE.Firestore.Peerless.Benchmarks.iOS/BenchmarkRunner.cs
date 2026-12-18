@@ -22,7 +22,7 @@ internal enum ListenMode
 /// which NSUserDefaults exposes as keys: <c>-mode peerless -port 8181 -sizes 10,100 -updates 5 -verify NO</c>.
 /// </summary>
 internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, BenchmarkPlan Plan, bool Verify,
-    string LaunchId, bool TraceRace, bool FailRace)
+    string LaunchId, bool TraceRace, bool FailRace, int StressCycles, int StressSeed)
 {
     public bool FailRace { get; } = FailRace && (!TraceRace || !Verify)
         ? throw new ArgumentException("failRace requires traceRace and verification enabled.")
@@ -53,7 +53,9 @@ internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, 
             Flag(Text("verify"), "verify", fallback: true),
             Text("launchId") ?? "manual",
             Flag(Text("traceRace"), "traceRace", fallback: false),
-            Flag(Text("failRace"), "failRace", fallback: false));
+            Flag(Text("failRace"), "failRace", fallback: false),
+            Number("stressCycles", 0),
+            Number("stressSeed", 7501));
     }
 
     // NSUserDefaults spellings (YES/NO) and the usual ones; anything else is refused rather than silently ignored.
@@ -169,6 +171,9 @@ internal sealed class BenchmarkRunner(BenchmarkOptions options, Action<string> s
             // Created once per run, inside the try: a host it can't make a URL of fails the run with a reason.
             using var emulatorWriter = new EmulatorWriter(options.Host, options.Port);
             emulator = emulatorWriter;
+
+            if (options.StressCycles != 0)
+                await StressAsync().ConfigureAwait(false);
 
             if (options.Verify)
             {
@@ -359,6 +364,28 @@ internal sealed class BenchmarkRunner(BenchmarkOptions options, Action<string> s
                 }
             }
         }
+    }
+
+    private async Task StressAsync()
+    {
+        const string collection = "listener-stress";
+        await Emulator.SeedBatchAsync(collection, 0, 1).ConfigureAwait(false);
+        using Query query = Listening.GetCollection(collection);
+        static Task OnMain(Action action) => Probes.OnMainQueueAsync(action);
+        IDisposable ListenStress(int id, Action<long> frame, Action<Exception> error) =>
+            PeerlessListener.Listen(query, snapshot =>
+            {
+                if (snapshot.Documents.Count == 1)
+                    frame(snapshot.Documents[0].Fields["version"].AsInteger());
+                else
+                    frame(-1);
+            }, error);
+
+        var stress = new ListenerStress(OnMain, ListenStress,
+            version => PrepareUpdate(collection, BenchmarkPlan.DocumentId(0), version)(),
+            point => SettleAsync("stress", options.StressCycles, point),
+            message => results!.Note("stress", message));
+        await stress.Run(options.StressCycles, options.StressSeed).ConfigureAwait(false);
     }
 
     private sealed class RaceTrace(string launchId, int listener, Action<string> log) : IFrameObserver
