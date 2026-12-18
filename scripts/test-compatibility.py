@@ -77,6 +77,23 @@ def emulator_jar(work):
     return jar
 
 
+@contextmanager
+def emulator_process(command, **kwargs):
+    # The jar runs directly in one JVM. On macOS the group can outlive that JVM
+    # and signalling the remaining members may fail with EPERM.
+    check_cancelled()
+    server = subprocess.Popen(command, start_new_session=True, **kwargs)
+    try:
+        yield server
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait(timeout=2)
+
+
 def run(work, platform, device):
     # Never reuse a server that might belong to another test or developer.
     with socket.socket() as probe:
@@ -93,7 +110,7 @@ def run(work, platform, device):
 
     log = work / "firestore.log"
     command = ["java", "-jar", jar, "--host", "127.0.0.1", "--port", "8181", "--project_id", "demo-peerless"]
-    with log.open("wb") as out, process_group(
+    with log.open("wb") as out, emulator_process(
         command, cwd=work, stdout=out, stderr=subprocess.STDOUT
     ) as server:
         try:

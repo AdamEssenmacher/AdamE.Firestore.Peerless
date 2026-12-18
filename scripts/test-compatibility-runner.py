@@ -61,6 +61,21 @@ class RunnerTests(unittest.TestCase):
             compat.run(self.work, "android", "emulator-5554")
         jar.assert_not_called()
 
+    @patch.object(compat.os, "killpg", side_effect=PermissionError)
+    @patch.object(compat.subprocess, "Popen")
+    def test_emulator_shutdown_targets_only_owned_jvm(self, popen, killpg):
+        for slow in (False, True):
+            with self.subTest(slow=slow):
+                server = popen.return_value
+                server.reset_mock()
+                server.wait.side_effect = [subprocess.TimeoutExpired("java", 10), 0] if slow else [0]
+                with compat.emulator_process(["java"]) as child:
+                    self.assertIs(child, server)
+                server.terminate.assert_called_once_with()
+                self.assertEqual(server.kill.call_count, int(slow))
+                server.wait.assert_called_with(timeout=2 if slow else 10)
+                killpg.assert_not_called()
+
     def test_sigterm_reaps_server_and_stubborn_runner_and_signals_descendant(self):
         # Never touch a device, a real jar or a host port. Only signal the wrapper.
         scripts = self.work / "scripts"
@@ -118,7 +133,8 @@ compat.main()
                 wrapper.wait(timeout=5)
             for path in self.work.glob("*.pid"):
                 try:
-                    os.killpg(int(path.read_text()), signal.SIGKILL)
+                    stop = os.kill if path.name == "server.pid" else os.killpg
+                    stop(int(path.read_text()), signal.SIGKILL)
                 except ProcessLookupError:
                     pass
 
