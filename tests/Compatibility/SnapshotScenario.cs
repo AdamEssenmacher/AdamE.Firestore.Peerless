@@ -6,6 +6,34 @@ internal abstract partial class MetadataScenario
 {
     protected abstract void Attach(View view, SnapshotPair pair);
     protected abstract Task Commit(bool reject);
+    protected abstract bool IsMissingDocument(Exception error);
+
+    protected async Task ExpectMissingDocument(Task commit)
+    {
+        try
+        {
+            await commit.WaitAsync(TimeSpan.FromSeconds(15));
+        }
+        catch (Exception error) when (IsMissingDocument(error))
+        {
+            log($"Batch rejected: {error.Message}");
+            return;
+        }
+        throw new InvalidOperationException("Expected missing-document precondition failure");
+    }
+
+    protected async Task VerifyUnrelatedFault(Exception unrelated)
+    {
+        try
+        {
+            await ExpectMissingDocument(Task.FromException(unrelated));
+        }
+        catch (Exception error) when (ReferenceEquals(error, unrelated))
+        {
+            return;
+        }
+        throw new InvalidOperationException($"Unrelated error counted as NOT_FOUND: {unrelated}");
+    }
 
     private SnapshotPair Subscribe(View view)
     {
@@ -137,15 +165,7 @@ internal abstract partial class MetadataScenario
         if (rejected.IsCompleted)
             throw new InvalidOperationException("Batch completed while offline");
         await EnableNetwork();
-        try
-        {
-            await rejected.WaitAsync(TimeSpan.FromSeconds(15));
-            throw new InvalidOperationException("Expected missing-document precondition failure");
-        }
-        catch (Exception error) when (rejected.IsFaulted)
-        {
-            log($"Batch rejected: {error.Message}");
-        }
+        await ExpectMissingDocument(rejected);
         var restored = await Check("rollback", false, false, 4, Transition.Reconnect);
         if (!restored.Fields.Equals(accepted.Fields))
             throw new InvalidOperationException($"Rollback changed the committed state: {restored}");

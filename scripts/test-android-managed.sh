@@ -80,6 +80,8 @@ adb -s "$serial" install -r "$apk" >/dev/null
 # A fresh process must recover the committed fixture before networking is enabled.
 fixture=unused
 if [[ "$compat" == true ]]; then
+  # The first launch allows 10 + 90 + 10 + 90 seconds, plus process startup and logging.
+  timeout_seconds=240
   fixture="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 fi
 
@@ -130,7 +132,7 @@ if [[ "$failed" != 0 || "$passed" -eq 0 ]]; then
 fi
 
 if [[ "$compat" == true ]]; then
-  required=(metadata-mismatch-diagnostics metadata-reconnect snapshot-semantics)
+  required=(metadata-mismatch-diagnostics metadata-reconnect batch-rejection-filter snapshot-semantics)
   if [[ "$restart" == true ]]; then required=(offline-restart); fi
   for expected in "${required[@]}"; do
     if ! grep -Fxq "PASS $expected" <<<"$output"; then

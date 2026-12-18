@@ -37,6 +37,17 @@ internal sealed partial class MetadataTests
         }
     }
 
+    protected override bool IsMissingDocument(Exception error) =>
+        error.InnerException is FirebaseFirestoreException native &&
+        native.GetCode() == FirebaseFirestoreException.Code.NotFound;
+
+    private async Task CheckRejectionFilter()
+    {
+        using var invalid = new FirebaseFirestoreException("missing", FirebaseFirestoreException.Code.InvalidArgument!);
+        await VerifyUnrelatedFault(new InvalidOperationException("NOT_FOUND", invalid));
+        await VerifyUnrelatedFault(new InvalidOperationException("NOT_FOUND"));
+    }
+
     protected override Task Commit(bool reject)
     {
         using var batch = db.Batch();

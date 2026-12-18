@@ -17,6 +17,7 @@ internal sealed partial class MetadataTests : MetadataScenario
         [
             new("metadata-mismatch-diagnostics", MetadataTrace.VerifyDiagnostics),
             new("metadata-reconnect", () => tests.Value.Run(), TimeoutSeconds: 90),
+            new("batch-rejection-filter", () => tests.Value.CheckRejectionFilter()),
             new("snapshot-semantics", () => tests.Value.Semantics(), TimeoutSeconds: 90),
         ];
     }

@@ -68,6 +68,8 @@ simctl install "$udid" "$app"
 summary() { grep -aoE 'MANAGED_TESTS passed=[0-9]+ failed=[0-9]+' "$log" | tail -n 1 || true; }
 fixture=unused
 if [[ "$compat" == 1 ]]; then
+  # The first launch allows 10 + 90 + 10 + 90 seconds, plus process startup and logging.
+  timeout_seconds=240
   fixture="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 fi
 
@@ -114,7 +116,7 @@ if [[ "$failed" != 0 || "$passed" -eq 0 ]]; then
 fi
 
 if [[ "$compat" == 1 ]]; then
-  required=(metadata-mismatch-diagnostics metadata-reconnect snapshot-semantics)
+  required=(metadata-mismatch-diagnostics metadata-reconnect batch-rejection-filter snapshot-semantics)
   if [[ "$restart" == 1 ]]; then required=(offline-restart); fi
   for expected in "${required[@]}"; do
     if ! tr -d '\r' <"$log" | grep -aE "(^|[[:space:]])PASS $expected$" >/dev/null; then

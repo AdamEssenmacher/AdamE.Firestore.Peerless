@@ -22,6 +22,21 @@ internal sealed partial class MetadataTests
         pair.Remove = native.Remove;
     }
 
+    protected override bool IsMissingDocument(Exception error) =>
+        error is NSErrorException
+        {
+            Error.Domain: "FIRFirestoreErrorDomain",
+            Error.Code: (int)FirestoreErrorCode.NotFound,
+        };
+
+    private async Task CheckRejectionFilter()
+    {
+        using var invalid = new NSError(new NSString("FIRFirestoreErrorDomain"), (int)FirestoreErrorCode.InvalidArgument);
+        using var unrelated = new NSError(new NSString("OtherDomain"), (int)FirestoreErrorCode.NotFound);
+        await VerifyUnrelatedFault(new NSErrorException(invalid));
+        await VerifyUnrelatedFault(new NSErrorException(unrelated));
+    }
+
     protected override Task Commit(bool reject)
     {
         using var batch = db.CreateBatch();
