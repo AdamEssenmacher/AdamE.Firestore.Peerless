@@ -96,6 +96,10 @@ internal sealed class ListenerStress(
                 GC.Collect();
             if (timing != Timing.BeforeFirst)
             {
+                // A failed commit may never produce a frame. Conversely MidCallback must start disposal
+                // while the write can still be waiting for the callback to return.
+                Task first = await Task.WhenAny(update, subject.Reached.Task).ConfigureAwait(false);
+                await first.ConfigureAwait(false);
                 await subject.Reached.Task.WaitAsync(Deadline).ConfigureAwait(false);
                 if (timing == Timing.MidCallback)
                     await Task.Run(subject.Stop).ConfigureAwait(false);

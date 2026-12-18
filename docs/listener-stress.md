@@ -35,7 +35,8 @@ plus the final point. Handle counts measure registrations and first successful d
 detect retained callback targets after forced collections, allowing the last pair to remain on a worker
 stack. Neither count directly measures Firestore internals. The runner fails on late callbacks,
 unexpected errors, older retained targets, unbalanced handle counts, missed writes or a 30-second
-round timeout. A blocked round ends the run. Preserve pending results and raw logs locally.
+round timeout. A blocked round ends the run. The launcher adds 30 seconds per cycle and
+per settle to its ordinary wait budget so full runs can finish on a slower LAN. Preserve pending results and raw logs locally.
 Sanitize logs before sharing. A passing run does not explain the historical Pixel timeout in #72.
 
 The stress phase precedes ordinary benchmark verification and a small smoke workload. Keep

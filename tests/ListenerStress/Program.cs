@@ -1,7 +1,7 @@
 using AdamE.Firestore.Peerless.Benchmarks;
 
 // A serial callback queue keeps the coordinator test device-free. The mobile runners use the real SDKs.
-static async Task<string[]> Exercise(int seed, bool broken = false)
+static async Task<string[]> Exercise(int seed, bool broken = false, Exception? writeFailure = null)
 {
     List<string> log = [];
     List<Subscription> listeners = [];
@@ -15,6 +15,8 @@ static async Task<string[]> Exercise(int seed, bool broken = false)
 
     Task Write(long version) => Task.Run(() =>
     {
+        if (version == 2 && writeFailure is not null)
+            throw writeFailure;
         Subscription[] current;
         lock (sync) current = listeners.ToArray();
         foreach (Subscription listener in current)
@@ -29,6 +31,20 @@ static async Task<string[]> Exercise(int seed, bool broken = false)
     return log.Where(s => s.StartsWith("begin ", StringComparison.Ordinal)).Select(s => s.Split(" ticks=")[0]).ToArray();
 }
 
+// Seed 7501 starts Inside. An unsuccessful write cannot deliver a frame, so fail before the 30 s deadline.
+var failure = new IOException("Injected commit failure.");
+try
+{
+    await Exercise(7501, writeFailure: failure).WaitAsync(TimeSpan.FromSeconds(5));
+    throw new InvalidOperationException("The failed write passed.");
+}
+catch (InvalidOperationException e) when (ReferenceEquals(e.InnerException, failure) && e.Message.Contains("timing=Inside"))
+{
+    Console.WriteLine("The original commit failure surfaced before the listener deadline.");
+}
+
+// Write completes only after Deliver returns. MidCallback waits inside Deliver for the disposal
+// signal, so awaiting the write before starting disposal would time out and fail this replay.
 string[] first = await Exercise(7501);
 string[] repeat = await Exercise(7501);
 string[] different = await Exercise(7502);

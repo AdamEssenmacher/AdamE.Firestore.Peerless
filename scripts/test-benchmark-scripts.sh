@@ -92,6 +92,12 @@ check "run has no passing verify check (launched with -verify NO? set ALLOW_NO_V
   "$(run_file "outcome: completed" "nativeAot: True" "emulator: 127.0.0.1:8181")" \
   "read back as written" "launched with -verify NO?" 127.0.0.1:8181
 
+for base in 1800 3600; do
+  expect "ordinary timeout" "$base" "$(PEERLESS_EXPECT_STRESS="" benchmark_timeout_seconds "$base")"
+  expect "short timeout" "$((base + 420))" "$(PEERLESS_EXPECT_STRESS="seed=7501 cycles=12" benchmark_timeout_seconds "$base")"
+  expect "full timeout" "$((base + 30330))" "$(PEERLESS_EXPECT_STRESS="seed=7501 cycles=1000" benchmark_timeout_seconds "$base")"
+done
+
 PEERLESS_EXPECT_STRESS="seed=7501 cycles=12" check "missing successful stress run with seed=7501 cycles=12" \
   "$(run_file "outcome: completed" "nativeAot: True" "verify: identical" "stress: passed seed=7501 cycles=120 registered=240")" identical x
 PEERLESS_EXPECT_STRESS="seed=7501 cycles=12" check ok \

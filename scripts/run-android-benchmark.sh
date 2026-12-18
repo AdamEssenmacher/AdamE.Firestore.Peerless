@@ -201,7 +201,8 @@ fi
 cat "$out/launch.txt"
 
 echo "Waiting for the run to finish…"
-deadline=$((SECONDS + 1800))
+timeout_seconds="$(benchmark_timeout_seconds 1800)"
+deadline=$((SECONDS + timeout_seconds))
 outcome="timeout"
 while ((SECONDS < deadline)); do
   done_line="$(adb -s "$serial" logcat -d -s PeerlessBench | grep -m1 -o "PEERLESS_DONE [a-z]*" || true)"

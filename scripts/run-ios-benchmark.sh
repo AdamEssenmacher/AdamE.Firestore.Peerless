@@ -79,7 +79,8 @@ launch_ios xcrun simctl launch --terminate-running-process "$udid" "$bundle" -la
 
 # A simulator app is an ordinary host process, so pgrep finds it (by this simulator's path) without simctl.
 echo "Waiting for the run to finish…"
-deadline=$((SECONDS + 1800))
+timeout_seconds="$(benchmark_timeout_seconds 1800)"
+deadline=$((SECONDS + timeout_seconds))
 outcome="timeout"
 while ((SECONDS < deadline)); do
   # PEERLESS_DONE is the app's last line, logged after both outcome: and (on failure) failure: are in the run file.

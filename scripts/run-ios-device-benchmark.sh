@@ -114,7 +114,8 @@ launch_ios xcrun devicectl device process launch --device "$device" --terminate-
   -launchId "$launch_id" -runFiles "$mode" -mode "$mode" -host "$host" -port "$port" "$@"
 
 echo "Waiting for the run to finish…"
-deadline=$((SECONDS + 3600))
+timeout_seconds="$(benchmark_timeout_seconds 3600)"
+deadline=$((SECONDS + timeout_seconds))
 outcome="timeout"
 misses=0 # checks in a row that didn't see the app: one can be a failed devicectl query rather than a dead app
 sleep 10
