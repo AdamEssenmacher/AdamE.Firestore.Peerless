@@ -133,8 +133,11 @@ jobs:
   # One approval covers both Apple jobs. No runner on the Mac is allocated while waiting.
   approve-mini:
     if: >-
-      github.event_name == 'workflow_dispatch' && inputs.mac_mini && github.ref_type == 'branch' &&
-      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      ((github.event_name == 'workflow_dispatch' && inputs.mac_mini && github.ref_type == 'branch') ||
+       (github.event_name == 'pull_request' && vars.PEERLESS_MINI_PRS == 'true' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.login == github.repository_owner))
     environment: peerless-mini
     runs-on: ubuntu-latest
     steps:
@@ -145,15 +148,17 @@ jobs:
     # A failed-job retry can reuse approval without rerunning reject-mini. Fail unauthorized
     # retries on GitHub before checkout so the original failure cannot turn into a skip.
     needs: approve-mini
-    if: &apple-enabled ${{ !cancelled() && (!inputs.mac_mini || needs.approve-mini.result == 'success') }}
+    if: &apple-enabled >-
+      ${{ !cancelled() && (needs.approve-mini.result == 'success' ||
+          (needs.approve-mini.result == 'skipped' && !inputs.mac_mini)) }}
     runs-on: &apple-runner >-
-      ${{ inputs.mac_mini && (github.triggering_actor == github.repository_owner &&
+      ${{ needs.approve-mini.result == 'success' && (github.triggering_actor == github.repository_owner &&
           'peerless-mini' || 'ubuntu-latest') || 'xcode-27' }}
-    timeout-minutes: ${{ inputs.mac_mini && 60 || 360 }}
+    timeout-minutes: ${{ needs.approve-mini.result == 'success' && 60 || 360 }}
     steps:
       - &check-mini-retry
         name: Reject unauthorized Mac mini retry
-        if: inputs.mac_mini && github.triggering_actor != github.repository_owner
+        if: needs.approve-mini.result == 'success' && github.triggering_actor != github.repository_owner
         run: |
           echo "::error::Only the repository owner can retry Mac mini jobs."
           exit 1
@@ -162,7 +167,7 @@ jobs:
           persist-credentials: false
       - &mini-toolchain
         name: Use preinstalled Mac mini toolchain
-        if: inputs.mac_mini
+        if: runner.environment == 'self-hosted'
         run: |
           export DEVELOPER_DIR="$MINI_XCODE/Contents/Developer"
           export DOTNET_ROOT="$HOME/Library/PeerlessRunner/dotnet"
@@ -178,14 +183,14 @@ jobs:
           "$DOTNET_ROOT/dotnet" --version
           "$DOTNET_ROOT/dotnet" workload list
       - name: Select hosted Xcode
-        if: ${{ !inputs.mac_mini }}
+        if: runner.environment == 'github-hosted'
         run: sudo xcode-select -s "$HOSTED_XCODE" && xcodebuild -version
       - uses: actions/setup-dotnet@v4
-        if: ${{ !inputs.mac_mini }}
+        if: runner.environment == 'github-hosted'
         with:
           global-json-file: global.json
       - name: Install the iOS workload
-        if: ${{ !inputs.mac_mini }}
+        if: runner.environment == 'github-hosted'
         run: dotnet workload install ios --version "$WORKLOAD_VERSION"
       - name: Build the iOS library
         run: dotnet build src/AdamE.Firestore.Peerless.iOS -c Release
@@ -195,7 +200,7 @@ jobs:
         run: dotnet build benchmarks/AdamE.Firestore.Peerless.Benchmarks.iOS -c Release
       # This single-job runner reserves the exact name peerless-ci. A crash can bypass the final cleanup.
       - name: Remove abandoned CI simulators
-        if: inputs.mac_mini
+        if: runner.environment == 'self-hosted'
         run: |
           xcrun simctl list devices --json | python3 -c '
           import json, subprocess, sys
@@ -237,7 +242,7 @@ jobs:
     needs: approve-mini
     if: *apple-enabled
     runs-on: *apple-runner
-    timeout-minutes: ${{ inputs.mac_mini && 60 || 360 }}
+    timeout-minutes: ${{ needs.approve-mini.result == 'success' && 60 || 360 }}
     steps:
       - *check-mini-retry
       - uses: actions/checkout@v4
@@ -245,14 +250,14 @@ jobs:
           persist-credentials: false
       - *mini-toolchain
       - name: Select hosted Xcode
-        if: ${{ !inputs.mac_mini }}
+        if: runner.environment == 'github-hosted'
         run: sudo xcode-select -s "$HOSTED_XCODE" && xcodebuild -version
       - uses: actions/setup-dotnet@v4
-        if: ${{ !inputs.mac_mini }}
+        if: runner.environment == 'github-hosted'
         with:
           global-json-file: global.json
       - name: Install the macOS workload
-        if: ${{ !inputs.mac_mini }}
+        if: runner.environment == 'github-hosted'
         run: dotnet workload install macos --version "$WORKLOAD_VERSION"
       - name: Verify macOS NuGet dependencies and restore conflicts
         run: python3 scripts/test-package-dependencies.py macOS
