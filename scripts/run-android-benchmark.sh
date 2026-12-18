@@ -204,6 +204,14 @@ echo "Waiting for the run to finish…"
 timeout_seconds="$(benchmark_timeout_seconds 1800)"
 deadline=$((SECONDS + timeout_seconds))
 outcome="timeout"
+if [ "${PEERLESS_LIFECYCLE:-0}" = 1 ]; then
+  # Keep collecting pending files on driver failure, just as for an app failure.
+  if ! python3 -I "$root/scripts/listener_lifecycle.py" android "$serial" "$launch_id" "$port" \
+    "$files/$mode-run.txt" "$out" "127.0.0.1" 2>&1 | tee "$out/lifecycle-host.txt"; then
+    outcome="lifecycle-failed"
+    deadline=$SECONDS
+  fi
+fi
 while ((SECONDS < deadline)); do
   done_line="$(adb -s "$serial" logcat -d -s PeerlessBench | grep -m1 -o "PEERLESS_DONE [a-z]*" || true)"
   if [ "$done_line" = "PEERLESS_DONE completed" ]; then outcome="done"; break; fi

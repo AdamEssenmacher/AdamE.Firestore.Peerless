@@ -75,6 +75,18 @@ public sealed class MainActivity : Activity
         });
     }
 
+    protected override void OnStop()
+    {
+        ListenerLifecycle.SetBackground(true);
+        base.OnStop();
+    }
+
+    protected override void OnStart()
+    {
+        base.OnStart();
+        ListenerLifecycle.SetBackground(false);
+    }
+
     protected override void OnDestroy()
     {
         if (ReferenceEquals(statusView, ownView))

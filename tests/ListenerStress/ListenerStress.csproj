@@ -5,6 +5,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../benchmarks/Shared/ListenerLifecycle.cs" Link="ListenerLifecycle.cs" />
     <Compile Include="../../benchmarks/Shared/ListenerStress.cs" Link="ListenerStress.cs" />
   </ItemGroup>
 </Project>

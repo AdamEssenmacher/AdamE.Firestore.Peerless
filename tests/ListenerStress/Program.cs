@@ -64,6 +64,54 @@ catch (InvalidOperationException e) when (e.InnerException?.Message.Contains("un
     Console.WriteLine("Seed replay, disposal variants, handle balance and late callback detection passed.");
 }
 
+static async Task ExerciseLifecycle(bool broken)
+{
+    List<Subscription> listeners = [];
+    long version = 1;
+    bool passed = false;
+    IDisposable Attach(Action<long> frame, Action<Exception> error)
+    {
+        var next = new Subscription(frame, broken);
+        listeners.Add(next);
+        next.Deliver(version);
+        return next;
+    }
+    void Write()
+    {
+        version++;
+        foreach (Subscription listener in listeners)
+            listener.Deliver(version);
+    }
+    void Record(string message)
+    {
+        if (message.StartsWith("away ", StringComparison.Ordinal))
+        {
+            ListenerLifecycle.SetBackground(true);
+            Write();
+            ListenerLifecycle.SetBackground(false);
+        }
+        if (message is "converged 2" or "converged 4" or "converged 6")
+            Write();
+        if (message == "passed rounds=3 version=7 registrations=5 disposed=5")
+            passed = true;
+    }
+    var run = new ListenerLifecycle(Attach, Record, () => { GC.Collect(); return Task.CompletedTask; });
+    await run.Run().WaitAsync(TimeSpan.FromSeconds(5));
+    if (!passed || listeners.Count != 5)
+        throw new InvalidOperationException("Lifecycle listeners were not balanced.");
+}
+
+await ExerciseLifecycle(false);
+try
+{
+    await ExerciseLifecycle(true);
+    throw new InvalidOperationException("Missed delivery to disposed page.");
+}
+catch (Exception error) when (error.ToString().Contains("Delivery to disposed listener 1."))
+{
+    Console.WriteLine("Lifecycle convergence, replacement and stale registration detection passed.");
+}
+
 sealed class Subscription(Action<long> callback, bool broken) : IDisposable
 {
     private Action<long>? onFrame = callback;

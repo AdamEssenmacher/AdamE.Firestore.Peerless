@@ -117,6 +117,14 @@ echo "Waiting for the run to finish…"
 timeout_seconds="$(benchmark_timeout_seconds 3600)"
 deadline=$((SECONDS + timeout_seconds))
 outcome="timeout"
+if [ "${PEERLESS_LIFECYCLE:-0}" = 1 ]; then
+  # Keep collecting pending files on driver failure, just as for an app failure.
+  if ! python3 -I "$root/scripts/listener_lifecycle.py" iphone "$device" "$launch_id" "$port" \
+    "Library/Caches/peerless/$mode-run.txt" "$out" "$host" 2>&1 | tee "$out/lifecycle-host.txt"; then
+    outcome="lifecycle-failed"
+    deadline=$SECONDS
+  fi
+fi
 misses=0 # checks in a row that didn't see the app: one can be a failed devicectl query rather than a dead app
 sleep 10
 while ((SECONDS < deadline)); do
