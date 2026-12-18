@@ -8,6 +8,7 @@ import secrets
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -15,19 +16,52 @@ spec = importlib.util.spec_from_file_location("compat", Path(__file__).with_name
 compat = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(compat)
 
+PORT = 8383
 BUNDLE = "com.adame.firestore.peerless.consumer"
 
 
-def run(command, **kwargs):
-    return subprocess.check_output(command, timeout=100, stderr=subprocess.STDOUT, text=True, **kwargs)
+def run(command, *, cleanup=False, **kwargs):
+    # Capture to disk so a verbose logcat or inherited stdout cannot block polling.
+    with tempfile.TemporaryFile() as output, compat.process_group(
+        command, cleanup=cleanup, grace=0.25, stdout=output, stderr=subprocess.STDOUT, **kwargs
+    ) as child:
+        start = time.monotonic()
+        deadline = start + (15 if cleanup else 100)
+        while child.poll() is None:
+            if compat.cancelled:
+                if not cleanup:
+                    compat.check_cancelled()
+                # Give uninstall a short chance even on cancellation, leaving time
+                # for the JVM to release its port before CI escalates to SIGKILL.
+                deadline = min(deadline, time.monotonic() + 0.5)
+            if time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired(command, round(deadline - start, 2))
+            time.sleep(0.05)
+        if not cleanup:
+            compat.check_cancelled()
+        output.seek(0)
+        text = output.read().decode(errors="replace")
+        if child.returncode:
+            raise subprocess.CalledProcessError(child.returncode, command, output=text)
+        return text
+
+
+def uninstall(command):
+    active_failure = sys.exc_info()[0] is not None
+    try:
+        run(command, cleanup=True)
+    except (OSError, subprocess.SubprocessError) as error:
+        if not active_failure and not compat.cancelled:
+            raise
+        print(f"Uninstall also failed: {error}", file=sys.stderr)
 
 
 def android(device, artifacts, token):
     adb = ["adb", "-s", device]
     abi = run([*adb, "shell", "getprop", "ro.product.cpu.abi"]).strip()
     rid = {"arm64-v8a": "android-arm64", "x86_64": "android-x64"}[abi]
-    run([*adb, "install", "-r", artifacts / f"{rid}.apk"])
     try:
+        run([*adb, "install", "-r", artifacts / f"{rid}.apk"])
         activity = run([*adb, "shell", "cmd", "package", "resolve-activity", "--brief", BUNDLE])
         run([*adb, "shell", "am", "start", "-S", "-n", activity.splitlines()[-1], "--es", "run", token])
         deadline = time.monotonic() + 90
@@ -36,21 +70,23 @@ def android(device, artifacts, token):
             output = run([*adb, "logcat", "-d", "-v", "raw", "-s", "PeerlessConsumer:I"])
             if token in output:
                 return output
-            time.sleep(1)
+            for _ in range(10):
+                compat.check_cancelled()
+                time.sleep(0.1)
         raise TimeoutError("No Android consumer result")
     finally:
-        run([*adb, "uninstall", BUNDLE])
+        uninstall([*adb, "uninstall", BUNDLE])
 
 
 def ios(device, artifacts, token, work):
     ctl = ["xcrun", "simctl"]
     run(["ditto", "-x", "-k", artifacts / "iossimulator-arm64.zip", work])
-    run([*ctl, "install", device, work / "Consumer.app"])
     try:
+        run([*ctl, "install", device, work / "Consumer.app"])
         return run([*ctl, "launch", "--console-pty", "--terminate-running-process", device, BUNDLE],
                    env=dict(os.environ, SIMCTL_CHILD_CONSUMER_RUN=token))
     finally:
-        run([*ctl, "uninstall", device, BUNDLE])
+        uninstall([*ctl, "uninstall", device, BUNDLE])
 
 
 def smoke(device, artifacts, work):
@@ -58,7 +94,7 @@ def smoke(device, artifacts, work):
         raise SystemExit("Use emulator-<port> or an iOS simulator UDID")
     with socket.socket() as probe:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        probe.bind(("127.0.0.1", 8383))
+        probe.bind(("127.0.0.1", PORT))
 
     # The JVM is private to this run. Only the seeded fixture collection is accessible.
     rules = work / "firestore.rules"
@@ -71,10 +107,10 @@ service cloud.firestore {
 """)
     token = secrets.token_hex(16)
     log = work / "firestore.log"
-    command = ["java", "-jar", compat.emulator_jar(work), "--host", "127.0.0.1", "--port", "8383",
+    command = ["java", "-jar", compat.emulator_jar(work), "--host", "127.0.0.1", "--port", str(PORT),
                "--project_id", "demo-peerless-consumer", "--rules", rules]
     with log.open("wb") as out, compat.emulator_process(
-        command, cwd=work, stdout=out, stderr=subprocess.STDOUT
+        command, grace=0.5, cwd=work, stdout=out, stderr=subprocess.STDOUT
     ) as server:
         try:
             for _ in range(120):
@@ -104,12 +140,19 @@ service cloud.firestore {
             raise
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("device")
     parser.add_argument("artifacts", type=Path)
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, compat.cancel)
     signal.signal(signal.SIGINT, compat.cancel)
-    with tempfile.TemporaryDirectory(prefix="peerless-smoke-") as directory:
-        smoke(args.device, args.artifacts.resolve(), Path(directory))
+    try:
+        with tempfile.TemporaryDirectory(prefix="peerless-smoke-") as directory:
+            smoke(args.device, args.artifacts.resolve(), Path(directory))
+    finally:
+        compat.check_cancelled()
+
+
+if __name__ == "__main__":
+    main()

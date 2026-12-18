@@ -41,6 +41,8 @@ jobs:
         run: dotnet test tests/AdamE.Firestore.Peerless.Tests -c Release
       - name: Build the decoder benchmark
         run: dotnet build benchmarks/AdamE.Firestore.Peerless.Benchmarks.Decoder -c Release
+      - name: Offline consumer cancellation tests
+        run: python3 -B scripts/test-consumer-runner.py
       - name: Benchmark runner script tests (fake adb, no device)
         run: scripts/test-benchmark-scripts.sh
 
@@ -265,7 +267,9 @@ jobs:
           distribution: temurin
           java-version: "21"
       - name: Offline compatibility runner tests on macOS
-        run: python3 -B scripts/test-compatibility-runner.py
+        run: |
+          python3 -B scripts/test-compatibility-runner.py
+          python3 -B scripts/test-consumer-runner.py
       - name: Firestore compatibility tests
         run: python3 scripts/test-compatibility.py ios "${{ steps.simulator.outputs.udid }}"
       - name: Managed receiver tests

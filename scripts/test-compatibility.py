@@ -32,8 +32,9 @@ def check_cancelled():
 
 
 @contextmanager
-def process_group(command, **kwargs):
-    check_cancelled()
+def process_group(command, *, cleanup=False, grace=2, **kwargs):
+    if not cleanup:
+        check_cancelled()
     child = subprocess.Popen(command, start_new_session=True, **kwargs)
     try:
         yield child
@@ -41,7 +42,7 @@ def process_group(command, **kwargs):
         # A script may leave children running even if its own process already exited.
         try:
             os.killpg(child.pid, signal.SIGTERM)
-            deadline = time.monotonic() + 2
+            deadline = time.monotonic() + grace
             while time.monotonic() < deadline:
                 child.poll()
                 os.killpg(child.pid, 0)
@@ -84,7 +85,7 @@ def emulator_jar(work):
 
 
 @contextmanager
-def emulator_process(command, **kwargs):
+def emulator_process(command, *, grace=10, **kwargs):
     # The jar runs directly in one JVM. On macOS the group can outlive that JVM
     # and signalling the remaining members may fail with EPERM.
     check_cancelled()
@@ -94,7 +95,7 @@ def emulator_process(command, **kwargs):
     finally:
         server.terminate()
         try:
-            server.wait(timeout=10)
+            server.wait(timeout=grace)
         except subprocess.TimeoutExpired:
             server.kill()
             server.wait(timeout=2)
