@@ -9,9 +9,14 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      mac_mini:
+        description: Run Apple jobs on the Mac mini (requires approval)
+        type: boolean
+        default: false
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ inputs.mac_mini && 'mini-' || '' }}${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -20,9 +25,10 @@ permissions:
 env:
   DOTNET_NOLOGO: "1"
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
-  # The workload set the code is built with locally: iOS 27.2.11039 (Xcode 27.2) and Android 37.2.31. Bump it with
-  # the Xcode version below.
+  # Update the workload pin, both Xcode paths and the mini's private SDK together.
   WORKLOAD_VERSION: "11.0.100.1"
+  HOSTED_XCODE: /Applications/Xcode_27.2.app
+  MINI_XCODE: /Applications/Xcode-27.2.0.app
 
 jobs:
   core:
@@ -113,18 +119,73 @@ jobs:
           # The first emulator the action starts listens on port 5554.
           script: scripts/test-android-managed.sh emulator-5554
 
+  # Fail explicitly instead of reporting success with both Apple jobs skipped.
+  reject-mini:
+    if: >-
+      inputs.mac_mini && (github.actor != github.repository_owner ||
+      github.triggering_actor != github.repository_owner || github.ref_type != 'branch')
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "::error::Only the repository owner can request Mac mini CI on a branch."
+          exit 1
+
+  # One approval covers both Apple jobs. No runner on the Mac is allocated while waiting.
+  approve-mini:
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.mac_mini && github.ref_type == 'branch' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    environment: peerless-mini
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Approved Apple jobs for $GITHUB_SHA"
+
   ios:
     name: iOS shim, library and benchmark
-    # GitHub's macOS image with Xcode 27 (a preview label; see actions/runner-images#14404).
-    runs-on: xcode-27
+    # A failed-job retry can reuse approval without rerunning reject-mini. Fail unauthorized
+    # retries on GitHub before checkout so the original failure cannot turn into a skip.
+    needs: approve-mini
+    if: &apple-enabled ${{ !cancelled() && (!inputs.mac_mini || needs.approve-mini.result == 'success') }}
+    runs-on: &apple-runner >-
+      ${{ inputs.mac_mini && (github.triggering_actor == github.repository_owner &&
+          'peerless-mini' || 'ubuntu-latest') || 'xcode-27' }}
+    timeout-minutes: ${{ inputs.mac_mini && 60 || 360 }}
     steps:
+      - &check-mini-retry
+        name: Reject unauthorized Mac mini retry
+        if: inputs.mac_mini && github.triggering_actor != github.repository_owner
+        run: |
+          echo "::error::Only the repository owner can retry Mac mini jobs."
+          exit 1
       - uses: actions/checkout@v4
-      - name: Select Xcode 27.2
-        run: sudo xcode-select -s /Applications/Xcode_27.2.app && xcodebuild -version
+        with:
+          persist-credentials: false
+      - &mini-toolchain
+        name: Use preinstalled Mac mini toolchain
+        if: inputs.mac_mini
+        run: |
+          export DEVELOPER_DIR="$MINI_XCODE/Contents/Developer"
+          export DOTNET_ROOT="$HOME/Library/PeerlessRunner/dotnet"
+          actual="$("$DOTNET_ROOT/dotnet" workload --version)"
+          if [[ "$actual" != "$WORKLOAD_VERSION" ]]; then
+            echo "::error::Expected workload set $WORKLOAD_VERSION, found $actual. Update the mini's private SDK."
+            exit 1
+          fi
+          echo "$DOTNET_ROOT" >> "$GITHUB_PATH"
+          echo "DOTNET_ROOT=$DOTNET_ROOT" >> "$GITHUB_ENV"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          "$DOTNET_ROOT/dotnet" --version
+          "$DOTNET_ROOT/dotnet" workload list
+      - name: Select hosted Xcode
+        if: ${{ !inputs.mac_mini }}
+        run: sudo xcode-select -s "$HOSTED_XCODE" && xcodebuild -version
       - uses: actions/setup-dotnet@v4
+        if: ${{ !inputs.mac_mini }}
         with:
           global-json-file: global.json
       - name: Install the iOS workload
+        if: ${{ !inputs.mac_mini }}
         run: dotnet workload install ios --version "$WORKLOAD_VERSION"
       - name: Build the iOS library
         run: dotnet build src/AdamE.Firestore.Peerless.iOS -c Release
@@ -132,6 +193,18 @@ jobs:
         run: python3 scripts/test-package-dependencies.py iOS
       - name: Build the iOS benchmark (for the simulator)
         run: dotnet build benchmarks/AdamE.Firestore.Peerless.Benchmarks.iOS -c Release
+      # This single-job runner reserves the exact name peerless-ci. A crash can bypass the final cleanup.
+      - name: Remove abandoned CI simulators
+        if: inputs.mac_mini
+        run: |
+          xcrun simctl list devices --json | python3 -c '
+          import json, subprocess, sys
+          for devices in json.load(sys.stdin)["devices"].values():
+              for device in devices:
+                  if device["name"] == "peerless-ci":
+                      if device["state"] != "Shutdown":
+                          subprocess.run(["xcrun", "simctl", "shutdown", device["udid"]], check=False)
+                      subprocess.run(["xcrun", "simctl", "delete", device["udid"]], check=True)'
       - name: Boot a simulator
         id: simulator
         run: |
@@ -144,25 +217,42 @@ jobs:
           print(newest["identifier"], iphones[-1]["identifier"])')
           echo "runtime=$runtime device=$device"
           udid="$(xcrun simctl create peerless-ci "$device" "$runtime")"
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
-          echo "udid=$udid" >> "$GITHUB_OUTPUT"
       - name: Objective-C shim tests
         run: scripts/test-ios-shim.sh "${{ steps.simulator.outputs.udid }}"
       - name: Managed receiver tests
         run: scripts/test-ios-managed.sh "${{ steps.simulator.outputs.udid }}"
+      - name: Delete the CI simulator
+        if: always() && steps.simulator.outputs.udid != ''
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          xcrun simctl shutdown "$UDID" || true
+          xcrun simctl delete "$UDID"
 
   macos-pack:
     name: macOS NuGet dependencies and restore conflicts
-    runs-on: xcode-27
+    needs: approve-mini
+    if: *apple-enabled
+    runs-on: *apple-runner
+    timeout-minutes: ${{ inputs.mac_mini && 60 || 360 }}
     steps:
+      - *check-mini-retry
       - uses: actions/checkout@v4
-      - name: Select Xcode 27.2
-        run: sudo xcode-select -s /Applications/Xcode_27.2.app && xcodebuild -version
+        with:
+          persist-credentials: false
+      - *mini-toolchain
+      - name: Select hosted Xcode
+        if: ${{ !inputs.mac_mini }}
+        run: sudo xcode-select -s "$HOSTED_XCODE" && xcodebuild -version
       - uses: actions/setup-dotnet@v4
+        if: ${{ !inputs.mac_mini }}
         with:
           global-json-file: global.json
       - name: Install the macOS workload
+        if: ${{ !inputs.mac_mini }}
         run: dotnet workload install macos --version "$WORKLOAD_VERSION"
       - name: Verify macOS NuGet dependencies and restore conflicts
         run: python3 scripts/test-package-dependencies.py macOS
