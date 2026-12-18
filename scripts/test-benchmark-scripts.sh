@@ -92,6 +92,11 @@ check "run has no passing verify check (launched with -verify NO? set ALLOW_NO_V
   "$(run_file "outcome: completed" "nativeAot: True" "emulator: 127.0.0.1:8181")" \
   "read back as written" "launched with -verify NO?" 127.0.0.1:8181
 
+PEERLESS_EXPECT_STRESS="seed=7501 cycles=12" check "missing successful stress run with seed=7501 cycles=12" \
+  "$(run_file "outcome: completed" "nativeAot: True" "verify: identical" "stress: passed seed=7501 cycles=120 registered=240")" identical x
+PEERLESS_EXPECT_STRESS="seed=7501 cycles=12" check ok \
+  "$(run_file "outcome: completed" "nativeAot: True" "verify: identical" "stress: passed seed=7501 cycles=12 registered=24")" identical x
+
 for ids in "" "launchId: stale" "launchId: current\nlaunchId: stale"; do
   check "run has a missing, duplicate or mismatched launchId (expected current)" \
     "$(run_file "outcome: completed" "nativeAot: True" "verify: identical" "$(printf '%b' "$ids")")" identical "x" "" current

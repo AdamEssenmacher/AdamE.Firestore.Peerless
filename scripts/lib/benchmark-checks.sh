@@ -37,6 +37,10 @@ check_run_file() {
     echo "run has a missing, duplicate or mismatched launchId (expected $launch_id)" >&2
     exit 1
   fi
+  if [ -n "${PEERLESS_EXPECT_STRESS:-}" ]; then
+    grep -q "^stress: passed $PEERLESS_EXPECT_STRESS " "$run_file" \
+      || { echo "missing successful stress run with $PEERLESS_EXPECT_STRESS" >&2; exit 1; }
+  fi
   # A run without its verify check proves nothing about its values: refused unless ALLOW_NO_VERIFY=1.
   grep -q "^verify: $verify" "$run_file" || [[ "${ALLOW_NO_VERIFY:-0}" == "1" ]] \
     || { echo "run has no passing verify check ($skipped set ALLOW_NO_VERIFY=1 to accept)" >&2; exit 1; }

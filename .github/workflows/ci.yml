@@ -39,6 +39,8 @@ jobs:
           global-json-file: global.json
       - name: Test
         run: dotnet test tests/AdamE.Firestore.Peerless.Tests -c Release
+      - name: Check seeded listener stress coordination
+        run: dotnet run --project tests/ListenerStress -c Release
       - name: Build the decoder benchmark
         run: dotnet build benchmarks/AdamE.Firestore.Peerless.Benchmarks.Decoder -c Release
       - name: Benchmark runner script tests (fake adb, no device)
