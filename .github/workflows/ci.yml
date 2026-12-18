@@ -43,6 +43,8 @@ jobs:
         run: |
           dotnet run --project tests/ListenerStress -c Release
           python3 -B scripts/test-listener-lifecycle.py
+      - name: Verify public API checks reject a signature change
+        run: python3 scripts/test-public-api.py
       - name: Build the decoder benchmark
         run: dotnet build benchmarks/AdamE.Firestore.Peerless.Benchmarks.Decoder -c Release
       - name: Offline consumer cancellation tests
@@ -72,7 +74,7 @@ jobs:
       - name: Java shim unit tests
         working-directory: android
         run: ./gradlew :peerless-shim:testReleaseUnitTest --console=plain
-      - name: Build (no Apple projects)
+      - name: Build and check the Android public API (no Apple projects)
         run: dotnet build AdamE.Firestore.Peerless.NoApple.slnf -c Release
       - name: Verify Android NuGet dependencies and restore conflicts
         run: python3 scripts/test-package-dependencies.py Android
@@ -240,7 +242,7 @@ jobs:
       - name: Install the iOS workload
         if: runner.environment == 'github-hosted'
         run: dotnet workload install ios --version "$WORKLOAD_VERSION"
-      - name: Build the iOS library
+      - name: Build and check the iOS public API
         run: dotnet build src/AdamE.Firestore.Peerless.iOS -c Release
       - name: Verify iOS NuGet dependencies and restore conflicts
         run: python3 scripts/test-package-dependencies.py iOS

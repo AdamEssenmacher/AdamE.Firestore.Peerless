@@ -1,0 +1,5 @@
+AdamE.Firestore.Peerless.iOS.PeerlessListener
+static AdamE.Firestore.Peerless.iOS.PeerlessListener.Listen(Firebase.CloudFirestore.DocumentReference! document, System.Action<AdamE.Firestore.Peerless.FirestoreDocumentSnapshot!>! onSnapshot, System.Action<System.Exception!>! onError) -> System.IDisposable!
+static AdamE.Firestore.Peerless.iOS.PeerlessListener.Listen(Firebase.CloudFirestore.DocumentReference! document, System.Action<AdamE.Firestore.Peerless.FirestoreDocumentSnapshot!>! onSnapshot, System.Action<System.Exception!>! onError, bool includeMetadataChanges) -> System.IDisposable!
+static AdamE.Firestore.Peerless.iOS.PeerlessListener.Listen(Firebase.CloudFirestore.Query! query, System.Action<AdamE.Firestore.Peerless.FirestoreQuerySnapshot!>! onSnapshot, System.Action<System.Exception!>! onError) -> System.IDisposable!
+static AdamE.Firestore.Peerless.iOS.PeerlessListener.Listen(Firebase.CloudFirestore.Query! query, System.Action<AdamE.Firestore.Peerless.FirestoreQuerySnapshot!>! onSnapshot, System.Action<System.Exception!>! onError, bool includeMetadataChanges) -> System.IDisposable!
