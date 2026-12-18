@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
+    <ApplicationId>com.adame.firestore.peerless.consumer</ApplicationId>
+    <AndroidPackageFormats>apk</AndroidPackageFormats>
+    <OutputType>Exe</OutputType>
+    <PublishAot>true</PublishAot>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <WarningsAsErrors>$(WarningsAsErrors);NU1608</WarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="AdamE.Firestore.Peerless.Android" Version="[$(PeerlessVersion)]" />
+    <Compile Include="../Smoke.cs" />
+  </ItemGroup>
+</Project>

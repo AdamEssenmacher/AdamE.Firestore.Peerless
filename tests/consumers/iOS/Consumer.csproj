@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0-ios</TargetFramework>
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+    <ApplicationId>com.adame.firestore.peerless.consumer</ApplicationId>
+    <OutputType>Exe</OutputType>
+    <PublishAot>true</PublishAot>
+    <!-- As in the benchmark, simulator publish is unsupported. Apply NativeAOT during build. -->
+    <_IsPublishing Condition="'$(RuntimeIdentifier)' == 'iossimulator-arm64'">true</_IsPublishing>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <WarningsAsErrors>$(WarningsAsErrors);NU1608</WarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="AdamE.Firestore.Peerless.iOS" Version="[$(PeerlessVersion)]" />
+    <Compile Include="../Smoke.cs" />
+  </ItemGroup>
+</Project>

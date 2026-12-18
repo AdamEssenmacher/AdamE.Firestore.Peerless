@@ -1,0 +1,89 @@
+"""Pack, validate and consume one platform entirely outside the repository build tree."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+from xml.sax.saxutils import escape
+from zipfile import ZipFile
+
+from package_assets import validate
+
+ROOT = Path(__file__).resolve().parents[1]
+CORE = "AdamE.Firestore.Peerless"
+
+
+def build(platform, out, work, emulator):
+    if out.exists() and any(out.iterdir()):
+        raise SystemExit("Choose an empty output directory for the isolated consumer artifacts")
+    version = "0.1.0-preview.g" + subprocess.check_output(
+        ["git", "rev-parse", "--short=12", "HEAD"], cwd=ROOT, text=True).strip()
+    package = CORE + "." + platform
+    feed = work / "feed"
+    for name in (CORE, package):
+        subprocess.run(["dotnet", "pack", "-m:1", f"src/{name}", "-c", "Release",
+                        f"-p:Version={version}", "-o", feed], cwd=ROOT, check=True)
+        with ZipFile(feed / f"{name}.{version}.nupkg") as archive:
+            validate(ROOT, archive, name, version)
+
+    app = work / "app"
+    shutil.copytree(ROOT / "tests/consumers", app, ignore=shutil.ignore_patterns("bin", "obj"))
+    shutil.copy2(ROOT / "global.json", app)
+    cache = work / "packages"
+    env = dict(os.environ, NUGET_PACKAGES=str(cache), NUGET_HTTP_CACHE_PATH=str(work / "http"))
+    # Restrict Peerless to the just-validated feed. The SDK and bindings come from NuGet.
+    (app / "NuGet.Config").write_text(f"""<configuration>
+  <packageSources>
+    <clear />
+    <add key="local" value="{escape(str(feed))}" />
+    <add key="nuget" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="local"><package pattern="{CORE}*" /></packageSource>
+    <packageSource key="nuget"><package pattern="*" /></packageSource>
+  </packageSourceMapping>
+</configuration>""")
+    rids = ["android-arm64"] if platform == "Android" else ["iossimulator-arm64", "ios-arm64"]
+    if platform == "Android" and emulator == "x64":
+        rids.append("android-x64")
+    out.mkdir(parents=True, exist_ok=True)
+    for rid in rids:
+        simulator = rid == "iossimulator-arm64"
+        args = ["dotnet", "build" if simulator else "publish", "-m:1", "-c", "Release", "-r", rid,
+                f"-p:PeerlessVersion={version}", "-p:NuGetAudit=false"]
+        if rid == "ios-arm64":
+            args.extend(["-p:EnableCodeSigning=false", "-p:BuildIpa=false", "-p:ArchiveOnBuild=false"])
+        subprocess.run(args, cwd=app / platform, env=env, check=True)
+        for name in (CORE, package):
+            file = f"{name}.{version}.nupkg"
+            restored = cache / name.lower() / version / file.lower()
+            if restored.read_bytes() != (feed / file).read_bytes():
+                raise RuntimeError(f"Unexpected artifact resolved for {name}")
+        assets = json.loads((app / platform / "obj/project.assets.json").read_text())
+        if any(lib["type"] == "project" for lib in assets["libraries"].values()):
+            raise RuntimeError("Consumer used a project reference")
+        output = app / platform / f"bin/Release/net11.0-{platform.lower()}" / rid
+        if platform == "Android":
+            apk, = (output / "publish").glob("*-Signed.apk")
+            shutil.copy2(apk, out / f"{rid}.apk")
+        else:
+            subprocess.run(["ditto", "-c", "-k", "--keepParent", output / "Consumer.app",
+                            out / f"{rid}.zip"], check=True)
+
+    for artifact in feed.glob("*.nupkg"):
+        shutil.copy2(artifact, out)
+    for artifact in sorted(out.iterdir()):
+        print(hashlib.sha256(artifact.read_bytes()).hexdigest(), artifact.name)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("platform", choices=["Android", "iOS"])
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--emulator", choices=["arm64", "x64"], default="arm64")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="peerless-consumer-") as directory:
+        build(args.platform, args.out.resolve(), Path(directory), args.emulator)

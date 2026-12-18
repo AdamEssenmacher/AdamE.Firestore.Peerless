@@ -1,5 +1,5 @@
 # Build the libraries and benchmarks and exercise both native shims, managed receivers and the
-# shared mobile compatibility scenario. Only the compatibility runs start a local Firestore emulator.
+# shared mobile compatibility scenario. Compatibility and package consumers use private Firestore emulators.
 name: CI
 
 on:
@@ -43,6 +43,8 @@ jobs:
         run: dotnet run --project tests/ListenerStress -c Release
       - name: Build the decoder benchmark
         run: dotnet build benchmarks/AdamE.Firestore.Peerless.Benchmarks.Decoder -c Release
+      - name: Offline consumer cancellation tests
+        run: python3 -B scripts/test-consumer-runner.py
       - name: Benchmark runner script tests (fake adb, no device)
         run: scripts/test-benchmark-scripts.sh
 
@@ -111,6 +113,39 @@ jobs:
           scripts/test-android-managed-args.sh
       - name: Build the managed test app (x86_64)
         run: dotnet build tests/AdamE.Firestore.Peerless.Tests.Android -c Release -p:RuntimeIdentifier=android-x64
+      - name: Build isolated Android NativeAOT consumers
+        run: |
+          # The runner exports ANDROID_HOME but omits sdkmanager from PATH
+          # and points ANDROID_NDK_HOME at a different NDK.
+          ndk_version=28.2.13676358
+          export AndroidNdkDirectory="$ANDROID_HOME/ndk/$ndk_version"
+          df -h "$RUNNER_TEMP" "$ANDROID_HOME"
+          clang="$AndroidNdkDirectory/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+          if [[ ! -x "$clang" ]]; then
+            # A partial download can fail in sdkmanager's ZIP reader. Retry only
+            # this install, retaining verification and failing on the last error.
+            for attempt in 1 2 3; do
+              if timeout 240 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+                  --sdk_root="$ANDROID_HOME" "ndk;$ndk_version"; then
+                break
+              else
+                status=$?
+                if (( attempt == 3 )); then exit "$status"; fi
+                echo "::warning::NDK install attempt $attempt failed (exit $status), retrying"
+                sleep "$((5 * attempt))"
+              fi
+            done
+          fi
+          test -x "$clang"
+          "$clang" --version
+          python3 scripts/build-consumers.py Android "$RUNNER_TEMP/consumer" --emulator x64
+          df -h "$RUNNER_TEMP"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: consumer-android
+          path: ${{ runner.temp }}/consumer/
+          if-no-files-found: error
+          retention-days: 7
       - name: Managed receiver and Firestore compatibility tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -124,6 +159,7 @@ jobs:
           script: |
             scripts/test-android-managed.sh emulator-5554
             python3 scripts/test-compatibility.py android emulator-5554
+            python3 scripts/test-consumers.py emulator-5554 "$RUNNER_TEMP/consumer"
 
   # Fail explicitly instead of reporting success with both Apple jobs skipped.
   reject-mini:
@@ -205,6 +241,14 @@ jobs:
         run: python3 scripts/test-package-dependencies.py iOS
       - name: Build the iOS benchmark (for the simulator)
         run: dotnet build benchmarks/AdamE.Firestore.Peerless.Benchmarks.iOS -c Release
+      - name: Build isolated iOS NativeAOT consumers
+        run: python3 scripts/build-consumers.py iOS "$RUNNER_TEMP/consumer"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: consumer-ios
+          path: ${{ runner.temp }}/consumer/
+          if-no-files-found: error
+          retention-days: 7
       # This single-job runner reserves the exact name peerless-ci. A crash can bypass the final cleanup.
       - name: Remove abandoned CI simulators
         if: runner.environment == 'self-hosted'
@@ -239,11 +283,15 @@ jobs:
           distribution: temurin
           java-version: "21"
       - name: Offline compatibility runner tests on macOS
-        run: python3 -B scripts/test-compatibility-runner.py
+        run: |
+          python3 -B scripts/test-compatibility-runner.py
+          python3 -B scripts/test-consumer-runner.py
       - name: Firestore compatibility tests
         run: python3 scripts/test-compatibility.py ios "${{ steps.simulator.outputs.udid }}"
       - name: Managed receiver tests
         run: scripts/test-ios-managed.sh "${{ steps.simulator.outputs.udid }}"
+      - name: Smoke test the iOS NativeAOT package consumer
+        run: python3 scripts/test-consumers.py "${{ steps.simulator.outputs.udid }}" "$RUNNER_TEMP/consumer"
       - name: Delete the CI simulator
         if: always() && steps.simulator.outputs.udid != ''
         env:
