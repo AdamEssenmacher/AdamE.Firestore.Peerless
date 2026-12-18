@@ -47,6 +47,7 @@ diagnostics and reproduction. To fail restore on NU1608, add the following to yo
 
 | path | what |
 |---|---|
+| [Mobile API contract](docs/mobile-api.md) | Android and iOS listener behavior, data ownership and public API baselines |
 | [docs/wire-format.md](docs/wire-format.md) | The frame format both shims write (version 1.0) |
 | `src/AdamE.Firestore.Peerless` | Plain .NET: the value model and `SnapshotDecoder` |
 | `src/AdamE.Firestore.Peerless.Android` | `PeerlessListener.Listen(query, onSnapshot, onError)` on Android, binding the shim |

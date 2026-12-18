@@ -1,0 +1,7 @@
+AdamE.Firestore.Peerless.Android.PeerlessListener
+AdamE.Firestore.Peerless.Android.Resource
+AdamE.Firestore.Peerless.Android.Resource.Resource() -> void
+static AdamE.Firestore.Peerless.Android.PeerlessListener.Listen(Firebase.Firestore.DocumentReference! document, System.Action<AdamE.Firestore.Peerless.FirestoreDocumentSnapshot!>! onSnapshot, System.Action<System.Exception!>! onError) -> System.IDisposable!
+static AdamE.Firestore.Peerless.Android.PeerlessListener.Listen(Firebase.Firestore.DocumentReference! document, System.Action<AdamE.Firestore.Peerless.FirestoreDocumentSnapshot!>! onSnapshot, System.Action<System.Exception!>! onError, bool includeMetadataChanges) -> System.IDisposable!
+static AdamE.Firestore.Peerless.Android.PeerlessListener.Listen(Firebase.Firestore.Query! query, System.Action<AdamE.Firestore.Peerless.FirestoreQuerySnapshot!>! onSnapshot, System.Action<System.Exception!>! onError) -> System.IDisposable!
+static AdamE.Firestore.Peerless.Android.PeerlessListener.Listen(Firebase.Firestore.Query! query, System.Action<AdamE.Firestore.Peerless.FirestoreQuerySnapshot!>! onSnapshot, System.Action<System.Exception!>! onError, bool includeMetadataChanges) -> System.IDisposable!
