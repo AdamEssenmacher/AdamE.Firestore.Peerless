@@ -9,4 +9,36 @@
       </_ProjectReferencesWithVersions>
     </ItemGroup>
   </Target>
+
+  <!-- With GeneratePackageOnBuild, NuGet drops the Build dependency of
+       GenerateNuspec. Only allow this when Build actually triggered Pack. -->
+  <Target Name="MarkPeerlessBuild" BeforeTargets="Build" Condition="'$(GeneratePackageOnBuild)' == 'true'">
+    <PropertyGroup>
+      <_PeerlessBuildRan>true</_PeerlessBuildRan>
+    </PropertyGroup>
+  </Target>
+
+  <!-- NuGet runs _IntermediatePack before the normal Build dependency of
+       GenerateNuspec. Invalidate generated inputs before the binding targets
+       read them, even when checkout timestamps make them appear up to date. -->
+  <Target Name="PreparePeerlessPack" BeforeTargets="_IntermediatePack"
+          Condition="'$(PeerlessShimDirectory)' != ''">
+    <Error Condition="'$(GeneratePackageOnBuild)' == 'true' And '$(_PeerlessBuildRan)' != 'true'"
+           Text="Use dotnet build with GeneratePackageOnBuild=true or run dotnet pack without GeneratePackageOnBuild." />
+    <Error Condition="'$(NoBuild)' == 'true'"
+           Text="Peerless mobile packages must rebuild the native shim. Run dotnet pack without --no-build." />
+    <PropertyGroup>
+      <_PeerlessPacking>true</_PeerlessPacking>
+    </PropertyGroup>
+  </Target>
+
+  <Target Name="InvalidatePeerlessShim" BeforeTargets="BuildPeerlessShim"
+          Condition="'$(DesignTimeBuild)' != 'true' And
+                     ('$(_PeerlessPacking)' == 'true' Or '$(GeneratePackageOnBuild)' == 'true')">
+    <Delete Files="$(PeerlessShimAar)" Condition="'$(PeerlessShimAar)' != ''" />
+    <Delete Files="$(PeerlessShimXcframework)/Info.plist" Condition="'$(PeerlessShimXcframework)' != ''" />
+    <!-- A separate SDK stamp controls creation of the binding resource zip. -->
+    <Delete Files="$(BindingResourcePath).stamp;$(BindingResourcePath).zip"
+            Condition="'$(PeerlessShimXcframework)' != '' And '$(BindingResourcePath)' != ''" />
+  </Target>
 </Project>

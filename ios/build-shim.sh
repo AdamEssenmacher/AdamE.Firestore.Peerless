@@ -43,8 +43,12 @@ fi
 compile() { # sdk slice target...
   local sdk="$1" slice="$2"; shift 2
   local sysroot; sysroot="$(xcrun --sdk "$sdk" --show-sdk-path)"
-  local objects=()
+  local library="$out/lib/$sdk/libPeerlessShim.a"
+  mkdir -p "$(dirname "$library")"
+  rm -f "$library"
+  local parts=()
   for target in "$@"; do
+    local objects=()
     local dir="$out/obj/$sdk-${target%%-*}"
     mkdir -p "$dir"
     for source in "$shim"/src/*.m; do
@@ -56,19 +60,17 @@ compile() { # sdk slice target...
         -F "$headers/FirebaseFirestoreInternal.xcframework/$slice" -F "$headers/FirebaseCore.xcframework/$slice"
       objects+=("$object")
     done
-  done
-  local library="$out/lib/$sdk/libPeerlessShim.a"
-  mkdir -p "$(dirname "$library")"
-  rm -f "$library"
-  if (($# == 1)); then
-    xcrun libtool -static -o "$library" "${objects[@]}"
-  else
-    local parts=()
-    for target in "$@"; do
+    # Only archive objects compiled for this target during this invocation.
+    # A source removed by checkout may have left an obsolete object in dir.
+    if (($# == 1)); then
+      xcrun libtool -static -o "$library" "${objects[@]}"
+    else
       local part="$out/lib/$sdk/libPeerlessShim-${target%%-*}.a"
-      xcrun libtool -static -o "$part" "$out/obj/$sdk-${target%%-*}"/*.o
+      xcrun libtool -static -o "$part" "${objects[@]}"
       parts+=("$part")
-    done
+    fi
+  done
+  if (($# > 1)); then
     xcrun lipo -create "${parts[@]}" -output "$library"
     rm -f "${parts[@]}"
   fi

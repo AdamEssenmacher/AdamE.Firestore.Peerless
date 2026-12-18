@@ -69,11 +69,6 @@ out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 # From the repository, so its global.json picks the SDK and workloads, wherever the script is run from.
 cd "$root"
-# A package must not carry a shim left over from another checkout state: each build target decides from timestamps,
-# which a checkout doesn't order.
-if ! "$mac_only"; then
-  rm -rf ios/build/PeerlessShim.xcframework android/peerless-shim/build/outputs/aar
-fi
 for project in "${pending[@]}"; do
   dotnet pack "src/$project/$project.csproj" -c Release -p:Version="$version" -o "$out"
 done
