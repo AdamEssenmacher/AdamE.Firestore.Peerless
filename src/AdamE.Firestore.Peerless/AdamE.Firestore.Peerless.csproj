@@ -17,6 +17,9 @@
     <InternalsVisibleTo Include="AdamE.Firestore.Peerless.macOS" />
     <!-- The decode benchmark builds frames with the tests' spec-derived encoder, which uses the wire constants. -->
     <InternalsVisibleTo Include="AdamE.Firestore.Peerless.Benchmarks.Decoder" />
+    <!-- The compatibility tests link the same PeeredConversion sources as the benchmarks. -->
+    <InternalsVisibleTo Include="AdamE.Firestore.Peerless.Tests.Android" />
+    <InternalsVisibleTo Include="AdamE.Firestore.Peerless.Tests.iOS" />
     <!-- The benchmark's equality check builds this value model from the peered binding (PeeredConversion), through the
          owning constructors, to compare it with what Peerless decodes. -->
     <InternalsVisibleTo Include="AdamE.Firestore.Peerless.Benchmarks.Android" />

@@ -21,7 +21,10 @@ public sealed class AppDelegate : UIApplicationDelegate
             try
             {
                 failed = await TestRunner.RunAsync(
-                    Environment.GetEnvironmentVariable("PEERLESS_COMPAT") == "1" ? MetadataTests.All : ReceiverTests.All).ConfigureAwait(false);
+                    Environment.GetEnvironmentVariable("PEERLESS_COMPAT") == "1"
+                        ? MetadataTests.Cases(Environment.GetEnvironmentVariable("PEERLESS_FIXTURE") ?? "",
+                            Environment.GetEnvironmentVariable("PEERLESS_RESTART") == "1")
+                        : ReceiverTests.All).ConfigureAwait(false);
             }
             catch (Exception exception)
             {

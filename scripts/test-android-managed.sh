@@ -7,7 +7,7 @@
 # Receiver tests (no backend): scripts/test-android-managed.sh [adb-serial]
 # Omit the serial only when exactly one device is attached.
 #
-# Firestore metadata test only: python3 scripts/test-compatibility.py android emulator-5554
+# Firestore compatibility tests: python3 scripts/test-compatibility.py android emulator-5554
 # The wrapper starts its own Firestore emulator on port 8181 and invokes this script with
 # --compat before the Android emulator serial. The test reaches the host at 10.0.2.2:8181.
 #
@@ -77,8 +77,16 @@ dotnet build "$project" -c Release -nologo -v quiet -p:RuntimeIdentifier="$rid"
 apk="$project/bin/Release/net11.0-android/$rid/$package-Signed.apk"
 
 adb -s "$serial" install -r "$apk" >/dev/null
+# A fresh process must recover the committed fixture before networking is enabled.
+fixture=unused
+if [[ "$compat" == true ]]; then
+  fixture="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+fi
+
+launch_tests() (
+restart="$1"
 adb -s "$serial" shell am force-stop "$package"
-run="$(date +%s)-$$"
+run="$(date +%s)-$$-$restart"
 activity="$(adb -s "$serial" shell cmd package resolve-activity --brief "$package" | tail -1 | tr -d '\r')"
 
 # One streaming reader, started before launch, so nothing is lost to the ring buffer rotating during a slow run and
@@ -90,7 +98,7 @@ adb -s "$serial" logcat -v raw -s "$tag:I" -T "$since" >"$log" 2>/dev/null &
 reader=$!
 disown "$reader" # no "Terminated" notice when the trap stops it
 trap 'kill "$reader" 2>/dev/null || true; rm -f "$log"' EXIT
-adb -s "$serial" shell am start -n "$activity" --es run "$run" --ez compat "$compat" >/dev/null
+adb -s "$serial" shell am start -n "$activity" --es run "$run" --ez compat "$compat" --es fixture "$fixture" --ez restart "$restart" >/dev/null
 
 # This run's lines: everything the app logged under its tag after its own begin marker.
 lines() { tr -d '\r' <"$log" | awk -v begin="MANAGED_TESTS_BEGIN $run" '$0 == begin { on = 1; next } on'; }
@@ -121,7 +129,15 @@ if [[ "$failed" != 0 || "$passed" -eq 0 ]]; then
   exit 1
 fi
 
-if [[ "$compat" == true ]] && ! grep -Fxq "PASS metadata-reconnect" <<<"$output"; then
-  echo "The requested metadata test did not run." >&2
-  exit 1
+if [[ "$compat" == true ]]; then
+  expected=snapshot-semantics
+  if [[ "$restart" == true ]]; then expected=offline-restart; fi
+  if ! grep -Fxq "PASS $expected" <<<"$output"; then
+    echo "The requested $expected test did not run." >&2
+    exit 1
+  fi
 fi
+)
+
+launch_tests false
+if [[ "$compat" == true ]]; then launch_tests true; fi

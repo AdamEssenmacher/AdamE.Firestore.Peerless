@@ -6,20 +6,27 @@ using Firebase.Firestore;
 
 namespace AdamE.Firestore.Peerless.Tests.Android;
 
-internal sealed class MetadataTests : MetadataScenario
+internal sealed partial class MetadataTests : MetadataScenario
 {
-    public static IReadOnlyList<TestCase> All { get; } =
-    [
-        new("metadata-mismatch-diagnostics", MetadataTrace.VerifyDiagnostics),
-        new("metadata-reconnect", () => new MetadataTests().Run(), TimeoutSeconds: 90),
-    ];
+    public static IReadOnlyList<TestCase> Cases(string fixture, bool restart)
+    {
+        var tests = new Lazy<MetadataTests>(() => new MetadataTests(fixture));
+        if (restart)
+            return [new("offline-restart", () => tests.Value.Restart(), TimeoutSeconds: 90)];
+        return
+        [
+            new("metadata-mismatch-diagnostics", MetadataTrace.VerifyDiagnostics),
+            new("metadata-reconnect", () => tests.Value.Run(), TimeoutSeconds: 90),
+            new("snapshot-semantics", () => tests.Value.Semantics(), TimeoutSeconds: 90),
+        ];
+    }
 
     private readonly FirebaseFirestore db;
     private readonly Query query;
     private readonly DocumentReference document;
     protected override string Host => "10.0.2.2";
 
-    private MetadataTests() : base(TestRunner.Write)
+    private MetadataTests(string fixture) : base(fixture, TestRunner.Write)
     {
         var options = new FirebaseOptions.Builder()
             .SetProjectId(Project)
@@ -28,8 +35,6 @@ internal sealed class MetadataTests : MetadataScenario
             .Build();
         var app = FirebaseApp.InitializeApp(Application.Context, options, "compat");
         db = FirebaseFirestore.GetInstance(app);
-        db.FirestoreSettings = new FirebaseFirestoreSettings.Builder()
-            .SetLocalCacheSettings(MemoryCacheSettings.NewBuilder().Build()).Build();
         db.UseEmulator(Host, Port);
         var collection = db.Collection(Collection);
         query = collection;

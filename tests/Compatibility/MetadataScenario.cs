@@ -3,12 +3,12 @@ using System.Text;
 namespace AdamE.Firestore.Peerless.Tests.Compatibility;
 
 /// <summary>The same fixture, listener matrix and ordered assertions run on both mobile SDKs.</summary>
-internal abstract class MetadataScenario(Action<string> log)
+internal abstract partial class MetadataScenario(string fixture, Action<string> log)
 {
     protected const string Project = "demo-peerless";
     protected const int Port = 8181;
     protected const string Document = "item";
-    protected readonly string Collection = $"compat_{Guid.NewGuid():N}";
+    protected readonly string Collection = $"compat_{Guid.ParseExact(fixture, "N"):N}";
     protected abstract string Host { get; }
     protected abstract IDisposable Warm(WarmQuery warm);
     protected abstract Task DisableNetwork();
