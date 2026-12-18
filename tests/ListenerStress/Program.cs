@@ -64,6 +64,101 @@ catch (InvalidOperationException e) when (e.InnerException?.Message.Contains("un
     Console.WriteLine("Seed replay, disposal variants, handle balance and late callback detection passed.");
 }
 
+static async Task ExerciseLifecycle(bool broken, bool retainLast = false, string? fault = null)
+{
+    List<Subscription> listeners = [];
+    Action<long>? retained = null;
+    long version = 1;
+    bool passed = false;
+    IDisposable Attach(Action<long> frame, Action<Exception> error)
+    {
+        if (retainLast) retained = frame;
+        var next = new Subscription(frame, broken);
+        listeners.Add(next);
+        next.Deliver(-1); // Initial empty cache before the first valid version.
+        next.Deliver(version);
+        return next;
+    }
+    void Write()
+    {
+        version++;
+        foreach (Subscription listener in listeners)
+            listener.Deliver(version);
+    }
+    void Record(string message)
+    {
+        if (message.StartsWith("away ", StringComparison.Ordinal))
+        {
+            ListenerLifecycle.SetBackground(true);
+            Write();
+            ListenerLifecycle.SetBackground(false);
+        }
+        if (message == "converged 2" && fault == "empty")
+        {
+            listeners[0].Deliver(-1);
+            listeners[0].Deliver(2);
+        }
+        if (message == "converged 2" && fault == "stale-pair")
+        {
+            // A brief app switch while still visible must not preload the round-two waits.
+            ListenerLifecycle.SetBackground(true);
+            ListenerLifecycle.SetBackground(false);
+        }
+        if (message == "converged 6" && fault == "background")
+            ListenerLifecycle.SetBackground(true);
+        if (message is "converged 2" or "converged 4" or "converged 6")
+            Write();
+        if (message == "passed rounds=3 version=7 registrations=5 disposed=5")
+            passed = true;
+    }
+    var run = new ListenerLifecycle(Attach, Record, () =>
+    {
+        GC.Collect();
+        GC.KeepAlive(retained);
+        return Task.CompletedTask;
+    });
+    await run.Run().WaitAsync(TimeSpan.FromSeconds(5));
+    if (!passed || listeners.Count != 5)
+        throw new InvalidOperationException("Lifecycle listeners were not balanced.");
+}
+
+await ExerciseLifecycle(false);
+foreach ((string fault, string reason) in new[]
+{
+    ("empty", "Invalid lifecycle snapshot on listener 0 after version 2"),
+    ("background", "Unexpected lifecycle transition in round 3"),
+    ("stale-pair", "Unexpected lifecycle transition in round 1"),
+})
+{
+    try
+    {
+        await ExerciseLifecycle(false, fault: fault);
+        throw new InvalidOperationException($"Missed lifecycle fault: {fault}.");
+    }
+    catch (Exception error) when (error.ToString().Contains(reason))
+    {
+        Console.WriteLine($"Detected lifecycle fault: {fault}.");
+    }
+}
+try
+{
+    await ExerciseLifecycle(false, retainLast: true);
+    throw new InvalidOperationException("Missed retention of the final page callback.");
+}
+catch (InvalidOperationException error) when (error.Message.Contains("lifecycle callback targets remain rooted"))
+{
+    Console.WriteLine("Retention of the last page callback was detected.");
+}
+try
+{
+    await ExerciseLifecycle(true);
+    throw new InvalidOperationException("Missed delivery to disposed page.");
+}
+catch (Exception error) when (error.ToString().Contains("Delivery to disposed listener 1."))
+{
+    Console.WriteLine("Lifecycle convergence, replacement and stale registration detection passed.");
+}
+
 sealed class Subscription(Action<long> callback, bool broken) : IDisposable
 {
     private Action<long>? onFrame = callback;

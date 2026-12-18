@@ -46,3 +46,30 @@ deliberately broken subscription.
 ~~~sh
 dotnet run --project tests/ListenerStress -c Release
 ~~~
+
+## Background and foreground transitions
+
+Use the same dedicated targets and emulator setup as above. Run one command at a time.
+
+~~~sh
+scripts/run-listener-lifecycle.sh android emulator-5684
+scripts/run-listener-lifecycle.sh ios "$SIMULATOR_UDID"
+ALLOW_DEVICE=1 scripts/run-listener-lifecycle.sh android "$TEST_PHONE_SERIAL"
+scripts/run-listener-lifecycle.sh iphone "$TEST_PHONE_UDID"
+~~~
+
+The host backgrounds Android with Home and opens Settings on the simulator. On a signed test iPhone
+follow the console prompts to leave and reopen the running app. Keep the screen unlocked. The benchmark
+models page navigation by disposing the visible page listener before leaving and creating a new generation
+on each return. One overlapping listener stays active for all three rounds.
+
+The host waits for the platform background callback, allows six seconds for suspension, then updates
+the launch-specific document through the Firestore emulator REST API. A response must confirm the
+written version. After resuming, both listeners must converge before the host sends a second update.
+The app rejects stale generations and checks callback retention after forced collections. Background
+and foreground markers establish OS transitions. They cannot prove the precise time that the OS
+suspended the process. The simulator and emulator do not replace physical qualification.
+
+Check lifecycle-host.txt and the run file for the ordered transitions, generations and version numbers.
+A failed transition leaves the collected files in pending/. The usual benchmark smoke run follows a
+successful lifecycle check. Avoid pooling these runs with performance measurements.

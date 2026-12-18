@@ -6,6 +6,12 @@ public sealed class SceneDelegate : UIResponder, IUIWindowSceneDelegate
 {
     private static Task? run;
 
+    [Export("sceneDidEnterBackground:")]
+    public void DidEnterBackground(UIScene scene) => ListenerLifecycle.SetBackground(true);
+
+    [Export("sceneDidBecomeActive:")]
+    public void DidBecomeActive(UIScene scene) => ListenerLifecycle.SetBackground(false);
+
     [Export("window")]
     public UIWindow? Window { get; set; }
 

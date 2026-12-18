@@ -22,7 +22,7 @@ internal enum ListenMode
 /// which NSUserDefaults exposes as keys: <c>-mode peerless -port 8181 -sizes 10,100 -updates 5 -verify NO</c>.
 /// </summary>
 internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, BenchmarkPlan Plan, bool Verify,
-    string LaunchId, bool TraceRace, bool FailRace, int StressCycles, int StressSeed)
+    string LaunchId, bool TraceRace, bool FailRace, int StressCycles, int StressSeed, bool Lifecycle)
 {
     public bool FailRace { get; } = FailRace && (!TraceRace || !Verify)
         ? throw new ArgumentException("failRace requires traceRace and verification enabled.")
@@ -55,7 +55,8 @@ internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, 
             Flag(Text("traceRace"), "traceRace", fallback: false),
             Flag(Text("failRace"), "failRace", fallback: false),
             Number("stressCycles", 0),
-            Number("stressSeed", 7501));
+            Number("stressSeed", 7501),
+            Flag(Text("lifecycle"), "lifecycle", fallback: false));
     }
 
     // NSUserDefaults spellings (YES/NO) and the usual ones; anything else is refused rather than silently ignored.
@@ -171,6 +172,26 @@ internal sealed class BenchmarkRunner(BenchmarkOptions options, Action<string> s
             // Created once per run, inside the try: a host it can't make a URL of fails the run with a reason.
             using var emulatorWriter = new EmulatorWriter(options.Host, options.Port);
             emulator = emulatorWriter;
+
+            if (options.Lifecycle)
+            {
+                if (!Guid.TryParseExact(options.LaunchId, "N", out _))
+                    throw new ArgumentException("Lifecycle checks require a runner launch ID.");
+                string collection = $"lifecycle-{options.LaunchId}";
+                await Emulator.SeedBatchAsync(collection, 0, 1).ConfigureAwait(false);
+                using Query query = Listening.GetCollection(collection);
+                var check = new ListenerLifecycle(
+                    (frame, error) => PeerlessListener.Listen(query,
+                        snapshot => frame(snapshot.Documents.Count switch
+                        {
+                            0 when snapshot.Metadata.IsFromCache => -1,
+                            1 => snapshot.Documents[0].Fields["version"].AsInteger(),
+                            _ => -2,
+                        }), error),
+                    message => writer.Note("lifecycle", message),
+                    () => SettleAsync("lifecycle", 1, "after"));
+                await check.Run().ConfigureAwait(false);
+            }
 
             if (options.StressCycles != 0)
                 await StressAsync().ConfigureAwait(false);

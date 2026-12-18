@@ -82,6 +82,14 @@ echo "Waiting for the run to finish…"
 timeout_seconds="$(benchmark_timeout_seconds 1800)"
 deadline=$((SECONDS + timeout_seconds))
 outcome="timeout"
+if [ "${PEERLESS_LIFECYCLE:-0}" = 1 ]; then
+  # Keep collecting pending files on driver failure, just as for an app failure.
+  if ! python3 -I "$root/scripts/listener_lifecycle.py" ios "$udid" "$launch_id" "$port" \
+    "$files/$mode-run.txt" "$out" "$host" 2>&1 | tee "$out/lifecycle-host.txt"; then
+    outcome="lifecycle-failed"
+    deadline=$SECONDS
+  fi
+fi
 while ((SECONDS < deadline)); do
   # PEERLESS_DONE is the app's last line, logged after both outcome: and (on failure) failure: are in the run file.
   if grep -q "PEERLESS_DONE" "$files/$mode-console.txt" 2>/dev/null; then outcome="done"; break; fi
