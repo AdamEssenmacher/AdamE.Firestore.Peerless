@@ -35,6 +35,17 @@ elif (( $# > 1 )) || [[ $# == 1 && ( -z "$1" || "$1" == -* ) ]]; then
   exit 2
 fi
 
+fixture=unused
+if [[ "$compat" == true ]]; then
+  # Five cases allow 290 seconds, plus startup and logging.
+  timeout_seconds=330
+  fixture="${PEERLESS_COMPAT_FIXTURE:-}"
+  if [[ ! "$fixture" =~ ^[0-9a-f]{32}$ ]]; then
+    echo "Use scripts/test-compatibility.py to provision the emulator and its isolated access rules." >&2
+    exit 2
+  fi
+fi
+
 if [[ $# -ge 1 ]]; then
   serial="$1"
 else
@@ -78,13 +89,6 @@ apk="$project/bin/Release/net11.0-android/$rid/$package-Signed.apk"
 
 adb -s "$serial" install -r "$apk" >/dev/null
 # A fresh process must recover the committed fixture before networking is enabled.
-fixture=unused
-if [[ "$compat" == true ]]; then
-  # The first launch allows 10 + 90 + 10 + 90 seconds, plus process startup and logging.
-  timeout_seconds=240
-  fixture="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
-fi
-
 launch_tests() (
 restart="$1"
 adb -s "$serial" shell am force-stop "$package"
@@ -132,7 +136,7 @@ if [[ "$failed" != 0 || "$passed" -eq 0 ]]; then
 fi
 
 if [[ "$compat" == true ]]; then
-  required=(metadata-mismatch-diagnostics metadata-reconnect batch-rejection-filter snapshot-semantics)
+  required=(metadata-mismatch-diagnostics metadata-reconnect batch-rejection-filter terminal-recovery snapshot-semantics)
   if [[ "$restart" == true ]]; then required=(offline-restart); fi
   for expected in "${required[@]}"; do
     if ! grep -Fxq "PASS $expected" <<<"$output"; then

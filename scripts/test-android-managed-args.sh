@@ -37,6 +37,11 @@ check 2 --compat emulator-5554 extra
 # Valid invocations reach the stubbed adb.
 check 42
 check 42 physical-device
+unset PEERLESS_COMPAT_FIXTURE
+check 2 --compat emulator-5554
+export PEERLESS_COMPAT_FIXTURE=invalid
+check 2 --compat emulator-5554
+export PEERLESS_COMPAT_FIXTURE=0123456789abcdef0123456789abcdef
 check 42 --compat emulator-5554
 
 # An absent serial and a booting emulator must both hit the deadline before any build.
