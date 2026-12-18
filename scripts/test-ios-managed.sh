@@ -114,12 +114,14 @@ if [[ "$failed" != 0 || "$passed" -eq 0 ]]; then
 fi
 
 if [[ "$compat" == 1 ]]; then
-  expected=snapshot-semantics
-  if [[ "$restart" == 1 ]]; then expected=offline-restart; fi
-  if ! tr -d '\r' <"$log" | grep -aE "(^|[[:space:]])PASS $expected$" >/dev/null; then
-    echo "The requested $expected test did not run." >&2
-    exit 1
-  fi
+  required=(metadata-mismatch-diagnostics metadata-reconnect snapshot-semantics)
+  if [[ "$restart" == 1 ]]; then required=(offline-restart); fi
+  for expected in "${required[@]}"; do
+    if ! tr -d '\r' <"$log" | grep -aE "(^|[[:space:]])PASS $expected$" >/dev/null; then
+      echo "The requested $expected test did not run." >&2
+      exit 1
+    fi
+  done
 fi
 }
 

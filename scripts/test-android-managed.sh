@@ -130,12 +130,14 @@ if [[ "$failed" != 0 || "$passed" -eq 0 ]]; then
 fi
 
 if [[ "$compat" == true ]]; then
-  expected=snapshot-semantics
-  if [[ "$restart" == true ]]; then expected=offline-restart; fi
-  if ! grep -Fxq "PASS $expected" <<<"$output"; then
-    echo "The requested $expected test did not run." >&2
-    exit 1
-  fi
+  required=(metadata-mismatch-diagnostics metadata-reconnect snapshot-semantics)
+  if [[ "$restart" == true ]]; then required=(offline-restart); fi
+  for expected in "${required[@]}"; do
+    if ! grep -Fxq "PASS $expected" <<<"$output"; then
+      echo "The requested $expected test did not run." >&2
+      exit 1
+    fi
+  done
 fi
 )
 
