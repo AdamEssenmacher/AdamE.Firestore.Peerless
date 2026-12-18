@@ -55,6 +55,21 @@ internal sealed class EmulatorWriter : IDisposable
         return SendAsync(body, $"Seeding {collection}");
     }
 
+    public Task SeedPayloadAsync(string collection, int count, bool blob)
+    {
+        // Keep the entire REST commit below 1 MiB even with base64 expansion.
+        byte[] body = Commit(writer =>
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var fields = SeedSpec.Document(i);
+                fields["payload"] = blob ? new byte[64 * 1024] : new string('x', 512 * 1024);
+                WriteSet(writer, collection, BenchmarkPlan.DocumentId(i), fields);
+            }
+        });
+        return SendAsync(body, $"Seeding {collection}");
+    }
+
     /// <summary>Sets <see cref="SeedSpec.EveryKind"/> as one document.</summary>
     public Task SeedEveryKindAsync(string collection, string documentId)
     {

@@ -1,0 +1,86 @@
+using AdamE.Firestore.Peerless.Android;
+using Android.Hardware.Display;
+using Android.OS;
+using Android.Views;
+using Firebase.Firestore;
+using Java.Interop;
+
+namespace AdamE.Firestore.Peerless.Benchmarks;
+
+internal sealed partial class BenchmarkRunner
+{
+    private const string NativeMemoryMetric = "Android native heap allocated bytes";
+    private static long NativeBytes() => global::Android.OS.Debug.NativeHeapAllocatedSize;
+    private static int LivePeers() => JniEnvironment.Runtime.GlobalReferenceCount;
+    private Task SetNetwork(bool enabled) =>
+        (enabled ? Listening.EnableNetwork() : Listening.DisableNetwork()).AsTask();
+
+    private IDisposable SubscribeLoad(string collection, bool limited, bool metadata, Action<Sample, object?> receive)
+    {
+        using var target = Listening.Collection(collection);
+        using var subset = limited ? target.Limit(5) : null;
+        Query query = subset ?? target;
+        if (options.Mode == ListenMode.Peered)
+        {
+            var sampler = new PeeredSampler { WorkloadSink = receive };
+            var registration = metadata ? query.AddSnapshotListener(MetadataChanges.Include!, sampler)
+                                        : query.AddSnapshotListener(sampler);
+            return new PeeredRegistration(registration, sampler);
+        }
+        var direct = new PeerlessSampler { WorkloadSink = receive };
+        return PeerlessListener.Listen(query, direct.OnSnapshot, direct.OnError, Delivery, direct, metadata);
+    }
+
+    private async Task<DisplayWatch> WatchDisplay(DisplayIntervals ticks)
+    {
+        DisplayWatch? watch = null;
+        await OnUi(() =>
+        {
+            var displays = (DisplayManager)context.GetSystemService(global::Android.Content.Context.DisplayService)!;
+            var rate = displays.GetDisplay(0)?.RefreshRate ?? 0;
+            if (rate <= 0)
+                throw new InvalidOperationException("Display refresh rate unavailable.");
+            watch = new DisplayWatch(ticks, 1.0 / rate);
+        });
+        return watch!;
+    }
+
+    private static async Task OnUi(Action action)
+    {
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var handler = new Handler(Looper.MainLooper!);
+        if (!handler.Post(() =>
+        {
+            try { action(); ready.TrySetResult(); }
+            catch (Exception error) { ready.TrySetException(error); }
+        }))
+            throw new InvalidOperationException("Main looper unavailable.");
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(60));
+    }
+
+    private sealed class DisplayWatch : Java.Lang.Object, Choreographer.IFrameCallback
+    {
+        private readonly Choreographer scheduler = Choreographer.Instance!;
+        private readonly DisplayIntervals ticks;
+        private readonly double period;
+
+        public DisplayWatch(DisplayIntervals ticks, double period)
+        {
+            this.ticks = ticks;
+            this.period = period;
+            scheduler.PostFrameCallback(this);
+        }
+
+        public void DoFrame(long frameTimeNanos)
+        {
+            ticks.Tick(frameTimeNanos / 1e9, period);
+            scheduler.PostFrameCallback(this);
+        }
+
+        public Task StopAsync() => OnUi(() =>
+        {
+            scheduler.RemoveFrameCallback(this);
+            Dispose();
+        });
+    }
+}

@@ -87,6 +87,17 @@ internal sealed class PeeredSampler
 {
     private readonly Channel<Sample> samples = Channel.CreateUnbounded<Sample>();
 
+    // The workload sink reads the version from this exact callback before Latest can change.
+    public Action<Sample, object?>? WorkloadSink { get; init; }
+
+    private void Publish(Sample sample)
+    {
+        if (WorkloadSink is null)
+            _ = samples.Writer.TryWrite(sample);
+        else
+            WorkloadSink(sample with { Converted = null }, Latest);
+    }
+
     /// <summary>The most recent conversion, kept alive like an app's view model would keep it.</summary>
     public object? Latest { get; private set; }
 
@@ -142,7 +153,7 @@ internal sealed class PeeredSampler
         }
 
         Latest = documents ?? Latest;
-        _ = samples.Writer.TryWrite(Sample.Build(
+        Publish(Sample.Build(
             fromCache,
             documents?.Count ?? 0,
             documents?.Sum(PlainModel.CountValues) ?? 0,
@@ -157,6 +168,18 @@ internal sealed class PeeredSampler
 internal sealed class PeerlessSampler : IFrameObserver
 {
     private readonly Channel<Sample> samples = Channel.CreateUnbounded<Sample>();
+
+    // The workload sink reads the version from this exact callback before Latest can change.
+    public Action<Sample, object?>? WorkloadSink { get; init; }
+
+    private void Publish(Sample sample)
+    {
+        if (WorkloadSink is null)
+            _ = samples.Writer.TryWrite(sample);
+        else
+            WorkloadSink(sample with { Converted = null }, Latest);
+    }
+
     private FrameArrival arrival;
     private ProbeReading before;
     private FirestoreSnapshot? pending;
@@ -173,7 +196,7 @@ internal sealed class PeerlessSampler : IFrameObserver
         failure = exception is FirestoreListenException listen
             ? $"{listen.Code}: {listen.Message}"
             : $"{exception.GetType().Name}: {exception.Message}";
-        _ = samples.Writer.TryWrite(Sample.Build(false, 0, 0, ProbeReading.Take(), ProbeReading.Take(), 0, failure));
+        Publish(Sample.Build(false, 0, 0, ProbeReading.Take(), ProbeReading.Take(), 0, failure));
     }
 
     public void Arrived(in FrameArrival frame)
@@ -198,7 +221,7 @@ internal sealed class PeerlessSampler : IFrameObserver
             (done - arrival.ArrivedNanos) / 1000.0,
             arrival.Length);
         Latest = pending ?? Latest;
-        _ = samples.Writer.TryWrite(Sample.Build(
+        Publish(Sample.Build(
             pending?.Metadata.IsFromCache ?? false,
             // As in peered mode, a missing document counts as no documents, so the phase skips it as partial.
             pending switch
