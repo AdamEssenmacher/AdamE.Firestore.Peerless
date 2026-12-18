@@ -153,9 +153,6 @@ jobs:
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
       - name: Objective-C shim tests
         run: scripts/test-ios-shim.sh "${{ steps.simulator.outputs.udid }}"
-      - name: Managed receiver tests
-        run: scripts/test-ios-managed.sh "${{ steps.simulator.outputs.udid }}"
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -164,6 +161,8 @@ jobs:
         run: python3 -B scripts/test-compatibility-runner.py
       - name: Firestore compatibility tests
         run: python3 scripts/test-compatibility.py ios "${{ steps.simulator.outputs.udid }}"
+      - name: Managed receiver tests
+        run: scripts/test-ios-managed.sh "${{ steps.simulator.outputs.udid }}"
 
   macos-pack:
     name: macOS NuGet dependencies and restore conflicts
