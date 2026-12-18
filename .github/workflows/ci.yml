@@ -111,8 +111,17 @@ jobs:
         run: dotnet build tests/AdamE.Firestore.Peerless.Tests.Android -c Release -p:RuntimeIdentifier=android-x64
       - name: Build isolated Android NativeAOT consumers
         run: |
-          sdkmanager "ndk;28.2.13676358"
+          # The runner exports ANDROID_HOME but omits sdkmanager from PATH
+          # and points ANDROID_NDK_HOME at a different NDK.
+          ndk_version=28.2.13676358
+          export AndroidNdkDirectory="$ANDROID_HOME/ndk/$ndk_version"
+          df -h "$RUNNER_TEMP"
+          if [[ ! -x "$AndroidNdkDirectory/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "ndk;$ndk_version"
+          fi
+          test -x "$AndroidNdkDirectory/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
           python3 scripts/build-consumers.py Android "$RUNNER_TEMP/consumer" --emulator x64
+          df -h "$RUNNER_TEMP"
       - uses: actions/upload-artifact@v4
         with:
           name: consumer-android
