@@ -24,22 +24,30 @@ BINDINGS = {
 }
 
 
-def build(platform, out, work, emulator, dependencies):
+def build(platform, out, work, emulator, dependencies, candidate=None):
     binding, minimum, latest = BINDINGS[platform]
     expected = {binding: latest if dependencies == "latest" else minimum}
     if platform == "Android":
         expected["Xamarin.Grpc.Core"] = "1.82.0.2"
     if out.exists() and any(out.iterdir()):
         raise SystemExit("Choose an empty output directory for the isolated consumer artifacts")
-    version = "0.1.0-preview.g" + subprocess.check_output(
-        ["git", "rev-parse", "--short=12", "HEAD"], cwd=ROOT, text=True).strip()
     package = CORE + "." + platform
-    feed = work / "feed"
-    for name in (CORE, package):
-        subprocess.run(["dotnet", "pack", "-m:1", f"src/{name}", "-c", "Release",
-                        f"-p:Version={version}", "-o", feed], cwd=ROOT, check=True)
-        with ZipFile(feed / f"{name}.{version}.nupkg") as archive:
-            validate(ROOT, archive, name, version)
+    if candidate:
+        # The release workflow checks the manifest digest before and after consumption.
+        # This path never repacks or uses the global package cache.
+        feed = candidate.resolve()
+        version = json.loads((feed / "manifest.json").read_text())["version"]
+        from preview import check_version
+        check_version(version)
+    else:
+        version = "0.1.0-preview.g" + subprocess.check_output(
+            ["git", "rev-parse", "--short=12", "HEAD"], cwd=ROOT, text=True).strip()
+        feed = work / "feed"
+        for name in (CORE, package):
+            subprocess.run(["dotnet", "pack", "-m:1", f"src/{name}", "-c", "Release",
+                            f"-p:Version={version}", "-o", feed], cwd=ROOT, check=True)
+            with ZipFile(feed / f"{name}.{version}.nupkg") as archive:
+                validate(ROOT, archive, name, version)
 
     app = work / "app"
     shutil.copytree(ROOT / "tests/consumers", app, ignore=shutil.ignore_patterns("bin", "obj"))
@@ -104,6 +112,7 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--emulator", choices=["arm64", "x64"], default="arm64")
     parser.add_argument("--dependencies", choices=["minimum", "latest"], default="minimum")
+    parser.add_argument("--candidate", type=Path, help="Consume an already verified mobile preview directory")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="peerless-consumer-") as directory:
-        build(args.platform, args.out.resolve(), Path(directory), args.emulator, args.dependencies)
+        build(args.platform, args.out.resolve(), Path(directory), args.emulator, args.dependencies, args.candidate)
