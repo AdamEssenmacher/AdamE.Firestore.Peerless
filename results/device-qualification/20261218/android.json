@@ -1,0 +1,211 @@
+{
+  "commit": "b89bdfc8f900bc99c85de5f1690b7c4bb5fe6d70",
+  "lifecycle": {
+    "deliveries": [
+      {
+        "page": 1,
+        "version": 1
+      },
+      {
+        "page": 2,
+        "version": 2
+      },
+      {
+        "page": 2,
+        "version": 3
+      },
+      {
+        "page": 3,
+        "version": 4
+      },
+      {
+        "page": 3,
+        "version": 5
+      },
+      {
+        "page": 4,
+        "version": 6
+      },
+      {
+        "page": 4,
+        "version": 7
+      }
+    ],
+    "disposed": 5,
+    "gref": 44,
+    "host_versions": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "live_targets": 0,
+    "registered": 5,
+    "rounds": 3,
+    "surfaced_peers": 16,
+    "suspension": "not independently confirmed",
+    "trace": [
+      "attached id=0",
+      "attached id=1",
+      "converged 1",
+      "away 1",
+      "transition 1 background",
+      "transition 1 foreground",
+      "attached id=2",
+      "converged 2",
+      "converged 3",
+      "away 2",
+      "transition 2 background",
+      "transition 2 foreground",
+      "attached id=3",
+      "converged 4",
+      "converged 5",
+      "away 3",
+      "transition 3 background",
+      "transition 3 foreground",
+      "attached id=4",
+      "converged 6",
+      "converged 7",
+      "settled liveCallbackTargets=0",
+      "passed rounds=3 version=7 registrations=5 disposed=5"
+    ],
+    "wgref": 0
+  },
+  "os_api": "37",
+  "platform": "android",
+  "runtime": ".NET 11.0.0",
+  "seed": 7501,
+  "stress": {
+    "checkpoints": [
+      {
+        "callbacks": 0,
+        "cycles": 0,
+        "disposed": 0,
+        "errors": 0,
+        "gref": 40,
+        "live_targets": 0,
+        "registered": 0,
+        "surfaced_peers": 16,
+        "wgref": 0
+      },
+      {
+        "callbacks": 417,
+        "cycles": 100,
+        "disposed": 200,
+        "errors": 0,
+        "gref": 50,
+        "live_targets": 0,
+        "registered": 200,
+        "surfaced_peers": 16,
+        "wgref": 0
+      },
+      {
+        "callbacks": 812,
+        "cycles": 200,
+        "disposed": 400,
+        "errors": 0,
+        "gref": 50,
+        "live_targets": 0,
+        "registered": 400,
+        "surfaced_peers": 16,
+        "wgref": 0
+      },
+      {
+        "callbacks": 1203,
+        "cycles": 300,
+        "disposed": 600,
+        "errors": 0,
+        "gref": 50,
+        "live_targets": 0,
+        "registered": 600,
+        "surfaced_peers": 16,
+        "wgref": 0
+      },
+      {
+        "callbacks": 1625,
+        "cycles": 400,
+        "disposed": 800,
+        "errors": 0,
+        "gref": 50,
+        "live_targets": 0,
+        "registered": 800,
+        "surfaced_peers": 16,
+        "wgref": 0
+      },
+      {
+        "callbacks": 2046,
+        "cycles": 500,
+        "disposed": 1000,
+        "errors": 0,
+        "gref": 50,
+        "live_targets": 0,
+        "registered": 1000,
+        "surfaced_peers": 16,
+        "wgref": 0
+      },
+      {
+        "callbacks": 2474,
+        "cycles": 600,
+        "disposed": 1200,
+        "errors": 0,
+        "gref": 50,
+        "live_targets": 0,
+        "registered": 1200,
+        "surfaced_peers": 16,
+        "wgref": 0
+      },
+      {
+        "callbacks": 2896,
+        "cycles": 700,
+        "disposed": 1400,
+        "errors": 0,
+        "gref": 50,
+        "live_targets": 0,
+        "registered": 1400,
+        "surfaced_peers": 16,
+        "wgref": 0
+      },
+      {
+        "callbacks": 3293,
+        "cycles": 800,
+        "disposed": 1600,
+        "errors": 0,
+        "gref": 50,
+        "live_targets": 0,
+        "registered": 1600,
+        "surfaced_peers": 16,
+        "wgref": 0
+      },
+      {
+        "callbacks": 3677,
+        "cycles": 900,
+        "disposed": 1800,
+        "errors": 0,
+        "gref": 50,
+        "live_targets": 0,
+        "registered": 1800,
+        "surfaced_peers": 16,
+        "wgref": 0
+      },
+      {
+        "callbacks": 4087,
+        "cycles": 1000,
+        "disposed": 2000,
+        "errors": 0,
+        "gref": 50,
+        "live_targets": 0,
+        "registered": 2000,
+        "surfaced_peers": 16,
+        "wgref": 0
+      }
+    ],
+    "schedule_counts": {
+      "BeforeFirst": 250,
+      "Concurrent": 250,
+      "Inside": 250,
+      "MidCallback": 250
+    }
+  }
+}

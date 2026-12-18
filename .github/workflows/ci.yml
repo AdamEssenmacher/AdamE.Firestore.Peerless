@@ -41,6 +41,7 @@ jobs:
         run: dotnet test tests/AdamE.Firestore.Peerless.Tests -c Release
       - name: Check listener stress and lifecycle coordination
         run: |
+          python3 -B scripts/test-device-qualification.py
           dotnet run --project tests/ListenerStress -c Release
           python3 -B scripts/test-listener-lifecycle.py
       - name: Build the decoder benchmark
