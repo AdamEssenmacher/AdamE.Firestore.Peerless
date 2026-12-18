@@ -19,6 +19,8 @@ internal sealed class ListenerLifecycle(
     private int disposedThrough;
     private int stopped;
     private int background;
+    private const int ExpectBackground = 1, ExpectForeground = 2;
+    private int expectedTransition;
     private Exception? failure;
 
     // The OS can suspend us as soon as its background hook returns. Flush the marker synchronously.
@@ -27,6 +29,15 @@ internal sealed class ListenerLifecycle(
         ListenerLifecycle? run = Volatile.Read(ref current);
         if (run == null || Interlocked.Exchange(ref run.background, value ? 1 : 0) == (value ? 1 : 0))
             return;
+        // An unexpected extra transition must also fail during final convergence, when there
+        // is no subsequent channel read to notice a queued event.
+        int expected = value ? ExpectBackground : ExpectForeground;
+        int next = value ? ExpectForeground : 0;
+        if (Interlocked.CompareExchange(ref run.expectedTransition, next, expected) != expected)
+        {
+            run.Fail(new InvalidOperationException($"Unexpected lifecycle transition in round {run.round}."));
+            return;
+        }
         run.Record($"transition {run.round} {(value ? "background" : "foreground")}");
         run.transitions.Writer.TryWrite(value);
     }
@@ -50,7 +61,16 @@ internal sealed class ListenerLifecycle(
                 Fail(new InvalidOperationException($"Delivery to disposed listener {id}."));
                 return;
             }
-            if (version >= 0 && version <= last)
+            // An empty initial cache snapshot is possible before the first server read.
+            // Never reset the version watermark on an empty or malformed snapshot.
+            if (version == -1 && last == -1)
+                return;
+            if (version < 1)
+            {
+                Fail(new InvalidOperationException($"Invalid lifecycle snapshot on listener {id} after version {last}."));
+                return;
+            }
+            if (version <= last)
             {
                 Fail(new InvalidOperationException($"Duplicate or regressed version {version} on listener {id}."));
                 return;
@@ -111,6 +131,7 @@ internal sealed class ListenerLifecycle(
             {
                 Stop(ref page);
                 Volatile.Write(ref disposedThrough, round);
+                Volatile.Write(ref expectedTransition, ExpectBackground);
                 record($"away {round}");
                 if (!await transitions.Reader.ReadAsync().AsTask().WaitAsync(Deadline).ConfigureAwait(false) ||
                     await transitions.Reader.ReadAsync().AsTask().WaitAsync(Deadline).ConfigureAwait(false))

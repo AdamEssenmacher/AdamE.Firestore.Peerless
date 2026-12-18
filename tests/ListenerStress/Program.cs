@@ -64,7 +64,7 @@ catch (InvalidOperationException e) when (e.InnerException?.Message.Contains("un
     Console.WriteLine("Seed replay, disposal variants, handle balance and late callback detection passed.");
 }
 
-static async Task ExerciseLifecycle(bool broken, bool retainLast = false)
+static async Task ExerciseLifecycle(bool broken, bool retainLast = false, string? fault = null)
 {
     List<Subscription> listeners = [];
     Action<long>? retained = null;
@@ -75,6 +75,7 @@ static async Task ExerciseLifecycle(bool broken, bool retainLast = false)
         if (retainLast) retained = frame;
         var next = new Subscription(frame, broken);
         listeners.Add(next);
+        next.Deliver(-1); // Initial empty cache before the first valid version.
         next.Deliver(version);
         return next;
     }
@@ -92,6 +93,13 @@ static async Task ExerciseLifecycle(bool broken, bool retainLast = false)
             Write();
             ListenerLifecycle.SetBackground(false);
         }
+        if (message == "converged 2" && fault == "empty")
+        {
+            listeners[0].Deliver(-1);
+            listeners[0].Deliver(2);
+        }
+        if (message == "converged 6" && fault == "background")
+            ListenerLifecycle.SetBackground(true);
         if (message is "converged 2" or "converged 4" or "converged 6")
             Write();
         if (message == "passed rounds=3 version=7 registrations=5 disposed=5")
@@ -109,6 +117,22 @@ static async Task ExerciseLifecycle(bool broken, bool retainLast = false)
 }
 
 await ExerciseLifecycle(false);
+foreach ((string fault, string reason) in new[]
+{
+    ("empty", "Invalid lifecycle snapshot on listener 0 after version 2"),
+    ("background", "Unexpected lifecycle transition in round 3"),
+})
+{
+    try
+    {
+        await ExerciseLifecycle(false, fault: fault);
+        throw new InvalidOperationException($"Missed lifecycle fault: {fault}.");
+    }
+    catch (Exception error) when (error.ToString().Contains(reason))
+    {
+        Console.WriteLine($"Detected lifecycle fault: {fault}.");
+    }
+}
 try
 {
     await ExerciseLifecycle(false, retainLast: true);

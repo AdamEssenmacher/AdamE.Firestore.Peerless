@@ -182,8 +182,12 @@ internal sealed class BenchmarkRunner(BenchmarkOptions options, Action<string> s
                 using Query query = Listening.GetCollection(collection);
                 var check = new ListenerLifecycle(
                     (frame, error) => PeerlessListener.Listen(query,
-                        snapshot => frame(snapshot.Documents.Count == 1
-                            ? snapshot.Documents[0].Fields["version"].AsInteger() : -1), error),
+                        snapshot => frame(snapshot.Documents.Count switch
+                        {
+                            0 when snapshot.Metadata.IsFromCache => -1,
+                            1 => snapshot.Documents[0].Fields["version"].AsInteger(),
+                            _ => -2,
+                        }), error),
                     message => writer.Note("lifecycle", message),
                     () => SettleAsync("lifecycle", 1, "after"));
                 await check.Run().ConfigureAwait(false);

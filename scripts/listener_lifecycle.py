@@ -26,8 +26,26 @@ def coordinate(wait, background, foreground, write, pause=time.sleep):
         foreground()
         wait(f"transition {cycle} foreground")
         wait(f"converged {2 * cycle}")
+        wait(f"transition {cycle} foreground")
         write(2 * cycle + 1)
     wait("passed rounds=3 version=7 registrations=5 disposed=5")
+
+
+def check_transitions(lines, marker):
+    # Read the entire transition prefix, not merely the presence of an earlier matching marker.
+    expected = [f"lifecycle: transition {cycle} {state}"
+                for cycle in range(1, 4) for state in ("background", "foreground")]
+    if marker.startswith("transition "):
+        count = expected.index(f"lifecycle: {marker}") + 1
+    elif marker.startswith("converged "):
+        count = int(marker.split()[1])
+    elif marker.startswith("away "):
+        count = 2 * (int(marker.split()[1]) - 1)
+    else:
+        count = len(expected)
+    observed = [line for line in lines if line.startswith("lifecycle: transition ")]
+    if observed != expected[:count]:
+        raise RuntimeError(f"Unexpected lifecycle transitions at {marker}: {observed}")
 
 
 def run(platform, target, launch, port, path, out, host):
@@ -59,8 +77,7 @@ def run(platform, target, launch, port, path, out, host):
                 if "outcome: failed" in lines:
                     raise RuntimeError(f"App failed while waiting for {marker}")
                 if f"lifecycle: {marker}" in lines:
-                    if marker.endswith(" background") and f"lifecycle: {marker.rsplit(' ', 1)[0]} foreground" in lines:
-                        raise RuntimeError("Application resumed before the background write.")
+                    check_transitions(lines, marker)
                     print(marker, flush=True)
                     return
             time.sleep(0.5)
