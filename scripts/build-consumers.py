@@ -16,7 +16,19 @@ ROOT = Path(__file__).resolve().parents[1]
 CORE = "AdamE.Firestore.Peerless"
 
 
-def build(platform, out, work, emulator):
+# The latest row is intentionally pinned. Refresh it alongside the evidence in
+# tests/consumers/README.md so CI changes only after a reviewed binding update.
+BINDINGS = {
+    "Android": ("Xamarin.Firebase.Firestore", "126.0.2.4", "126.0.2.5"),
+    "iOS": ("AdamE.Firebase.iOS.CloudFirestore", "12.18.0", "12.19.3.1"),
+}
+
+
+def build(platform, out, work, emulator, dependencies):
+    binding, minimum, latest = BINDINGS[platform]
+    expected = {binding: latest if dependencies == "latest" else minimum}
+    if platform == "Android":
+        expected["Xamarin.Grpc.Core"] = "1.82.0.2"
     if out.exists() and any(out.iterdir()):
         raise SystemExit("Choose an empty output directory for the isolated consumer artifacts")
     version = "0.1.0-preview.g" + subprocess.check_output(
@@ -54,6 +66,8 @@ def build(platform, out, work, emulator):
         simulator = rid == "iossimulator-arm64"
         args = ["dotnet", "build" if simulator else "publish", "-m:1", "-c", "Release", "-r", rid,
                 f"-p:PeerlessVersion={version}", "-p:NuGetAudit=false"]
+        if dependencies == "latest":
+            args.append(f"-p:ConsumerFirestoreVersion={latest}")
         if rid == "ios-arm64":
             args.extend(["-p:EnableCodeSigning=false", "-p:BuildIpa=false", "-p:ArchiveOnBuild=false"])
         subprocess.run(args, cwd=app / platform, env=env, check=True)
@@ -65,6 +79,11 @@ def build(platform, out, work, emulator):
         assets = json.loads((app / platform / "obj/project.assets.json").read_text())
         if any(lib["type"] == "project" for lib in assets["libraries"].values()):
             raise RuntimeError("Consumer used a project reference")
+        graph = sorted(name for name, lib in assets["libraries"].items() if lib["type"] == "package")
+        for name, required in expected.items():
+            if f"{name}/{required}" not in graph:
+                raise RuntimeError(f"Expected {name} {required}, got {graph}")
+        (out / f"{rid}-packages.txt").write_text("\n".join(graph) + "\n")
         output = app / platform / f"bin/Release/net11.0-{platform.lower()}" / rid
         if platform == "Android":
             apk, = (output / "publish").glob("*-Signed.apk")
@@ -84,6 +103,7 @@ if __name__ == "__main__":
     parser.add_argument("platform", choices=["Android", "iOS"])
     parser.add_argument("out", type=Path)
     parser.add_argument("--emulator", choices=["arm64", "x64"], default="arm64")
+    parser.add_argument("--dependencies", choices=["minimum", "latest"], default="minimum")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="peerless-consumer-") as directory:
-        build(args.platform, args.out.resolve(), Path(directory), args.emulator)
+        build(args.platform, args.out.resolve(), Path(directory), args.emulator, args.dependencies)

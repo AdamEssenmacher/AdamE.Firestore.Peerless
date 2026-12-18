@@ -34,7 +34,10 @@ Use `GeneratePackageOnBuild=true` only with `dotnet build`, since it skips the b
 The Android, iOS and macOS packages require the exact same core version because they use internal core APIs.
 The Android shim targets Firestore 26 and the package constrains `Xamarin.Firebase.Firestore` to
 `[126.0.2.4,127)`. A direct package reference in your app can override these constraints. NuGet normally
-reports NU1608 as a warning. To fail restore on that warning, add the following to your app project.
+reports NU1608 as a warning. On Android and iOS, Peerless also checks the resolved packages during the
+build and rejects a mismatched core or Firebase binding major before compilation. See the
+[mobile dependency matrix](tests/consumers/README.md#mobile-dependency-matrix) for tested versions,
+diagnostics and reproduction. To fail restore on NU1608, add the following to your app project.
 
 ```xml
 <PropertyGroup>
