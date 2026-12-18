@@ -1,5 +1,5 @@
 # Build the libraries and benchmarks and exercise both native shims, managed receivers and the
-# shared mobile compatibility scenario. Only the compatibility runs start a local Firestore emulator.
+# shared mobile compatibility scenario. Compatibility and package consumers use private Firestore emulators.
 name: CI
 
 on:
@@ -109,6 +109,16 @@ jobs:
           scripts/test-android-managed-args.sh
       - name: Build the managed test app (x86_64)
         run: dotnet build tests/AdamE.Firestore.Peerless.Tests.Android -c Release -p:RuntimeIdentifier=android-x64
+      - name: Build isolated Android NativeAOT consumers
+        run: |
+          sdkmanager "ndk;28.2.13676358"
+          python3 scripts/build-consumers.py Android "$RUNNER_TEMP/consumer" --emulator x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: consumer-android
+          path: ${{ runner.temp }}/consumer/
+          if-no-files-found: error
+          retention-days: 7
       - name: Managed receiver and Firestore compatibility tests
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -122,6 +132,7 @@ jobs:
           script: |
             scripts/test-android-managed.sh emulator-5554
             python3 scripts/test-compatibility.py android emulator-5554
+            python3 scripts/test-consumers.py emulator-5554 "$RUNNER_TEMP/consumer"
 
   # Fail explicitly instead of reporting success with both Apple jobs skipped.
   reject-mini:
@@ -203,6 +214,14 @@ jobs:
         run: python3 scripts/test-package-dependencies.py iOS
       - name: Build the iOS benchmark (for the simulator)
         run: dotnet build benchmarks/AdamE.Firestore.Peerless.Benchmarks.iOS -c Release
+      - name: Build isolated iOS NativeAOT consumers
+        run: python3 scripts/build-consumers.py iOS "$RUNNER_TEMP/consumer"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: consumer-ios
+          path: ${{ runner.temp }}/consumer/
+          if-no-files-found: error
+          retention-days: 7
       # This single-job runner reserves the exact name peerless-ci. A crash can bypass the final cleanup.
       - name: Remove abandoned CI simulators
         if: runner.environment == 'self-hosted'
@@ -242,6 +261,8 @@ jobs:
         run: python3 scripts/test-compatibility.py ios "${{ steps.simulator.outputs.udid }}"
       - name: Managed receiver tests
         run: scripts/test-ios-managed.sh "${{ steps.simulator.outputs.udid }}"
+      - name: Smoke test the iOS NativeAOT package consumer
+        run: python3 scripts/test-consumers.py "${{ steps.simulator.outputs.udid }}" "$RUNNER_TEMP/consumer"
       - name: Delete the CI simulator
         if: always() && steps.simulator.outputs.udid != ''
         env:
