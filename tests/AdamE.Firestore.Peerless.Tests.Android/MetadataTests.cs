@@ -36,6 +36,9 @@ internal sealed class MetadataTests : MetadataScenario
         document = collection.Document(Document);
     }
 
+    protected override IDisposable Warm(WarmQuery warm) =>
+        PeerlessListener.Listen(query, warm.Record, warm.Fail, includeMetadataChanges: true);
+
     protected override Task DisableNetwork() => db.DisableNetwork().AsTask();
     protected override Task EnableNetwork() => db.EnableNetwork().AsTask();
 

@@ -10,6 +10,7 @@ internal abstract class MetadataScenario(Action<string> log)
     protected const string Document = "item";
     protected readonly string Collection = $"compat_{Guid.NewGuid():N}";
     protected abstract string Host { get; }
+    protected abstract IDisposable Warm(WarmQuery warm);
     protected abstract Task DisableNetwork();
     protected abstract Task EnableNetwork();
     protected abstract IDisposable Listen(bool isQuery, bool include, MetadataTrace trace);
@@ -41,9 +42,9 @@ internal abstract class MetadataScenario(Action<string> log)
             // Populate both the query target and the document cache before attaching listeners.
             // Otherwise a query response can race a document listener's first server response.
             // Keep the target active because the memory cache can eagerly evict unreferenced data.
-            var warm = new MetadataTrace("warm query", log);
-            using var registration = Listen(true, false, warm);
-            await warm.Expect(new(Path, "seed", new(false, false)));
+            var warm = new WarmQuery(Path, log);
+            using var registration = Warm(warm);
+            await warm.WaitAsync(TimeSpan.FromSeconds(12));
             await DisableNetwork();
             await Observe(() => Write("change"));
             passed = true;
