@@ -23,6 +23,13 @@ check_firestore_emulator() {
 # round and settle has its own 30-second app deadline (ListenerStress.cs). Allow them all to finish.
 benchmark_timeout_seconds() {
   local base="$1" expected="${PEERLESS_EXPECT_STRESS:-}" cycles
+  case "${PEERLESS_WORKLOAD:-}" in
+    "") ;;
+    smoke) base=$((base + 900)) ;;
+    matrix) base=$((base + 5400)) ;;
+    soak) base=$((base + 7200)) ;;
+    *) echo "Unknown workload profile" >&2; exit 2 ;;
+  esac
   case "$expected" in
     "") echo "$base" ;;
     *" cycles=12"|*" cycles=1000")
@@ -49,6 +56,10 @@ check_run_file() {
   if [ -n "$launch_id" ] && [ "$(grep '^launchId:' "$run_file")" != "launchId: $launch_id" ]; then
     echo "run has a missing, duplicate or mismatched launchId (expected $launch_id)" >&2
     exit 1
+  fi
+  if [ -n "${PEERLESS_WORKLOAD:-}" ]; then
+    [[ "$(grep '^workloadPassed:' "$run_file")" == "workloadPassed: $PEERLESS_WORKLOAD" ]] ||
+      { echo "Missing workload completion for $PEERLESS_WORKLOAD" >&2; exit 1; }
   fi
   if [ -n "${PEERLESS_EXPECT_STRESS:-}" ]; then
     grep -q "^stress: passed $PEERLESS_EXPECT_STRESS " "$run_file" \

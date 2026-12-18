@@ -153,4 +153,8 @@ if [ "$failed" = 1 ]; then exit 1; fi
 check_run_file "$out/pending/$mode-run.txt" "read back as written" "launched with -verify NO?" "$host:$port" "$launch_id"
 mv "$out/pending/"* "$out/"
 rmdir "$out/pending"
-python3 -I "$root/scripts/summarize-ios-benchmark.py" "$out" >/dev/null
+if [ -n "${PEERLESS_WORKLOAD:-}" ]; then
+  python3 -I "$root/scripts/summarize-workload.py" "$out" "$PEERLESS_WORKLOAD" "$mode"
+else
+  python3 -I "$root/scripts/summarize-ios-benchmark.py" "$out" >/dev/null
+fi

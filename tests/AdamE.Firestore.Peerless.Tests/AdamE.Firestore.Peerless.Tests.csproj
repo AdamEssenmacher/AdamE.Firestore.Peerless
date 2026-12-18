@@ -19,6 +19,7 @@
     <Compile Include="../Compatibility/SnapshotPair.cs" Link="Compatibility/SnapshotPair.cs" />
     <Compile Include="../../benchmarks/Shared/SnapshotAssertions.cs" Link="Compatibility/SnapshotAssertions.cs" />
     <Compile Include="../Compatibility/TerminalTrace.cs" Link="Compatibility/TerminalTrace.cs" />
+    <Compile Include="../../benchmarks/Shared/WorkloadPlan.cs" Link="WorkloadPlan.cs" />
     <!-- Request encoding is portable and can be tested without the macOS workload. -->
     <Compile Include="../../src/AdamE.Firestore.Peerless.macOS/FirestoreRequest.cs" Link="FirestoreRequest.cs" />
     <ProjectReference Include="../../src/AdamE.Firestore.Peerless/AdamE.Firestore.Peerless.csproj" />

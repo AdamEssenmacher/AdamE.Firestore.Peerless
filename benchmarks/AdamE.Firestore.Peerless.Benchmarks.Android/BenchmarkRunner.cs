@@ -19,7 +19,7 @@ internal enum ListenMode
 
 /// <summary>Where the run reaches the Firestore emulator, how it listens, and how much it does.</summary>
 internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, BenchmarkPlan Plan, bool Verify,
-    string LaunchId, bool TraceRace, bool FailRace, int StressCycles, int StressSeed, bool Lifecycle)
+    string LaunchId, bool TraceRace, bool FailRace, int StressCycles, int StressSeed, bool Lifecycle, string? Workload)
 {
     public bool FailRace { get; } = FailRace && (!TraceRace || !Verify)
         ? throw new ArgumentException("failRace requires traceRace and verification enabled.")
@@ -53,7 +53,8 @@ internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, 
         intent?.GetBooleanExtra("failRace", false) ?? false,
         intent?.GetIntExtra("stressCycles", 0) ?? 0,
         intent?.GetIntExtra("stressSeed", 7501) ?? 7501,
-        intent?.GetBooleanExtra("lifecycle", false) ?? false);
+        intent?.GetBooleanExtra("lifecycle", false) ?? false,
+        intent?.GetStringExtra("workload"));
 }
 
 /// <summary>
@@ -62,7 +63,7 @@ internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, 
 /// every update reaching it from the server. Listens through the default instance and records each snapshot. The
 /// phases and settle points are <see cref="BenchmarkPhases"/>, shared with iOS.
 /// </summary>
-internal sealed class BenchmarkRunner(Context context, BenchmarkOptions options, Action<string> status)
+internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions options, Action<string> status)
     : IBenchmarkPlatform<Sample>
 {
     public const string Tag = "PeerlessBench";
@@ -172,7 +173,15 @@ internal sealed class BenchmarkRunner(Context context, BenchmarkOptions options,
                 if (failed.Length != 0)
                     throw new BenchmarkCheckException($"verification failed: {string.Join("; ", failed)}");
             }
-            await BenchmarkPhases.RunAsync(this, options.Plan).ConfigureAwait(false);
+            if (options.Workload is { } profile)
+            {
+                if (!options.Verify || options.Lifecycle || options.StressCycles != 0 ||
+                    !Guid.TryParseExact(options.LaunchId, "N", out _))
+                    throw new ArgumentException("Workloads require a verified, dedicated runner launch.");
+                await RunWorkload(profile, writer).ConfigureAwait(false);
+            }
+            else
+                await BenchmarkPhases.RunAsync(this, options.Plan).ConfigureAwait(false);
 
             writer.Note("outcome", "completed");
             Report("PEERLESS_DONE completed");

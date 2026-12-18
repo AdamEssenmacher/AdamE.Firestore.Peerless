@@ -1,0 +1,101 @@
+"""Offline report and launcher checks. No Firebase, devices or mobile workloads."""
+import csv
+import importlib.util
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+SCRIPTS = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("report", SCRIPTS / "summarize-workload.py")
+report = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(report)
+
+
+class Workloads(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.out = Path(temp.name)
+        (self.out / "host.txt").write_text("host load before: test\nhost load after: test\n")
+
+    def fixture(self, profile="smoke", mode="peerless"):
+        run = [f"mode: {mode}", "device: synthetic", "project: demo-peerless", "nativeAot: True",
+               f"workload: {profile}", f"workloadPassed: {profile}", "nativeMemory: test", "outcome: completed"]
+        with (self.out / f"{mode}-settled.csv").open("w") as settle, (self.out / f"{mode}-samples.csv").open("w") as data:
+            settled, samples = csv.writer(settle), csv.writer(data)
+            settled.writerow(["phase", "size", "point"])
+            samples.writerow(["phase", "size", "seq", "kind", "main_thread", "from_cache", "documents",
+                              "wall_us", "alloc_bytes", "frame_bytes", "write_to_done_ms"])
+            for (phase, size), case in report.plan(profile).items():
+                def record(version, kind):
+                    samples.writerow([phase, size, version, kind, 1, int(kind == "cache"),
+                                      5 if kind in ("attach", "secondary") else size, 300, 2000,
+                                      "" if mode == "peered" else 1024, 4.1])
+
+                def resource(point, active):
+                    run.append(f"resource: {phase},{size},{point},{len(run)*1000},{active},1024,10000,512,0,0,0,0,10")
+
+                settled.writerow([phase, size, "before-listen"])
+                settled.writerow([phase, size, "after-remove"])
+                record(1, "initial")
+                resource("before", 0)
+                if case is None:
+                    for _ in range(5):
+                        record(1, "cache")
+                        record(1, "confirm")
+                else:
+                    writes, seconds, swaps = case
+                    active = 2 if swaps else 1
+                    resource("active", active)
+                    record(writes + 1, "update")  # Updates may coalesce, but the final version is mandatory.
+                    if swaps:
+                        stride = writes // (swaps + 1)
+                        for v in range(1, writes + 1, stride):
+                            record(v, "attach")
+                            record(v + stride, "secondary")
+                        for _ in range(swaps):
+                            resource("replace", active)
+                    for _ in range(seconds // 10):
+                        resource("sample", active)
+                    resource("end", active)
+                    run.append(f"delivery: {phase},{size},{writes},{seconds},{writes+1},{swaps},60,0,17")
+                resource("settled", 0)
+        (self.out / f"{mode}-run.txt").write_text("\n".join(run))
+
+    def test_profiles_allow_coalescing_and_ordinary_bindings_without_frame_bytes(self):
+        for profile, mode in [("smoke", "peerless"), ("matrix", "peerless-direct"), ("soak", "peered")]:
+            self.fixture(profile, mode)
+            self.assertIn("Process resources", report.summarize(self.out, profile, mode))
+
+    def test_reject_invalid_or_incomplete_evidence(self):
+        for file, before, after in [
+            ("run.txt", "outcome: completed", "outcome: failed"),
+            ("run.txt", "workloadPassed: smoke", "workloadPassed: soak"),
+            ("run.txt", "soak-5,10,30,6,31,2", "soak-5,10,30,5,31,2"),
+            ("run.txt", "soak-5,10,30,6,31,2", "soak-5,10,30,6,31,0"),
+            ("samples.csv", "31,update", "30,update"),
+            ("samples.csv", "31,secondary", "30,secondary"),
+            ("samples.csv", "confirm,1,0", "confirm,1,1"),
+            ("samples.csv", "2000,1024", "2000,0"),
+            ("samples.csv", "1024,4.1", "1024,nan"),
+            ("settled.csv", "after-remove", "missing"),
+        ]:
+            with self.subTest(before=before, after=after):
+                self.fixture()
+                path = self.out / ("peerless-" + file)
+                self.assertIn(before, path.read_text())
+                path.write_text(path.read_text().replace(before, after))
+                with self.assertRaises(ValueError):
+                    report.summarize(self.out, "smoke", "peerless")
+
+    def test_invalid_profile_rejected_before_any_device_operation(self):
+        result = subprocess.run([SCRIPTS / "run-workload.sh", "android", "unused", "typo"], capture_output=True)
+        self.assertEqual(result.returncode, 2)
+
+    def test_percentiles_are_nearest_rank(self):
+        self.assertEqual(report.percentiles(range(1, 101)), "50.00 / 95.00 / 99.00")
+
+
+if __name__ == "__main__":
+    unittest.main()

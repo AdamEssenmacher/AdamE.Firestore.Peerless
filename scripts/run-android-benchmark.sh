@@ -248,4 +248,8 @@ check_run_file "$out/pending/$mode-run.txt" "identical" "launched with --ez veri
 mv "$out/pending/"* "$out/"
 rmdir "$out/pending"
 # Only a finished, passing run is summarized; a summarizer error still fails the script.
-python3 -I "$root/scripts/summarize-benchmark.py" "$out" >/dev/null
+if [ -n "${PEERLESS_WORKLOAD:-}" ]; then
+  python3 -I "$root/scripts/summarize-workload.py" "$out" "$PEERLESS_WORKLOAD" "$mode"
+else
+  python3 -I "$root/scripts/summarize-benchmark.py" "$out" >/dev/null
+fi
