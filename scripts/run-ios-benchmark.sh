@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the iOS benchmark under NativeAOT, runs it on an iOS Simulator against the Firestore emulator, and copies the
-# files it writes into results/ios/<timestamp>-<mode>/ (the app's console output stays local, uncommitted).
+# files it writes into results/ios/<timestamp>-<launch-id>-<mode>/ (the app's console output stays local, uncommitted).
 #
 # Start the Firestore emulator first, from the repo root (alternate ports; see firebase.json):
 #   firebase emulators:start --only firestore --project demo-peerless
@@ -15,6 +15,7 @@
 # Exits nonzero unless the run completed under NativeAOT with every self-check passing (the app records a failed
 # check, or bad launch arguments, as outcome: failed), and on a timeout, a dead process, a run whose verify check was
 # skipped (unless ALLOW_NO_VERIFY=1), or a summarizer error.
+# Add -traceRace YES to retain per-listener disposal diagnostics. This changes race timing.
 set -euo pipefail
 
 usage="usage: run-ios-benchmark.sh <simulator-udid> [peered|peerless] [launch args, e.g. -sizes 10,100]"
@@ -31,8 +32,8 @@ shift 2 || shift $# || true
 # somewhere other than the ones this runner watches (the app names its files after -mode).
 for arg in "$@"; do
   case "$arg" in
-    -host|-host=*|-port|-port=*|-runFiles|-runFiles=*|-mode|-mode=*)
-      echo "The iOS benchmark runner controls -host, -port, -runFiles and -mode. Give the mode as the second argument, and set FIRESTORE_PORT to select the local emulator port." >&2
+    -launchId|-launchId=*|-host|-host=*|-port|-port=*|-runFiles|-runFiles=*|-mode|-mode=*)
+      echo "The iOS benchmark runner controls -launchId, -host, -port, -runFiles and -mode. Give the mode as the second argument, and set FIRESTORE_PORT to select the local emulator port." >&2
       exit 2
       ;;
   esac
@@ -42,7 +43,8 @@ port="${FIRESTORE_PORT:-8181}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 project="$root/benchmarks/AdamE.Firestore.Peerless.Benchmarks.iOS"
 bundle="com.adame.firestore.peerless.benchmarks"
-out="${RESULTS_DIR:-$root/results/ios}/$(date +%Y%m%d-%H%M%S)-$mode${RUN_LABEL:+-$RUN_LABEL}"
+launch_id="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+out="${RESULTS_DIR:-$root/results/ios}/$(date +%Y%m%d-%H%M%S)-$launch_id-$mode${RUN_LABEL:+-$RUN_LABEL}"
 # shellcheck source-path=SCRIPTDIR source=lib/benchmark-checks.sh
 source "$root/scripts/lib/benchmark-checks.sh"
 
@@ -51,8 +53,9 @@ source "$root/scripts/lib/benchmark-checks.sh"
 check_firestore_emulator "$host" "$port"
 
 # Extra build properties, if any: BUILD_ARGS="-p:Name=Value"
-dotnet build "$project" -c Release ${BUILD_ARGS:-}
-app="$project/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Firestore.Peerless.Benchmarks.iOS.app"
+benchmark_build_options ios iossimulator-arm64 "$@"
+dotnet build "$project" -c Release ${BUILD_ARGS:-} "${benchmark_args[@]}"
+app="$benchmark_bin/AdamE.Firestore.Peerless.Benchmarks.iOS.app"
 
 xcrun simctl bootstatus "$udid" -b >/dev/null
 xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
@@ -62,12 +65,17 @@ rm -rf "$container/Library/Caches/peerless"
 # Start each run from an empty emulator database.
 curl -sf -X DELETE "http://$host:$port/emulator/v1/projects/demo-peerless/databases/(default)/documents" >/dev/null
 
-mkdir -p "$out"
+mkdir -p "$out/pending"
+record_ios_launch "$@"
+# Keep host.txt shareable. Neither the UDID nor a user-chosen simulator name belongs in it.
+model="$(xcrun simctl getenv "$udid" SIMULATOR_MODEL_IDENTIFIER 2>/dev/null || true)"
+os="$(xcrun simctl getenv "$udid" SIMULATOR_RUNTIME_VERSION 2>/dev/null || true)"
+echo "simulator: ${model:-unknown}, iOS ${os:-unknown}" >> "$out/host.txt"
 files="$container/Library/Caches/peerless"
 load_before="$(uptime)"
 # -runFiles names the files this script watches, so even a failure to parse the other arguments (-mode included)
 # lands there.
-xcrun simctl launch --terminate-running-process "$udid" "$bundle" -runFiles "$mode" -mode "$mode" -host "$host" -port "$port" "$@"
+launch_ios xcrun simctl launch --terminate-running-process "$udid" "$bundle" -launchId "$launch_id" -runFiles "$mode" -mode "$mode" -host "$host" -port "$port" "$@"
 
 # A simulator app is an ordinary host process, so pgrep finds it (by this simulator's path) without simctl.
 echo "Waiting for the run to finish…"
@@ -80,19 +88,23 @@ while ((SECONDS < deadline)); do
   sleep 5
 done
 
+failed=0
 for name in "$mode-samples.csv" "$mode-settled.csv" "$mode-run.txt"; do
-  cp "$files/$name" "$out/$name" 2>/dev/null || echo "missing: $name"
+  cp "$files/$name" "$out/pending/$name" 2>/dev/null || { echo "missing: $name"; failed=1; }
 done
+cp "$files/native-race.txt" "$out/native-race.txt" 2>/dev/null || true
 cp "$files/$mode-console.txt" "$out/ios-console.txt" 2>/dev/null || echo "missing: console"
 xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
-{ echo "outcome: $outcome"; echo "simulator: $(xcrun simctl list devices | grep "$udid" | sed 's/^ *//')";
+{ echo "outcome: $outcome";
   echo "build args: ${BUILD_ARGS:-none}"; echo "host load before: $load_before"; echo "host load after: $(uptime)"; } | tee -a "$out/host.txt"
-echo "results: $out"
 
 # The run only counts if it finished, as NativeAOT, with its own checks (calibration, verify) passed.
 [[ "$outcome" == "done" ]] || { echo "run did not finish: $outcome" >&2; exit 1; }
 # Completed, NativeAOT, against the emulator this script checked and cleared, verify passed (unless ALLOW_NO_VERIFY=1):
 # scripts/lib/benchmark-checks.sh, shared with Android.
-check_run_file "$out/$mode-run.txt" "read back as written" "launched with -verify NO?" "$host:$port"
+if [ "$failed" = 1 ]; then exit 1; fi
+check_run_file "$out/pending/$mode-run.txt" "read back as written" "launched with -verify NO?" "$host:$port" "$launch_id"
+mv "$out/pending/"* "$out/"
+rmdir "$out/pending"
 # Only a finished, passing run is summarized; a summarizer error still fails the script.
 python3 -I "$root/scripts/summarize-ios-benchmark.py" "$out" >/dev/null

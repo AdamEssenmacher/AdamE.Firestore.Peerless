@@ -38,23 +38,35 @@ public final class PeerlessListeners {
     @NonNull
     public static ListenerRegistration listen(@NonNull Query query, @NonNull FrameSink sink, int delivery,
                                               boolean timed, boolean includeMetadataChanges) {
-        Encoder encoder = new Encoder(sink, delivery, timed);
+        Encoder encoder = BuildConfig.TRACE_RACE
+                ? new DiagnosticEncoder(sink, delivery, timed)
+                : new Encoder(sink, delivery, timed);
         MetadataChanges metadata = includeMetadataChanges ? MetadataChanges.INCLUDE : MetadataChanges.EXCLUDE;
         return query.addSnapshotListener(metadata, new EventListener<QuerySnapshot>() {
             @Override
             public void onEvent(@Nullable QuerySnapshot snapshot, @Nullable FirebaseFirestoreException error) {
+                if (BuildConfig.TRACE_RACE)
+                    ((DiagnosticEncoder) encoder).trace("entry");
                 long start = encoder.timed ? System.nanoTime() : 0;
                 long cpu = encoder.timed ? Debug.threadCpuTimeNanos() : 0;
                 if (snapshot == null) {
+                    if (BuildConfig.TRACE_RACE)
+                        ((DiagnosticEncoder) encoder).trace("sdk-error");
                     encoder.fail(error);
                     return;
                 }
                 try {
+                    if (BuildConfig.TRACE_RACE)
+                        ((DiagnosticEncoder) encoder).trace("encoding");
                     encoder.writer.writeQuery(snapshot);
                 } catch (RuntimeException | OutOfMemoryError failure) {
+                    if (BuildConfig.TRACE_RACE)
+                        ((DiagnosticEncoder) encoder).trace("encode-error");
                     encoder.encodingFailed(failure);
                     return;
                 }
+                if (BuildConfig.TRACE_RACE)
+                    ((DiagnosticEncoder) encoder).trace("encoded");
                 encoder.deliver(start, cpu);
             }
         });
@@ -85,7 +97,23 @@ public final class PeerlessListeners {
         });
     }
 
-    private static final class Encoder {
+    // Keep the trace identity out of the ordinary encoder and the callback closure. The diagnostic
+    // build captures it once at registration, even if the first callback precedes Listen returning.
+    private static final class DiagnosticEncoder extends Encoder {
+        @Nullable private final String identity;
+
+        DiagnosticEncoder(FrameSink sink, int delivery, boolean timed) {
+            super(sink, delivery, timed);
+            identity = timed ? System.getProperty("peerless.race") : null;
+        }
+
+        void trace(String stage) {
+            if (identity != null)
+                android.util.Log.i("PeerlessBench", identity + " ns=" + System.nanoTime() + " native " + stage);
+        }
+    }
+
+    private static class Encoder {
         // Buffers above this size are shrunk once frames have been much smaller for a while, so one huge snapshot
         // doesn't pin its memory (the writer's array plus the direct buffer) for the rest of the listener's life.
         static final int SHRINK_ABOVE = 1024 * 1024;

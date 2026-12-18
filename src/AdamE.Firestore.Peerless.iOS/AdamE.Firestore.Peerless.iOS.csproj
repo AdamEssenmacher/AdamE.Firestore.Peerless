@@ -15,6 +15,7 @@
 
     <PeerlessShimDirectory>$(MSBuildThisFileDirectory)../../ios/</PeerlessShimDirectory>
     <PeerlessShimXcframework>$(PeerlessShimDirectory)build/PeerlessShim.xcframework</PeerlessShimXcframework>
+    <PeerlessShimXcframework Condition="'$(PeerlessDiagnostics)' == 'true'">$(PeerlessShimDirectory)build/diagnostic/PeerlessShim.xcframework</PeerlessShimXcframework>
   </PropertyGroup>
 
   <ItemGroup>
@@ -49,6 +50,6 @@
   </ItemGroup>
   <Target Name="BuildPeerlessShim" BeforeTargets="PrepareForBuild;ResolveAssemblyReferences;_CreateBindingResourcePackage"
           Inputs="@(PeerlessShimSource)" Outputs="$(PeerlessShimXcframework)/Info.plist">
-    <Exec Command="./build-shim.sh" WorkingDirectory="$(PeerlessShimDirectory)" />
+    <Exec Command="./build-shim.sh" EnvironmentVariables="PEERLESS_DIAGNOSTICS=$(PeerlessDiagnostics)" WorkingDirectory="$(PeerlessShimDirectory)" />
   </Target>
 </Project>

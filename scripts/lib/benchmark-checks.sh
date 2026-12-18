@@ -41,3 +41,81 @@ check_run_file() {
   grep -q "^verify: $verify" "$run_file" || [[ "${ALLOW_NO_VERIFY:-0}" == "1" ]] \
     || { echo "run has no passing verify check ($skipped set ALLOW_NO_VERIFY=1 to accept)" >&2; exit 1; }
 }
+
+# Build the native diagnostic variant only for an explicit race trace. Separate .NET intermediate
+# and output directories prevent a diagnostic shim from leaking into a subsequent ordinary build.
+# shellcheck disable=SC2154,SC2034 # project is set by the caller, which consumes benchmark_bin and benchmark_args
+benchmark_build_options() {
+  local platform="$1" rid="$2" diagnostic=false inject=false verify=true key value enabled
+  if grep -Eiq '(^|[[:space:]:;,])PeerlessDiagnostics[[:space:]]*=' <<<"${BUILD_ARGS:-}"; then
+    echo "The runner controls PeerlessDiagnostics. Use traceRace instead of setting PeerlessDiagnostics in BUILD_ARGS." >&2
+    exit 2
+  fi
+  shift 2
+  while [ "$#" -gt 0 ]; do
+    if [ "$platform" = android ] && [ "$1" = --ez ]; then
+      key="${2:-}"; value="${3:-}"
+    elif [ "$platform" = ios ] && [[ "$1" == -* ]]; then
+      key="${1#-}"; value="${2:-}"
+    else
+      shift
+      continue
+    fi
+    case "$key" in
+      traceRace|failRace|verify) ;;
+      *) shift; continue ;;
+    esac
+    if [ "$platform" = ios ]; then
+      # Match the app's Trim before checking NSUserDefaults flag spellings.
+      value="${value#"${value%%[![:space:]]*}"}"
+      value="${value%"${value##*[![:space:]]}"}"
+    fi
+    # Reject alternate integer spellings instead of silently selecting the wrong native build.
+    case "$platform:$value" in
+      android:[Tt]|ios:[Yy][Ee][Ss]|*:[Tt][Rr][Uu][Ee]|*:1) enabled=true ;;
+      android:[Ff]|ios:[Nn][Oo]|*:[Ff][Aa][Ll][Ss][Ee]|*:0) enabled=false ;;
+      *) echo "Unsupported boolean for $key on $platform. Use true or false." >&2; exit 2 ;;
+    esac
+    case "$key" in
+      traceRace) diagnostic="$enabled" ;;
+      failRace) inject="$enabled" ;;
+      verify) verify="$enabled" ;;
+    esac
+    shift
+  done
+  if [ "$inject" = true ] && { [ "$diagnostic" != true ] || [ "$verify" != true ]; }; then
+    echo "failRace requires traceRace and verification enabled." >&2
+    exit 2
+  fi
+  benchmark_args=("-p:PeerlessDiagnostics=$diagnostic")
+  benchmark_bin="$project/bin/Release/net11.0-$platform/$rid"
+  if [ "$diagnostic" = true ]; then
+    benchmark_args+=(--artifacts-path "$project/obj/diagnostic")
+    benchmark_bin="$project/obj/diagnostic/bin/${project##*/}/release_$rid"
+  fi
+}
+
+# A signed device launch may fail before the app creates its first result file.
+# shellcheck disable=SC2154 # run metadata comes from the simulator or device runner
+record_ios_launch() {
+  {
+    echo "launchId: $launch_id"
+    echo "commit: $(git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)"
+    echo "mode: $mode"
+    echo "emulator: $host:$port"
+  } > "$out/host.txt"
+  {
+    printf 'extras:'
+    if [ "$#" -gt 0 ]; then printf ' %q' "$@"; fi
+    printf '\n'
+  } > "$out/launch.txt"
+  echo "results: $out"
+}
+
+launch_ios() {
+  if ! "$@" >> "$out/launch.txt" 2>&1; then
+    cat "$out/launch.txt" >&2
+    echo "outcome: launch-failed" >> "$out/host.txt"
+    exit 1
+  fi
+}

@@ -125,8 +125,9 @@ trap cleanup EXIT
 check_firestore_emulator 127.0.0.1 "$port"
 
 # Extra build properties, if any: BUILD_ARGS="-p:Name=Value"
-dotnet build "$project" -c Release ${BUILD_ARGS:-}
-apk="$(ls "$project"/bin/Release/net11.0-android/android-arm64/*-Signed.apk)"
+benchmark_build_options android android-arm64 "$@"
+dotnet build "$project" -c Release ${BUILD_ARGS:-} "${benchmark_args[@]}"
+apk="$(ls "$benchmark_bin"/*-Signed.apk)"
 
 adb -s "$serial" install -r "$apk"
 adb -s "$serial" shell am force-stop "$package"
@@ -190,7 +191,8 @@ echo "results: $out"
 } > "$out/launch.txt"
 # Keep evidence even when am start itself fails. Never summarize a rejected launch.
 if ! adb -s "$serial" shell am start -W --activity-clear-task -n "$activity" --es mode "$mode" --es host "$app_host" \
-  --ei port "$port" --es launchId "$launch_id" "$@" >> "$out/launch.txt" 2>&1; then
+  --ei port "$port" --es launchId "$launch_id" "$@" >> "$out/launch.txt" 2>&1 \
+  || grep -Eq '^(Error(:| type )|Warning: Activity not started)' "$out/launch.txt"; then
   cat "$out/launch.txt" >&2
   echo "outcome: launch-failed" >> "$out/host.txt"
   adb -s "$serial" logcat -d > "$out/logcat.txt" || true

@@ -15,7 +15,9 @@
     <Description>Listens to Firestore on Android through a small Java shim that encodes each snapshot once, so no Firestore value crosses into .NET as a peer object.</Description>
 
     <PeerlessShimDirectory>$(MSBuildThisFileDirectory)../../android/</PeerlessShimDirectory>
-    <PeerlessShimAar>$(PeerlessShimDirectory)peerless-shim/build/outputs/aar/peerless-shim-release.aar</PeerlessShimAar>
+    <PeerlessAarVariant>Release</PeerlessAarVariant>
+    <PeerlessAarVariant Condition="'$(PeerlessDiagnostics)' == 'true'">Diagnostic</PeerlessAarVariant>
+    <PeerlessShimAar>$(PeerlessShimDirectory)peerless-shim/build/outputs/aar/peerless-shim-$(PeerlessAarVariant.ToLowerInvariant()).aar</PeerlessShimAar>
   </PropertyGroup>
 
   <ItemGroup>
@@ -61,7 +63,7 @@
       <_PeerlessGradleEnvironment Include="ANDROID_HOME=$(_AndroidSdkDirectory)" Condition="'$(_AndroidSdkDirectory)' != ''" />
       <_PeerlessGradleEnvironment Include="JAVA_HOME=$(_JavaSdkDirectory)" Condition="'$(_JavaSdkDirectory)' != ''" />
     </ItemGroup>
-    <Exec Command="$(PeerlessGradle) :peerless-shim:assembleRelease --console=plain -q" WorkingDirectory="$(PeerlessShimDirectory)"
+    <Exec Command="$(PeerlessGradle) :peerless-shim:assemble$(PeerlessAarVariant) --console=plain -q" WorkingDirectory="$(PeerlessShimDirectory)"
           EnvironmentVariables="@(_PeerlessGradleEnvironment)" />
     <Touch Files="$(PeerlessShimAar)" />
   </Target>

@@ -9,7 +9,17 @@ android {
     namespace = "com.adame.firestore.peerless"
     compileSdk = 36
 
+    buildFeatures { buildConfig = true }
+
+    buildTypes {
+        create("diagnostic") {
+            initWith(getByName("release"))
+            buildConfigField("boolean", "TRACE_RACE", "true")
+        }
+    }
+
     defaultConfig {
+        buildConfigField("boolean", "TRACE_RACE", "false")
         minSdk = 24
         consumerProguardFiles("consumer-rules.pro")
     }

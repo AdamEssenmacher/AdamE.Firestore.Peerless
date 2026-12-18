@@ -33,7 +33,11 @@ internal sealed class ResultWriter : IDisposable
     public void Note(string key, string value) => Line(run, $"{key}: {value}");
 
     /// <summary>A progress line, timestamped, for the console log.</summary>
-    public void Log(string message) => Line(console, $"{DateTime.UtcNow:HH:mm:ss.fff} {message}");
+    public void Log(string message)
+    {
+        lock (console)
+            Line(console, $"{DateTime.UtcNow:HH:mm:ss.fff} {message}");
+    }
 
     public void Sample(string phase, int size, int sequence, string kind, Sample sample, double? writeToDoneMilliseconds) =>
         Line(samples, string.Join(',',
