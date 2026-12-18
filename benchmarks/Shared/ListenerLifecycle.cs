@@ -65,8 +65,14 @@ internal sealed class ListenerLifecycle(
         return registration;
     }
 
-    private void Stop(IDisposable registration)
+    // Clear the async state machine's own reference before settling. A disposed handle can
+    // still hold the callback even after the native SDK has released its registration.
+    private void Stop(ref IDisposable? handle)
     {
+        IDisposable? registration = handle;
+        handle = null;
+        if (registration == null)
+            return;
         registration.Dispose();
         disposals++;
     }
@@ -94,7 +100,7 @@ internal sealed class ListenerLifecycle(
 
     public async Task Run()
     {
-        IDisposable persistent = Attach(0);
+        IDisposable? persistent = Attach(0);
         IDisposable? page = null;
         Volatile.Write(ref current, this);
         try
@@ -103,8 +109,7 @@ internal sealed class ListenerLifecycle(
             await Expect(1, 1).ConfigureAwait(false);
             for (round = 1; round <= 3; round++)
             {
-                Stop(page);
-                page = null;
+                Stop(ref page);
                 Volatile.Write(ref disposedThrough, round);
                 record($"away {round}");
                 if (!await transitions.Reader.ReadAsync().AsTask().WaitAsync(Deadline).ConfigureAwait(false) ||
@@ -120,10 +125,9 @@ internal sealed class ListenerLifecycle(
             Volatile.Write(ref current, null);
             try
             {
-                if (page != null)
-                    Stop(page);
+                Stop(ref page);
             }
-            finally { Stop(persistent); }
+            finally { Stop(ref persistent); }
             Volatile.Write(ref stopped, 1);
         }
         await settle().WaitAsync(Deadline).ConfigureAwait(false);
@@ -131,8 +135,8 @@ internal sealed class ListenerLifecycle(
             throw new InvalidOperationException("Lifecycle listener failed.", failure);
         int alive = targets.Count(target => target.IsAlive);
         record($"settled liveCallbackTargets={alive}");
-        if (targets.Skip(1).Take(3).Any(target => target.IsAlive))
-            throw new InvalidOperationException("Earlier page callbacks remain rooted after settling.");
+        if (alive != 0)
+            throw new InvalidOperationException($"{alive} lifecycle callback targets remain rooted after settling.");
         if (targets.Count != 5 || disposals != targets.Count)
             throw new InvalidOperationException("Unbalanced lifecycle listeners.");
         record($"passed rounds=3 version=7 registrations={targets.Count} disposed={disposals}");

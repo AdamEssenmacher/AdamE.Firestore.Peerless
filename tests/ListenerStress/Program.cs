@@ -64,13 +64,15 @@ catch (InvalidOperationException e) when (e.InnerException?.Message.Contains("un
     Console.WriteLine("Seed replay, disposal variants, handle balance and late callback detection passed.");
 }
 
-static async Task ExerciseLifecycle(bool broken)
+static async Task ExerciseLifecycle(bool broken, bool retainLast = false)
 {
     List<Subscription> listeners = [];
+    Action<long>? retained = null;
     long version = 1;
     bool passed = false;
     IDisposable Attach(Action<long> frame, Action<Exception> error)
     {
+        if (retainLast) retained = frame;
         var next = new Subscription(frame, broken);
         listeners.Add(next);
         next.Deliver(version);
@@ -95,13 +97,27 @@ static async Task ExerciseLifecycle(bool broken)
         if (message == "passed rounds=3 version=7 registrations=5 disposed=5")
             passed = true;
     }
-    var run = new ListenerLifecycle(Attach, Record, () => { GC.Collect(); return Task.CompletedTask; });
+    var run = new ListenerLifecycle(Attach, Record, () =>
+    {
+        GC.Collect();
+        GC.KeepAlive(retained);
+        return Task.CompletedTask;
+    });
     await run.Run().WaitAsync(TimeSpan.FromSeconds(5));
     if (!passed || listeners.Count != 5)
         throw new InvalidOperationException("Lifecycle listeners were not balanced.");
 }
 
 await ExerciseLifecycle(false);
+try
+{
+    await ExerciseLifecycle(false, retainLast: true);
+    throw new InvalidOperationException("Missed retention of the final page callback.");
+}
+catch (InvalidOperationException error) when (error.Message.Contains("lifecycle callback targets remain rooted"))
+{
+    Console.WriteLine("Retention of the last page callback was detected.");
+}
 try
 {
     await ExerciseLifecycle(true);
