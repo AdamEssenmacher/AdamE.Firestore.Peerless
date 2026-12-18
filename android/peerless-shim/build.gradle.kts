@@ -50,5 +50,7 @@ dependencies {
 
 // The golden frames shared with the .NET tests.
 tasks.withType<Test>().configureEach {
-    systemProperty("peerless.fixtures", rootProject.projectDir.resolve("../fixtures/wire").absolutePath)
+    val fixtures = rootProject.projectDir.resolve("../fixtures/wire")
+    inputs.dir(fixtures)
+    systemProperty("peerless.fixtures", fixtures.absolutePath)
 }

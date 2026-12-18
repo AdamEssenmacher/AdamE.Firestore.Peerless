@@ -1,9 +1,9 @@
 # Golden wire frames
 
-Byte-exact frames for [wire format 1.0](../../docs/wire-format.md). Every encoder's tests (C# test encoder, Android Java
-encoder, later the iOS encoder) build the inputs below and must produce these files exactly. The .NET decoder's tests
-decode them back. The source of truth for the inputs is
-[`GoldenFixtures.cs`](../../tests/AdamE.Firestore.Peerless.Tests/GoldenFixtures.cs).
+The .NET test encoder and the Android and iOS writers reconstruct the same [version 1.0](../../docs/wire-format.md)
+frames. The decoder reads the checked-in binaries and the generated large frame. See
+[GoldenFixtures.cs](../../tests/AdamE.Firestore.Peerless.Tests/GoldenFixtures.cs) for the small fixtures and
+[FrameBoundaryTests.cs](../../tests/AdamE.Firestore.Peerless.Tests/FrameBoundaryTests.cs) for the large one.
 
 Map keys are written in insertion order, so native tests must insert them in the order listed here (on Android, use a
 `LinkedHashMap`).
@@ -63,3 +63,16 @@ Query snapshot. Snapshot metadata: not from cache, **has pending writes**. Two d
 ## `query-empty.bin`
 
 Query snapshot with no documents. Snapshot metadata: from cache, no pending writes.
+
+## `document-large.sha256`
+
+The C#, Java and Objective-C tests reconstruct this version 1.0 document and compare the SHA-256
+of the complete frame. The digest keeps a 1,012,932-byte binary out of the repository. The document
+exists at `fixtures/large`, with both metadata flags clear throughout. Its 16,384 fields in wire order are
+
+- `k0` through `k16380` in numeric order, each null
+- `list`, 8,192 repetitions of the pair false, true
+- `text`, 4,096 copies of U+1F600, exactly 16,384 UTF-8 bytes
+- `blob`, 3,360 repetitions of bytes 00 through FF in ascending order
+
+The map count, array count and string length each sit on the first three-byte varint.

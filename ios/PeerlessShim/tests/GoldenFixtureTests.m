@@ -8,6 +8,7 @@
 // A plain executable rather than XCTest, so it runs headless on a simulator with `simctl spawn` and needs no Xcode
 // project: scripts/test-ios-shim.sh. Usage: GoldenFixtureTests <fixtures/wire directory>. Exit code 0 = all passed.
 #import <Foundation/Foundation.h>
+#import <CommonCrypto/CommonDigest.h>
 
 #import <FirebaseCore/FIRTimestamp.h>
 #import <FirebaseFirestoreInternal/FIRFieldValue.h>
@@ -554,6 +555,55 @@ void ListenerTestsRecord(BOOL ok, NSString *name, NSString *detail) {
     }
 }
 
+static void LargeDocument(NSString *fixtures) {
+    NSMutableDictionary *fields = [NSMutableDictionary dictionary];
+    NSMutableArray<NSString *> *keys = [NSMutableArray array];
+    for (int i = 0; i < 16381; i++) {
+        NSString *key = [NSString stringWithFormat:@"k%d", i];
+        [keys addObject:key];
+        fields[key] = NSNull.null;
+    }
+    NSMutableArray *list = [NSMutableArray array];
+    for (int i = 0; i < 8192; i++)
+        [list addObjectsFromArray:@[@NO, @YES]];
+    NSMutableData *blob = [NSMutableData dataWithLength:3360 * 256];
+    uint8_t *bytes = blob.mutableBytes;
+    for (NSUInteger i = 0; i < blob.length; i++)
+        bytes[i] = (uint8_t)i;
+    fields[@"list"] = list;
+    fields[@"text"] = [@"" stringByPaddingToLength:8192 withString:@"😀" startingAtIndex:0];
+    fields[@"blob"] = blob;
+    [keys addObjectsFromArray:@[@"list", @"text", @"blob"]];
+
+    // NSDictionary enumeration order is unspecified. Pin the fixture order for the digest,
+    // then exercise the writer's actual large-dictionary path independently.
+    AdamEPeerlessFrameWriter *writer = [[AdamEPeerlessFrameWriter alloc] initWithCapacity:64];
+    [writer writeHeader:AdamEPeerlessFrameKindDocument];
+    [writer writeMetadataSectionFromCache:NO hasPendingWrites:NO];
+    [writer beginSection:AdamEPeerlessSectionDocuments];
+    [writer writeVarint:1];
+    [writer writeString:@"fixtures/large"];
+    [writer writeByte:1];
+    size_t start = writer.length;
+    [writer writeVarint:(uint32_t)keys.count];
+    for (NSString *key in keys) {
+        [writer writeString:key];
+        [writer writeValue:fields[key]];
+    }
+    size_t bodyLength = writer.length - start;
+    [writer endSection];
+    uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(writer.bytes, (CC_LONG)writer.length, digest);
+    NSString *actual = Hex(digest, sizeof digest).lowercaseString;
+    NSString *path = [fixtures stringByAppendingPathComponent:@"document-large.sha256"];
+    NSString *expected = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+    ListenerTestsRecord([actual isEqualToString:[expected stringByTrimmingCharactersInSet:
+                        NSCharacterSet.whitespaceAndNewlineCharacterSet]], @"document-large", actual);
+    [writer reset];
+    [writer writeMapBody:fields];
+    ListenerTestsRecord(writer.length == bodyLength, @"large dictionary", @"unexpected map body length");
+}
+
 extern void RunListenerTests(void);
 
 int main(int argc, const char *argv[]) {
@@ -564,6 +614,7 @@ int main(int argc, const char *argv[]) {
         }
         NSString *fixtures = [NSString stringWithUTF8String:argv[1]];
         DocumentScalars(fixtures);
+        LargeDocument(fixtures);
         DocumentMissing(fixtures);
         QueryNested(fixtures);
         QueryEmpty(fixtures);
