@@ -584,13 +584,11 @@ static void LargeDocument(NSString *fixtures) {
     [writer writeVarint:1];
     [writer writeString:@"fixtures/large"];
     [writer writeByte:1];
-    size_t start = writer.length;
     [writer writeVarint:(uint32_t)keys.count];
     for (NSString *key in keys) {
         [writer writeString:key];
         [writer writeValue:fields[key]];
     }
-    size_t bodyLength = writer.length - start;
     [writer endSection];
     uint8_t digest[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256(writer.bytes, (CC_LONG)writer.length, digest);
@@ -601,7 +599,22 @@ static void LargeDocument(NSString *fixtures) {
                         NSCharacterSet.whitespaceAndNewlineCharacterSet]], @"document-large", actual);
     [writer reset];
     [writer writeMapBody:fields];
-    ListenerTestsRecord(writer.length == bodyLength, @"large dictionary", @"unexpected map body length");
+    NSData *nativeBody = Bytes(writer.bytes, writer.length);
+
+    // Follow this dictionary's current key order, but look up each value independently
+    // so swapping two entries in the writer's parallel value buffer cannot pass.
+    NSMutableData *storage = [NSMutableData dataWithLength:fields.count * sizeof(const void *)];
+    const void **nativeKeys = storage.mutableBytes;
+    CFDictionaryGetKeysAndValues((__bridge CFDictionaryRef)fields, nativeKeys, NULL);
+    [writer reset];
+    [writer writeVarint:(uint32_t)fields.count];
+    for (NSUInteger i = 0; i < fields.count; i++) {
+        NSString *key = (__bridge NSString *)nativeKeys[i];
+        [writer writeString:key];
+        [writer writeValue:fields[key]];
+    }
+    ListenerTestsRecord([nativeBody isEqualToData:Bytes(writer.bytes, writer.length)],
+                        @"large dictionary", @"map body differs from independent key lookups");
 }
 
 extern void RunListenerTests(void);
