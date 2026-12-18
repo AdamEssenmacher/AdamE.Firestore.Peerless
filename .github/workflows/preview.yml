@@ -63,7 +63,14 @@ jobs:
       - name: Install mobile toolchain
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
-          echo "AndroidNdkDirectory=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          # MSBuild resolves its own JDK on macOS and passes that path to Gradle.
+          # Keep both the Android workload and the Gradle daemon on setup-java's JDK 21.
+          {
+            echo "JavaSdkDirectory=$JAVA_HOME"
+            echo "AndroidSdkDirectory=$ANDROID_HOME"
+            echo "GRADLE_OPTS=-Dorg.gradle.java.home=$JAVA_HOME"
+            echo "AndroidNdkDirectory=$ANDROID_HOME/ndk/28.2.13676358"
+          } >> "$GITHUB_ENV"
           dotnet workload install ios android --version 11.0.100.1
       - name: Pack once from clean checkout and validate native assets
         run: python3 -B scripts/preview.py "$RUNNER_TEMP/feed" "$VERSION" "$GITHUB_SHA" --build
