@@ -145,22 +145,23 @@ jobs:
 
   ios:
     name: iOS shim, library and benchmark
-    # A failed-job retry can reuse approval without rerunning reject-mini. Fail unauthorized
-    # retries on GitHub before checkout so the original failure cannot turn into a skip.
+    # A skipped gate is the hosted path. A denied or cancelled gate must fail both
+    # required checks. A retry can reuse an earlier approval, so recheck the requester.
     needs: approve-mini
     if: &apple-enabled >-
-      ${{ !cancelled() && (needs.approve-mini.result == 'success' ||
-          (needs.approve-mini.result == 'skipped' && !inputs.mac_mini)) }}
+      ${{ !cancelled() || needs.approve-mini.result == 'cancelled' }}
     runs-on: &apple-runner >-
-      ${{ needs.approve-mini.result == 'success' && (github.triggering_actor == github.repository_owner &&
-          'peerless-mini' || 'ubuntu-latest') || 'xcode-27' }}
+      ${{ needs.approve-mini.result == 'skipped' && !inputs.mac_mini && 'xcode-27' ||
+          needs.approve-mini.result == 'success' && github.triggering_actor == github.repository_owner &&
+          'peerless-mini' || 'ubuntu-latest' }}
     timeout-minutes: ${{ needs.approve-mini.result == 'success' && 60 || 360 }}
     steps:
-      - &check-mini-retry
-        name: Reject unauthorized Mac mini retry
-        if: needs.approve-mini.result == 'success' && github.triggering_actor != github.repository_owner
+      # Linux is only used to report a failed check, before checkout or Apple setup.
+      - &check-mini-access
+        name: Fail if Mac mini approval or owner authorization is missing
+        if: always() && runner.os == 'Linux'
         run: |
-          echo "::error::Only the repository owner can retry Mac mini jobs."
+          echo "::error::Apple tests did not run. Mac mini approval and an owner-triggered run are required."
           exit 1
       - uses: actions/checkout@v4
         with:
@@ -244,7 +245,7 @@ jobs:
     runs-on: *apple-runner
     timeout-minutes: ${{ needs.approve-mini.result == 'success' && 60 || 360 }}
     steps:
-      - *check-mini-retry
+      - *check-mini-access
       - uses: actions/checkout@v4
         with:
           persist-credentials: false

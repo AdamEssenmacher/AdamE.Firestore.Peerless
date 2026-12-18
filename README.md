@@ -63,7 +63,14 @@ workload (for example Linux CI): `dotnet build AdamE.Firestore.Peerless.NoApple.
 Set the repository Actions variable `PEERLESS_MINI_PRS` to `true` to send iOS and macOS checks for
 owner-authored, owner-triggered PRs from this repository to the Mac mini. Review the PR changes and approve
 the `peerless-mini` deployment on the run. Both checks report directly on the PR and run serially on the Mac.
-Core and Android stay on GitHub. Forks, other contributors' PRs and pushes to main use hosted runners.
+If approval is rejected, fails or is cancelled, both Apple checks fail before checkout on hosted Linux.
+Core and Android stay on GitHub. The workflow routes forks, other contributors' PRs and pushes to main
+to hosted runners.
+
+A PR can change its own workflow. In **Settings → Actions → General**, keep fork workflow approval set to
+**Require approval for all external contributors**. Review workflow and build changes before approving a run.
+The Mac's job-start hook separately checks the workflow, job, owner and PR source repository and rejects forks.
+These controls still depend on careful review of code that can run with the Mac user's permissions.
 
 If the Mac is offline, set the variable to `false` or remove it before starting a new PR run. This does not
 move jobs already in the queue. For a trusted branch, the owner can also choose **Actions → CI → Run workflow
