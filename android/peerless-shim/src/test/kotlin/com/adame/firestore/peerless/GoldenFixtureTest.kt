@@ -7,6 +7,7 @@ import com.google.firebase.firestore.GeoPoint
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * The Java encoder must reproduce the golden frames in fixtures/wire byte for byte. The inputs mirror
@@ -16,6 +17,26 @@ class GoldenFixtureTest {
     private val fixtures = File(
         System.getProperty("peerless.fixtures") ?: error("The peerless.fixtures system property is not set."),
     )
+
+    @Test
+    fun largeDocument() {
+        val fields = linkedMapOf<String, Any?>()
+        repeat(16381) { fields["k$it"] = null }
+        fields["list"] = List(16384) { it % 2 != 0 }
+        fields["text"] = "😀".repeat(4096)
+        fields["blob"] = Blob.fromBytes(ByteArray(3360 * 256) { it.toByte() })
+
+        val writer = FrameWriter(64)
+        writer.writeHeader(FrameWriter.KIND_DOCUMENT)
+        writer.writeMetadataSection(false, false)
+        writer.beginSection(FrameWriter.SECTION_DOCUMENTS)
+        writer.writeVarint(1)
+        writer.writeDocument("fixtures/large", true, false, false, fields)
+        writer.endSection()
+
+        val digest = MessageDigest.getInstance("SHA-256").digest(writer.toByteArray())
+        assertEquals(File(fixtures, "document-large.sha256").readText().trim(), digest.toHex().lowercase())
+    }
 
     @Test
     fun documentScalars() {
