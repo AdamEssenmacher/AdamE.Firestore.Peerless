@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Runs managed tests against the real iOS receiver (FrameReceiver, its native entry points, GCD) on a simulator:
-       scripts/test-ios-managed.sh builds, installs and launches it and reads its MANAGED_TESTS line. No Firebase app
-       is configured and no backend is needed: the tests call the receiver as the shim would. -->
+       scripts/test-ios-managed.sh builds, installs and launches it and reads its MANAGED_TESTS line. Only compatibility
+       tests configure Firebase and connect to a local emulator. -->
   <PropertyGroup>
     <TargetFramework>net11.0-ios</TargetFramework>
     <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
@@ -19,6 +19,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../Compatibility/*.cs" Link="Compatibility/%(Filename)%(Extension)" />
     <!-- A golden frame for the frame-path tests, read with GetManifestResourceStream. -->
     <EmbeddedResource Include="../../fixtures/wire/document-scalars.bin" LogicalName="document-scalars.bin" />
   </ItemGroup>

@@ -2,7 +2,19 @@
 # Argument regression checks. Never connect to a real device.
 set -euo pipefail
 runner="$(dirname "$0")/test-android-managed.sh"
-adb() { return 42; }
+adb() {
+  case "$*" in
+    "-s emulator-5556 get-state") return 1 ;;
+    "-s emulator-5558 get-state") echo device ;;
+    "-s emulator-5558 shell getprop sys.boot_completed") echo 0 ;;
+    *" get-state") echo device ;;
+    *" shell getprop sys.boot_completed") echo 1 ;;
+    *) return 42 ;;
+  esac
+}
+# Advance the child shell's clock without waiting five minutes per timeout.
+sleep() { SECONDS=$((SECONDS + 301)); }
+export -f sleep
 export -f adb
 
 check() {
@@ -26,3 +38,7 @@ check 2 --compat emulator-5554 extra
 check 42
 check 42 physical-device
 check 42 --compat emulator-5554
+
+# An absent serial and a booting emulator must both hit the deadline before any build.
+check 1 --compat emulator-5556
+check 1 --compat emulator-5558
