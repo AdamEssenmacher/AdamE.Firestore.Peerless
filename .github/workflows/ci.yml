@@ -138,7 +138,9 @@ jobs:
           fi
           test -x "$clang"
           "$clang" --version
-          python3 scripts/build-consumers.py Android "$RUNNER_TEMP/consumer" --emulator x64
+          for graph in minimum latest; do
+            python3 scripts/build-consumers.py Android "$RUNNER_TEMP/consumer/$graph" --emulator x64 --dependencies "$graph"
+          done
           df -h "$RUNNER_TEMP"
       - uses: actions/upload-artifact@v4
         with:
@@ -159,7 +161,8 @@ jobs:
           script: |
             scripts/test-android-managed.sh emulator-5554
             python3 scripts/test-compatibility.py android emulator-5554
-            python3 scripts/test-consumers.py emulator-5554 "$RUNNER_TEMP/consumer"
+            python3 scripts/test-consumers.py emulator-5554 "$RUNNER_TEMP/consumer/minimum"
+            python3 scripts/test-consumers.py emulator-5554 "$RUNNER_TEMP/consumer/latest"
 
   # Fail explicitly instead of reporting success with both Apple jobs skipped.
   reject-mini:
@@ -242,7 +245,10 @@ jobs:
       - name: Build the iOS benchmark (for the simulator)
         run: dotnet build benchmarks/AdamE.Firestore.Peerless.Benchmarks.iOS -c Release
       - name: Build isolated iOS NativeAOT consumers
-        run: python3 scripts/build-consumers.py iOS "$RUNNER_TEMP/consumer"
+        run: |
+          for graph in minimum latest; do
+            python3 scripts/build-consumers.py iOS "$RUNNER_TEMP/consumer/$graph" --dependencies "$graph"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: consumer-ios
@@ -291,7 +297,9 @@ jobs:
       - name: Managed receiver tests
         run: scripts/test-ios-managed.sh "${{ steps.simulator.outputs.udid }}"
       - name: Smoke test the iOS NativeAOT package consumer
-        run: python3 scripts/test-consumers.py "${{ steps.simulator.outputs.udid }}" "$RUNNER_TEMP/consumer"
+        run: |
+          python3 scripts/test-consumers.py "${{ steps.simulator.outputs.udid }}" "$RUNNER_TEMP/consumer/minimum"
+          python3 scripts/test-consumers.py "${{ steps.simulator.outputs.udid }}" "$RUNNER_TEMP/consumer/latest"
       - name: Delete the CI simulator
         if: always() && steps.simulator.outputs.udid != ''
         env:

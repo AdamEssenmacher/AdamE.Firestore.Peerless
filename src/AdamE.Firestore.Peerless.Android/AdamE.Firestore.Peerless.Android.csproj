@@ -26,6 +26,7 @@
          interface: on .NET 11, NativeAOT's trimmable typemap generates a Java stub for every bound interface, and the
          one for io.grpc.internal.ServerListener in 1.82.0.1 doesn't compile (missing transportCreated). -->
     <PackageReference Include="Xamarin.Grpc.Core" />
+    <None Include="../Peerless.Mobile.targets" Pack="true" PackagePath="buildTransitive/$(MSBuildProjectName).targets" />
     <ProjectReference Include="../AdamE.Firestore.Peerless/AdamE.Firestore.Peerless.csproj" />
   </ItemGroup>
 

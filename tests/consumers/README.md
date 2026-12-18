@@ -18,7 +18,8 @@ python3 scripts/test-consumers.py <simulator-udid> /tmp/peerless-ios
 The build packs core and the selected platform from the working tree and validates the
 actual binaries with the same checks as the package dependency suite. It copies the
 consumer sources out of the repository and uses fresh NuGet package and HTTP caches.
-Each project references only the platform package. Peerless packages are mapped to
+The minimum run references only the platform package. The latest run adds a direct
+reference to the pinned Firestore binding. Peerless packages are mapped to
 the temporary feed and checked byte-for-byte after restore. Each build produces
 Release NativeAOT artifacts and prints their SHA-256 hashes.
 
@@ -35,3 +36,55 @@ down at the end. It exercises both listener overloads, waits for server metadata
 and a changed field after query disposal, and verifies permission denial on a
 separate document. Each launch must return its own pass token. No cloud project,
 physical device or Firebase CLI is required.
+
+## Mobile dependency matrix
+
+The minimum row checks the graph that NuGet selects from the platform package alone.
+The latest row pins the newest stable Firestore binding within the supported major
+on NuGet.org as of December 18, 2026. Update the pins in `scripts/build-consumers.py`
+and this table together after qualifying a new release. Other transitive packages
+follow NuGet resolution. The full resolved package list is retained per runtime
+identifier in `*-packages.txt`.
+
+| Platform | Graph | Firestore binding | Native Firestore SDK | Xamarin.Grpc.Core |
+|---|---|---|---|---|
+| Android | Minimum | Xamarin.Firebase.Firestore 126.0.2.4 | 26.0.2 | 1.82.0.2 |
+| Android | Latest | Xamarin.Firebase.Firestore 126.0.2.5 | 26.0.2 | 1.82.0.2 |
+| iOS | Minimum | AdamE.Firebase.iOS.CloudFirestore 12.18.0 | 12.18.0 | N/A |
+| iOS | Latest | AdamE.Firebase.iOS.CloudFirestore 12.19.3.1 | 12.19.3 | N/A |
+
+Both rows use .NET SDK 11.0.100 with workload set 11.0.100.1 and Release NativeAOT.
+
+| Platform | Workload | Target and minimum OS | Native tools |
+|---|---|---|---|
+| Android | 37.2.31 | net11.0-android, API 37, minimum API 24 | SDK 36 for Gradle, JDK 21, NDK 28.2.13676358 |
+| iOS | 27.2.11039 | net11.0-ios, SDK 27.2, minimum iOS 15 | Xcode 27.2 |
+
+The Android package raises Xamarin.Grpc.Core from 1.82.0.1 to 1.82.0.2. The
+older version's ServerListener binding generates a Java stub without
+`transportCreated` under the .NET 11 NativeAOT typemap. The consumer checks the
+selected gRPC version and builds the app with that transitive dependency.
+
+Run the commands above once per graph, passing `--dependencies minimum` or
+`--dependencies latest` to the build and supplying a fresh output directory
+for each. CI builds and runs both graphs, including the emulator's x64 Android
+APK. Device outputs are build evidence only. They need separate physical testing.
+
+### Conflict checks
+
+Run `python3 scripts/test-package-dependencies.py Android` and
+`python3 scripts/test-package-dependencies.py iOS` to exercise isolated direct
+overrides. These tests use synthetic future package versions, resolve their
+compile assets and stop before loading them.
+
+| Override | Normal restore | Build diagnostic | Fix |
+|---|---|---|---|
+| Xamarin.Firebase.Firestore 127.0.0 | NU1608 warning | PEERLESS001 | Remove the override or select a compatible 126.x binding. |
+| A newer core than the platform package | NU1608 warning | PEERLESS002 | Use the exact same Peerless version for all packages. |
+| AdamE.Firebase.iOS.CloudFirestore 13.0.0 | Satisfies the lower bound | PEERLESS003 | Use a supported 12.x binding. |
+
+Promoting NU1608 to an error blocks the first two overrides during restore. The
+mobile packages also supply a `buildTransitive` target that checks resolved
+compile and runtime package versions even when NU1608 stays a warning. Keep these
+assets enabled. This check covers NuGet packages and cannot detect manually
+substituted native libraries. The Apple shim still checks the linked SDK at runtime.

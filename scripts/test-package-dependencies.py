@@ -123,6 +123,7 @@ def check(root, platform, feed):
         expected["Xamarin.Grpc.Core"] = "1.82.0.2"
     elif platform == "iOS":
         expected["AdamE.Firebase.iOS.CloudFirestore"] = "12.18.0"
+        conflicts["AdamE.Firebase.iOS.CloudFirestore"] = "13.0.0"
     for name, constraint in expected.items():
         versions = [d.get("version", "").replace(" ", "") for d in manifest.findall(".//{*}dependency")
                     if d.get("id") == name]
@@ -133,11 +134,11 @@ def check(root, platform, feed):
     # as an error must be able to detect either conflict before they build the app.
     project = feed / "Consumer.csproj"
 
-    def restore(extra=""):
+    def restore(extra="", strict=True):
         project.write_text(f"""<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net11.0-{platform.lower()}</TargetFramework>
-    <WarningsAsErrors>NU1608</WarningsAsErrors>
+    <WarningsAsErrors>{"NU1608" if strict else ""}</WarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="{package}" Version="{VERSION}" />
@@ -155,16 +156,41 @@ def check(root, platform, feed):
     cache = subprocess.check_output(["dotnet", "nuget", "locals", "global-packages", "--list", "--force-english-output"],
                                     cwd=ROOT, text=True).strip().split(": ", 1)[1]
     restore().check_returncode()
+
+    def resolve():
+        result = subprocess.run(["dotnet", "msbuild", project, "-m:1", "-t:ResolvePackageAssets",
+                                 "-p:Configuration=Release"], cwd=ROOT, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        print(result.stdout)
+        return result
+
+    resolve().check_returncode()
     for name, version in conflicts.items():
-        # Restore only needs package metadata for this intentionally incompatible version.
+        # Include a compile asset so ResolvePackageAssets exposes the overridden
+        # version. No fixture code is loaded or executed.
         with ZipFile(feed / f"{name}.{version}.nupkg", "w") as archive:
+            archive.writestr(f"lib/net11.0/{name}.dll", b"metadata-only test asset")
             archive.writestr(f"{name}.nuspec", f"""<package><metadata>
 <id>{name}</id><version>{version}</version><authors>test</authors>
 <description>Restore conflict fixture</description></metadata></package>""")
-        result = restore(f'<PackageReference Include="{name}" Version="{version}" />')
-        if result.returncode == 0 or not any("NU1608" in line and f"{name} " in line and version in line
-                                             for line in result.stdout.splitlines()):
-            sys.exit(f"Expected NU1608 for a direct reference to {name} {version}")
+        reference = f'<PackageReference Include="{name}" Version="{version}" />'
+        # The iOS dependency is a lower bound. There is no NU1608 for 13.x.
+        if name != "AdamE.Firebase.iOS.CloudFirestore":
+            result = restore(reference)
+            if result.returncode == 0 or not any("NU1608" in line and f"{name} " in line and version in line
+                                                 for line in result.stdout.splitlines()):
+                sys.exit(f"Expected NU1608 for a direct reference to {name} {version}")
+
+        if platform in ("Android", "iOS"):
+            # Default restore permits the direct override. The package's buildTransitive
+            # target must stop the consumer before compilation.
+            restore(reference, strict=False).check_returncode()
+            result = resolve()
+            diagnostic = {FIRESTORE: "PEERLESS001", CORE: "PEERLESS002",
+                          "AdamE.Firebase.iOS.CloudFirestore": "PEERLESS003"}[name]
+            if not result.returncode or not any(diagnostic in line and version in line
+                                                 for line in result.stdout.splitlines()):
+                sys.exit(f"Expected {diagnostic} for a direct reference to {name} {version}")
 
 
 if __name__ == "__main__":

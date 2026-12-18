@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <PackageReference Include="AdamE.Firebase.iOS.CloudFirestore" />
+    <None Include="../Peerless.Mobile.targets" Pack="true" PackagePath="buildTransitive/$(MSBuildProjectName).targets" />
     <ProjectReference Include="../AdamE.Firestore.Peerless/AdamE.Firestore.Peerless.csproj" />
   </ItemGroup>
 

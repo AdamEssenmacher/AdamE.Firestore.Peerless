@@ -13,6 +13,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="AdamE.Firestore.Peerless.iOS" Version="[$(PeerlessVersion)]" />
+    <PackageReference Include="AdamE.Firebase.iOS.CloudFirestore" Version="[$(ConsumerFirestoreVersion)]"
+                      Condition="'$(ConsumerFirestoreVersion)' != ''" />
     <Compile Include="../Smoke.cs" />
   </ItemGroup>
 </Project>
