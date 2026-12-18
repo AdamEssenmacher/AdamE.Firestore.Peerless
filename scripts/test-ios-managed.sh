@@ -25,6 +25,17 @@ app="$project/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Firestore.Peerles
 bundle="com.adame.firestore.peerless.tests"
 timeout_seconds=120
 
+fixture=unused
+if [[ "$compat" == 1 ]]; then
+  # Five cases allow 290 seconds, plus startup and logging.
+  timeout_seconds=330
+  fixture="${PEERLESS_COMPAT_FIXTURE:-}"
+  if [[ ! "$fixture" =~ ^[0-9a-f]{32}$ ]]; then
+    echo "Use scripts/test-compatibility.py to provision the emulator and its isolated access rules." >&2
+    exit 2
+  fi
+fi
+
 # Nonincremental when the embedded Firestore framework is missing or of another Firebase version: an incremental build
 # reuses the frameworks it extracted for the previous package version. A framework's short version has three parts, so
 # a package's fourth (revision) part, as in 12.5.0.4, is left out.
@@ -66,13 +77,6 @@ xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
 simctl install "$udid" "$app"
 
 summary() { grep -aoE 'MANAGED_TESTS passed=[0-9]+ failed=[0-9]+' "$log" | tail -n 1 || true; }
-fixture=unused
-if [[ "$compat" == 1 ]]; then
-  # The first launch allows 10 + 90 + 10 + 90 seconds, plus process startup and logging.
-  timeout_seconds=240
-  fixture="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
-fi
-
 launch_tests() {
 local restart="$1"
 # --console-pty keeps the app's stdout attached until it exits; the app exits by itself once the summary is printed.
@@ -116,7 +120,7 @@ if [[ "$failed" != 0 || "$passed" -eq 0 ]]; then
 fi
 
 if [[ "$compat" == 1 ]]; then
-  required=(metadata-mismatch-diagnostics metadata-reconnect batch-rejection-filter snapshot-semantics)
+  required=(metadata-mismatch-diagnostics metadata-reconnect batch-rejection-filter terminal-recovery snapshot-semantics)
   if [[ "$restart" == 1 ]]; then required=(offline-restart); fi
   for expected in "${required[@]}"; do
     if ! tr -d '\r' <"$log" | grep -aE "(^|[[:space:]])PASS $expected$" >/dev/null; then

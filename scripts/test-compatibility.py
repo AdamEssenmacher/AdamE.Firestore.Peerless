@@ -10,6 +10,7 @@ import socket
 import subprocess
 import tempfile
 import time
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 JAR = "cloud-firestore-emulator-v1.22.0.jar"
@@ -114,9 +115,35 @@ def run(work, platform, device):
             ) from None
 
     jar = emulator_jar(work)
+    fixture = uuid.uuid4().hex
+    # Only this private emulator loads the fixture. Its random collection name
+    # is shared by both app launches. Never update the project's deployed rules.
+    rules = work / "compat.rules"
+    rules.write_text("""rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Test-only documents carry a marker string or an integer rank.
+    function validFixture() {
+      return request.resource.data.get('marker', null) is string
+          || request.resource.data.get('rank', null) is int;
+    }
+    match /compat_FIXTURE/{id} {
+      allow read, delete: if database == '(default)';
+      allow create, update: if database == '(default)' && validFixture();
+    }
+    match /compat_FIXTURE/access/{target}/{id} {
+      allow read: if database == '(default)' && (target == 'independent'
+          || (target == 'guarded' && exists(/databases/$(database)/documents/compat_FIXTURE/grant)));
+      allow create, update: if database == '(default)' && validFixture();
+      allow delete: if database == '(default)';
+    }
+  }
+}
+""".replace("FIXTURE", fixture))
 
     log = work / "firestore.log"
-    command = ["java", "-jar", jar, "--host", "127.0.0.1", "--port", "8181", "--project_id", "demo-peerless"]
+    command = ["java", "-jar", jar, "--host", "127.0.0.1", "--port", "8181", "--project_id", "demo-peerless",
+               "--rules", rules]
     with log.open("wb") as out, emulator_process(
         command, cwd=work, stdout=out, stderr=subprocess.STDOUT
     ) as server:
@@ -131,7 +158,7 @@ def run(work, platform, device):
             else:
                 raise TimeoutError("Firestore emulator did not start within 30 seconds")
             run_command([ROOT / f"scripts/test-{platform}-managed.sh", "--compat", device],
-                        cwd=ROOT)
+                        cwd=ROOT, env=dict(os.environ, PEERLESS_COMPAT_FIXTURE=fixture))
             if server.poll() is not None:
                 raise RuntimeError("Firestore emulator exited during the test")
         except Exception:

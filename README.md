@@ -151,8 +151,21 @@ static string Describe(Exception error) => error switch
     error => Console.WriteLine(Describe(error)));
 ```
 
-When Firestore refuses to listen at all, `Listen` throws `InvalidOperationException`, with the native exception as its
-`InnerException`.
+A temporary network interruption can leave a listener active. Keep its registration while the SDK reconnects.
+Enable metadata changes to observe a cached snapshot becoming server-confirmed even when no fields change.
+
+After `onError`, dispose the old handle. If access was denied, wait until the account or permissions change,
+then call `Listen` again to obtain a new handle. The failed registration will stay silent after access returns.
+Avoid retrying an unchanged denied request in a loop. Other registrations can continue independently.
+
+When Firestore refuses to register a query, such as an Android last-N limit without ordering, `Listen` throws
+`InvalidOperationException` synchronously with the native exception as its `InnerException`. Fix the query
+before retrying. There is no handle to dispose or callback to wait for.
+
+Run the error and recovery checks with `python3 scripts/test-compatibility.py android emulator-5554` or
+`python3 scripts/test-compatibility.py ios <simulator-udid>`. Leave loopback port 8181 free. The wrapper
+starts an isolated demo emulator with temporary test rules for one random fixture. These rules model
+access changes without authentication and are unsuitable for deployment.
 
 ## Benchmarks (Android)
 
