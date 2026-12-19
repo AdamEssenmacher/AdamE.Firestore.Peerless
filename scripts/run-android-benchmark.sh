@@ -32,15 +32,16 @@ case "$mode" in
   *) echo "Unknown mode '$mode': the second argument is peered, peerless-direct or peerless-bytes (extra am start args follow it)." >&2; exit 1 ;;
 esac
 shift 2 || shift $# || true
-port="${FIRESTORE_PORT:-8181}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source-path=SCRIPTDIR source=lib/benchmark-checks.sh
+source "$root/scripts/lib/benchmark-checks.sh"
+check_workload_launch android "$@"
+port="${FIRESTORE_PORT:-8181}"
 project="$root/benchmarks/AdamE.Firestore.Peerless.Benchmarks.Android"
 package="com.adame.firestore.peerless.benchmarks"
 files="/sdcard/Android/data/$package/files"
 launch_id="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 out="${RESULTS_DIR:-$root/results/android}/$(date +%Y%m%d-%H%M%S)-$launch_id-$mode${RUN_LABEL:+-$RUN_LABEL}"
-# shellcheck source-path=SCRIPTDIR source=lib/benchmark-checks.sh
-source "$root/scripts/lib/benchmark-checks.sh"
 # shellcheck source-path=SCRIPTDIR source=lib/logcat-buffers.sh
 source "$root/scripts/lib/logcat-buffers.sh"
 

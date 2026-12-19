@@ -34,6 +34,9 @@ build settings. Simulator smoke runs do not qualify a release or substitute for 
 | matrix | Five cache/server cycles each at 10, 100, 500 and 1,000 documents. Thirty seconds each at 1, 5 and 10 writes/s for all four sizes plus a single 512 KiB text payload and ten 64 KiB blobs |
 | soak | At least 3,600 seconds, 18,000 writes targeting 5/s across a 100-document query and a concurrent limit-five query. Replace the latter every 300 writes, 59 times |
 
+The limited secondary query requests metadata changes. Each attachment waits for a server-confirmed snapshot
+at the current version before the writer continues, even if the cache already contains the right documents.
+
 ## How to read the artifacts
 
 The launcher creates one directory per run in `results/workloads/<platform>` or under `RESULTS_DIR`.

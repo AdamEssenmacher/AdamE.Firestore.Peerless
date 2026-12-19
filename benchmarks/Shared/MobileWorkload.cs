@@ -70,7 +70,7 @@ internal sealed partial class BenchmarkRunner
             async Task<WorkloadListener> SubscribeSecondary(int version)
             {
                 var listener = new WorkloadListener(this, plan, starts, 5, true);
-                listener.Registration = SubscribeLoad(collection, true, false, listener.Capture);
+                listener.Registration = SubscribeLoad(collection, limited: true, metadata: true, listener.Capture);
                 try
                 {
                     await listener.Initial(version);
@@ -194,9 +194,9 @@ internal sealed partial class BenchmarkRunner
             {
                 timeout.Token.ThrowIfCancellationRequested();
                 var item = await events.Reader.ReadAsync(timeout.Token);
-                // A replacement with default metadata delivery may only receive a cache
-                // snapshot until data changes. It must already contain the latest version.
-                if (item.Metric.FromCache && (!secondary || item.Version != version || item.Metric.Documents != count))
+                // A replacement can immediately replay the right version from the cache.
+                // Wait for the limited target's server confirmation before releasing writes.
+                if (item.Metric.FromCache)
                     continue;
                 if (item.Version != version || item.Metric.Documents != count)
                     throw new BenchmarkCheckException($"Initial snapshot expected {count} documents at v{version}.");

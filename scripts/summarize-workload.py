@@ -98,8 +98,7 @@ def summarize(directory, profile, mode):
             kind = row["kind"]
             require(row["main_thread"] == "1", f"{key} unexpected callback thread")
             require(int(row["documents"]) == (5 if kind in ("attach", "secondary") else size), f"{key} document count")
-            if kind != "attach":
-                require(row["from_cache"] == ("1" if kind == "cache" else "0"), f"{key} cache transition")
+            require(row["from_cache"] == ("1" if kind == "cache" else "0"), f"{key} cache transition")
             if direct:
                 require(nonnegative(row["frame_bytes"]) > 0, f"{key} empty frame")
             grouped[kind].append(row)
@@ -122,14 +121,16 @@ def summarize(directory, profile, mode):
             require(points[1][0] == "active" and points[-2][0] == "end" and
                     all(p[2] == active for p in points[1:-1]), f"{key} active listeners")
             require(sum(p[0] == "replace" for p in points) == replacements, f"{key} replacements")
+            require(sum(p[0] == "sample" for p in points) == seconds // 10, f"{key} resource series")
             if replacements:
                 stride = count // (replacements + 1)
                 require([int(r["seq"]) for r in grouped["attach"]] == list(range(1, last, stride)),
                         f"{key} secondary registration")
                 secondary = [int(r["seq"]) for r in grouped["secondary"]]
-                require(secondary == sorted(set(secondary)) and set(range(1 + stride, last + 1, stride)) <= set(secondary),
+                require(secondary and secondary[0] >= 2 and secondary[-1] == last and
+                        secondary == sorted(set(secondary)) and
+                        set(range(1 + stride, last + 1, stride)) <= set(secondary),
                         f"{key} secondary convergence")
-                require(sum(p[0] == "sample" for p in points) == seconds // 10, f"{key} resource series")
             else:
                 require(not grouped["attach"] and not grouped["secondary"], f"{key} unexpected secondary")
             if profile == "soak":

@@ -1,6 +1,7 @@
 """Offline report and launcher checks. No Firebase, devices or mobile workloads."""
 import csv
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -76,6 +77,7 @@ class Workloads(unittest.TestCase):
             ("run.txt", "soak-5,10,30,6,31,2", "soak-5,10,30,6,31,0"),
             ("samples.csv", "31,update", "30,update"),
             ("samples.csv", "31,secondary", "30,secondary"),
+            ("samples.csv", "attach,1,0", "attach,1,1"),
             ("samples.csv", "confirm,1,0", "confirm,1,1"),
             ("samples.csv", "2000,1024", "2000,0"),
             ("samples.csv", "1024,4.1", "1024,nan"),
@@ -88,6 +90,41 @@ class Workloads(unittest.TestCase):
                 path.write_text(path.read_text().replace(before, after))
                 with self.assertRaises(ValueError):
                     report.summarize(self.out, "smoke", "peerless")
+
+    def test_matrix_requires_every_resource_sample(self):
+        self.fixture("matrix")
+        path = self.out / "peerless-run.txt"
+        lines = path.read_text().splitlines()
+        lines.remove(next(line for line in lines if ",sample," in line))
+        path.write_text("\n".join(lines))
+        with self.assertRaisesRegex(ValueError, "resource series"):
+            report.summarize(self.out, "matrix", "peerless")
+
+    def test_secondary_cannot_precede_writes_or_exceed_final_version(self):
+        for version in (1, 999):
+            with self.subTest(version=version):
+                self.fixture()
+                path = self.out / "peerless-samples.csv"
+                lines = path.read_text().splitlines()
+                first = next(i for i, line in enumerate(lines) if ",secondary," in line)
+                row = lines[first].split(",")
+                row[2] = str(version)
+                lines.insert(first if version == 1 else len(lines), ",".join(row))
+                path.write_text("\n".join(lines))
+                with self.assertRaisesRegex(ValueError, "secondary convergence"):
+                    report.summarize(self.out, "smoke", "peerless")
+
+    def test_launchers_reject_direct_or_mismatched_workload_arguments(self):
+        for platform in ("android", "ios", "ios-device"):
+            runner = SCRIPTS / f"run-{platform}-benchmark.sh"
+            args = ["--es", "workload", "smoke"] if platform == "android" else ["-workload", "smoke"]
+            for profile, extras in [("", args), ("matrix", args), ("smoke", []), ("smoke", args * 2)]:
+                with self.subTest(platform=platform, profile=profile, extras=extras):
+                    result = subprocess.run([runner, "unused", "peered", *extras],
+                                            env=dict(os.environ, PEERLESS_WORKLOAD=profile),
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("run-workload.sh", result.stderr)
 
     def test_invalid_profile_rejected_before_any_device_operation(self):
         result = subprocess.run([SCRIPTS / "run-workload.sh", "android", "unused", "typo"], capture_output=True)
