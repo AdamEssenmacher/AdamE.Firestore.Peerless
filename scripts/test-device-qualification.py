@@ -111,8 +111,25 @@ class PhysicalQualification(unittest.TestCase):
                 for private in ("private", "192.168", "127.0.0.1", "8282", "a"*32):
                     self.assertNotIn(private, json.dumps(result))
 
+    def test_schedule_swap_preserving_totals_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root, "android")
+            file = next(root.glob("stress/*/*-run.txt"))
+            lines = file.read_text().replace("cycle=1 timing=Concurrent", "cycle=1 timing=Inside")
+            file.write_text(lines.replace("cycle=8 timing=Inside", "cycle=8 timing=Concurrent"))
+            with self.assertRaisesRegex(AssertionError, "four-cycle group"):
+                report(root)
+
     def test_fail_closed(self):
         for pattern, old, new in [
+            ("stress/*/*-run.txt", "verify: read back as written (test)", "verify: DIFFERENT"),
+            ("lifecycle/*/*-run.txt", "verify: read back as written (test)", ""),
+            ("stress/*/*-run.txt", "verify: read back as written (test)", "verify: read back as written (test)\nverify: DIFFERENT"),
+            ("stress/*/*-run.txt", "gc=True", "gc=False"),
+            ("stress/*/*-run.txt", "gc=True ticks=1\n", "gc=False ticks=1\n"),
+            ("stress/*/*-settled.csv", "stress,1000,", "stress,12,"),
+            ("lifecycle/*/*-settled.csv", "lifecycle,1,", "lifecycle,3,"),
             ("stress/*/*-run.txt", "simulator=False", "simulator=True"),
             ("stress/*/*-run.txt", "nativeAot: True", "nativeAot: False"),
             ("stress/*/*-run.txt", "cycle=700 ", "cycle=699 "),
@@ -129,6 +146,7 @@ class PhysicalQualification(unittest.TestCase):
                 root = Path(directory)
                 fixture(root, "iphone")
                 file = next(root.glob(pattern))
+                self.assertIn(old, file.read_text())
                 file.write_text(file.read_text().replace(old, new))
                 with self.assertRaises((RuntimeError, AssertionError)):
                     report(root)

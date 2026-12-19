@@ -21,12 +21,20 @@ def one(lines, name):
 
 def stress(lines, seed):
     cases = Counter()
+    group = set()
     points = []
     for line in lines:
         if line.startswith("stress: begin"):
             match = re.fullmatch(r"stress: begin seed=(\d+) cycle=(\d+) timing=(\w+) gc=(True|False) ticks=\d+", line)
             require(match and int(match[1]) == seed and int(match[2]) == sum(cases.values()) + 1,
                     "Wrong stress seed or cycle order.")
+            cycle = int(match[2])
+            require(cycle != 1 or match[4] == "True", "First stress cycle must force GC.")
+            group.add(match[3])
+            if cycle % 4 == 0:
+                require(group == {"Inside", "Concurrent", "BeforeFirst", "MidCallback"},
+                        "Each four-cycle group must cover all disposal schedules.")
+                group.clear()
             cases[match[3]] += 1
         if line.startswith("stress: settled"):
             count = 100 * len(points)
@@ -120,6 +128,8 @@ def report(folder):
                 and one(lines, "disposeRace").startswith("ok (")
                 and one(lines, "verify" if android else "verifyPeerless").startswith("identical ("),
                 "Rejected build, endpoint, outcome or verification.")
+        if not android:
+            require(one(lines, "verify").startswith("read back as written ("), "Failed iPhone read-back.")
         runtime = one(lines, "runtime")
         require(re.fullmatch(r"\.NET 11\.\d+\.\d+", runtime) and result.get("runtime", runtime) == runtime,
                 "Inconsistent or unsupported runtime.")
@@ -142,7 +152,9 @@ def report(folder):
             points = [result[phase]]
             names = ["after"]
         require([row["point"] for row in rows] == names, "Missing settle measurements.")
+        expected_size = "1000" if phase == "stress" else "1"
         for row, point in zip(rows, points):
+            require(row["size"] == expected_size, "Incorrect settled workload size.")
             for key in (("gref", "wgref", "surfaced_peers") if android else ("peers", "peers_alive")):
                 require(row[key].isdigit(), "Invalid resource reading.")
                 point[key] = int(row[key])
