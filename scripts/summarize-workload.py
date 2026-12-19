@@ -91,7 +91,8 @@ def summarize(directory, profile, mode):
         require(points[0][0] == "before" and points[-1][0] == "settled" and
                 points[0][2] == points[-1][2] == 0, f"{key} missing before/settled resources")
         # Time, active counts, heap, cumulative allocation, native, GC0/1/2, pause ms and peers.
-        require(all(b[1] >= a[1] and b[4] >= a[4] for a, b in zip(points, points[1:])), f"{key} counter regression")
+        for a, b in zip(points, points[1:]):
+            require(all(b[i] >= a[i] for i in (1, 4, 6, 7, 8, 9)), f"{key} counter regression at {b[0]}")
         require(case[0]["kind"] == "initial" and int(case[0]["seq"]) == 1, f"{key} initial")
         grouped = defaultdict(list)
         for row in case:

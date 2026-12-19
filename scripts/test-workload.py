@@ -91,6 +91,19 @@ class Workloads(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     report.summarize(self.out, "smoke", "peerless")
 
+    def test_each_gc_counter_and_pause_time_must_be_monotonic(self):
+        self.fixture()
+        path = self.out / "peerless-run.txt"
+        original = path.read_text()
+        active = next(line for line in original.splitlines() if "normal-5,10,active," in line)
+        for column, metric in enumerate(("gen0", "gen1", "gen2", "pause_ms"), start=8):
+            with self.subTest(metric=metric):
+                fields = active.split(",")
+                fields[column] = "0.125" if metric == "pause_ms" else "1"
+                path.write_text(original.replace(active, ",".join(fields)))
+                with self.assertRaisesRegex(ValueError, "counter regression at end"):
+                    report.summarize(self.out, "smoke", "peerless")
+
     def test_matrix_requires_every_resource_sample(self):
         self.fixture("matrix")
         path = self.out / "peerless-run.txt"
