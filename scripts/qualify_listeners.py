@@ -135,6 +135,19 @@ def run_suite(args):
     return report(folder)
 
 
+def save_report(destination, content):
+    # Same-directory replacement keeps the last validated report intact on failure.
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=destination.parent, delete=False) as temporary:
+            temporary.write(content)
+        os.replace(temporary.name, destination)
+    except OSError:
+        if temporary is not None:
+            Path(temporary.name).unlink(missing_ok=True)
+        raise AssertionError("Could not save report. Check the output directory and permissions.") from None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(required=True, dest="mode")
@@ -146,14 +159,21 @@ def main():
             command.add_argument("--confirm-test-device", action="store_true",
                                  help="Install benchmark, reset demo data and exercise this dedicated phone")
             command.add_argument("--seed", type=int, default=7501)
-    modes.add_parser("report").add_argument("directory", type=Path)
+    replay = modes.add_parser("report")
+    replay.add_argument("directory", type=Path)
+    for command in (modes.choices["run"], replay):
+        command.add_argument("--output", type=Path, help="Atomically replace the JSON report after validation")
     args = parser.parse_args()
     if args.mode == "preflight":
         preflight(args.platform, args.target)
         print("Preflight passed. No benchmark launched.")
         return
     result = run_suite(args) if args.mode == "run" else report(args.directory)
-    print(json.dumps(result, indent=2, sort_keys=True))
+    content = json.dumps(result, indent=2, sort_keys=True) + "\n"
+    if args.output:
+        save_report(args.output, content)
+    else:
+        sys.stdout.write(content)
 
 
 if __name__ == "__main__":

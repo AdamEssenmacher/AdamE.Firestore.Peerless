@@ -3,6 +3,7 @@ import csv
 import json
 import re
 from collections import Counter
+from contextlib import contextmanager
 
 from listener_lifecycle import check_transitions
 
@@ -54,7 +55,10 @@ def stress(lines, seed):
 
 
 def lifecycle(lines, driver):
-    check_transitions(lines, "passed")
+    try:
+        check_transitions(lines, "passed")
+    except RuntimeError:
+        raise AssertionError("Unexpected lifecycle transitions. Check the three Home and reopen pairs.") from None
     markers, deliveries = [], []
     versions = {}
     page = 0
@@ -73,8 +77,10 @@ def lifecycle(lines, driver):
         if marker.startswith("away "):
             page = 0
         if marker.startswith("attached id="):
+            require(re.fullmatch(r"attached id=[0-4]", marker), "Malformed listener attachment.")
             page = int(marker.split("=")[1])
         if marker.startswith("converged "):
+            require(re.fullmatch(r"converged [1-7]", marker), "Malformed convergence marker.")
             version = int(marker.split()[1])
             require(page and versions.get(0) == versions.get(page) == version,
                     "Missing persistent or visible page delivery.")
@@ -92,70 +98,92 @@ def lifecycle(lines, driver):
                 trace=expected, deliveries=deliveries, suspension="not independently confirmed")
 
 
+@contextmanager
+def checking(label):
+    # Artifact contents, paths and exception arguments can contain private identifiers.
+    try:
+        yield
+    except AssertionError as failure:
+        # require() messages contain only fixed labels and check names.
+        raise AssertionError(f"{label}: {failure}") from None
+    except KeyError:
+        raise AssertionError(f"{label}: missing required field or column.") from None
+    except OSError:
+        raise AssertionError(f"{label}: missing or unreadable artifact.") from None
+    except (ValueError, TypeError, AttributeError, IndexError, csv.Error):
+        raise AssertionError(f"{label}: malformed evidence.") from None
+
+
 def report(folder):
-    meta = json.loads((folder / "manifest.json").read_text())
-    platform, commit, seed = meta["platform"], meta["commit"], meta["seed"]
-    model, version = meta["model"], meta["os"]
-    require(platform in ("android", "iphone") and re.fullmatch("[0-9a-f]{40}", commit)
-            and type(seed) is int and 0 <= seed < 10**9 and re.fullmatch(r"\d+(\.\d+){0,2}", version),
-            "Invalid physical run manifest.")
-    android = platform == "android"
-    if android:
-        require(model and "sdk_gphone" not in model.lower() and meta["host"] == "127.0.0.1",
-                "Expected USB Android with a reversed endpoint.")
-    else:
-        require(re.fullmatch(r"iPhone\d+,\d+", model), "Expected physical iPhone.")
+    with checking("Manifest"):
+        meta = json.loads((folder / "manifest.json").read_text())
+        platform, commit, seed = meta["platform"], meta["commit"], meta["seed"]
+        model, version = meta["model"], meta["os"]
+        require(platform in ("android", "iphone") and re.fullmatch("[0-9a-f]{40}", commit)
+                and type(seed) is int and 0 <= seed < 10**9 and re.fullmatch(r"\d+(\.\d+){0,2}", version),
+                "Invalid physical run manifest.")
+        android = platform == "android"
+        if android:
+            require(model and "sdk_gphone" not in model.lower() and meta["host"] == "127.0.0.1",
+                    "Expected USB Android with a reversed endpoint.")
+        else:
+            require(re.fullmatch(r"iPhone\d+,\d+", model), "Expected physical iPhone.")
     result = dict(platform=platform, commit=commit, seed=seed, os_api=version)
     mode = "peerless-direct" if android else "peerless"
     launches = set()
     for phase in ("stress", "lifecycle"):
-        runs = [path for path in (folder / phase).iterdir() if path.is_dir()]
-        require(len(runs) == 1, "Each phase needs exactly one run.")
-        run = runs[0]
-        require(not (run / "pending").exists() and (run / "summary.md").is_file(),
-                "Missing summary or unpromoted artifacts.")
-        host = (run / "host.txt").read_text().splitlines()
-        lines = (run / f"{mode}-run.txt").read_text().splitlines()
-        launch = one(host, "launchId")
-        require(re.fullmatch("[0-9a-f]{32}", launch) and launch not in launches and
-                launch == one(lines, "launchId") and f"-{launch}-{mode}-" in run.name,
-                "Stale, malformed or repeated launch identity.")
-        launches.add(launch)
-        require(one(host, "outcome") == "done" and one(host, "commit") == commit
-                and one(lines, "outcome") == "completed" and one(lines, "nativeAot") == "True"
-                and one(lines, "mode") == mode and one(lines, "project") == "demo-peerless"
-                and one(lines, "emulator") == one(host, "emulator") == f"{meta['host']}:{meta['port']}"
-                and one(lines, "disposeRace").startswith("ok (")
-                and one(lines, "verify" if android else "verifyPeerless").startswith("identical ("),
-                "Rejected build, endpoint, outcome or verification.")
-        if not android:
-            require(one(lines, "verify").startswith("read back as written ("), "Failed iPhone read-back.")
-        runtime = one(lines, "runtime")
-        require(re.fullmatch(r"\.NET 11\.\d+\.\d+", runtime) and result.get("runtime", runtime) == runtime,
-                "Inconsistent or unsupported runtime.")
-        result["runtime"] = runtime
-        device = one(lines, "device")
-        if android:
-            require(device == f"{model} API {version} arm64-v8a", "Android hardware mismatch.")
-        else:
-            require(device == f"iPhone iOS {version} Arm64 simulator=False model=device" and
-                    f"({model}), iOS {version}" in one(host, "device"), "iPhone hardware mismatch.")
-        with (run / f"{mode}-settled.csv").open() as source:
-            rows = [row for row in csv.DictReader(source) if row["phase"] == phase]
-        if phase == "stress":
-            points = stress(lines, seed)
-            result[phase] = dict(checkpoints=points, schedule_counts=dict.fromkeys(
-                ["Inside", "Concurrent", "BeforeFirst", "MidCallback"], 250))
-            names = ["before"] + [f"after-{i}" for i in range(100, 1001, 100)]
-        else:
-            result[phase] = lifecycle(lines, (run / "lifecycle-host.txt").read_text().splitlines())
-            points = [result[phase]]
-            names = ["after"]
-        require([row["point"] for row in rows] == names, "Missing settle measurements.")
-        expected_size = "1000" if phase == "stress" else "1"
-        for row, point in zip(rows, points):
-            require(row["size"] == expected_size, "Incorrect settled workload size.")
-            for key in (("gref", "wgref", "surfaced_peers") if android else ("peers", "peers_alive")):
-                require(row[key].isdigit(), "Invalid resource reading.")
-                point[key] = int(row[key])
+        with checking(phase):
+            runs = [path for path in (folder / phase).iterdir() if path.is_dir()]
+            require(len(runs) == 1, "Each phase needs exactly one run.")
+            run = runs[0]
+            require(not (run / "pending").exists() and (run / "summary.md").is_file(),
+                    "Missing summary or unpromoted artifacts.")
+            host = (run / "host.txt").read_text().splitlines()
+            lines = (run / f"{mode}-run.txt").read_text().splitlines()
+            launch = one(host, "launchId")
+            require(re.fullmatch("[0-9a-f]{32}", launch) and launch not in launches and
+                    launch == one(lines, "launchId") and f"-{launch}-{mode}-" in run.name,
+                    "Stale, malformed or repeated launch identity.")
+            launches.add(launch)
+            require(one(host, "outcome") == "done" and one(host, "commit") == commit
+                    and one(lines, "outcome") == "completed" and one(lines, "nativeAot") == "True"
+                    and one(lines, "mode") == mode and one(lines, "project") == "demo-peerless"
+                    and one(lines, "emulator") == one(host, "emulator") == f"{meta['host']}:{meta['port']}"
+                    and one(lines, "disposeRace").startswith("ok (")
+                    and one(lines, "verify" if android else "verifyPeerless").startswith("identical ("),
+                    "Rejected build, endpoint, outcome or verification.")
+            if not android:
+                require(one(lines, "verify").startswith("read back as written ("), "Failed iPhone read-back.")
+            runtime = one(lines, "runtime")
+            require(re.fullmatch(r"\.NET 11\.\d+\.\d+", runtime) and result.get("runtime", runtime) == runtime,
+                    "Inconsistent or unsupported runtime.")
+            result["runtime"] = runtime
+            device = one(lines, "device")
+            if android:
+                require(device == f"{model} API {version} arm64-v8a", "Android hardware mismatch.")
+            else:
+                require(device == f"iPhone iOS {version} Arm64 simulator=False model=device" and
+                        f"({model}), iOS {version}" in one(host, "device"), "iPhone hardware mismatch.")
+            metrics = ("gref", "wgref", "surfaced_peers") if android else ("peers", "peers_alive")
+            with (run / f"{mode}-settled.csv").open() as source:
+                reader = csv.DictReader(source)
+                for key in ("phase", "size", "point", *metrics):
+                    require(key in (reader.fieldnames or ()), f"Missing settled CSV column {key}.")
+                rows = [row for row in reader if row["phase"] == phase]
+            if phase == "stress":
+                points = stress(lines, seed)
+                result[phase] = dict(checkpoints=points, schedule_counts=dict.fromkeys(
+                    ["Inside", "Concurrent", "BeforeFirst", "MidCallback"], 250))
+                names = ["before"] + [f"after-{i}" for i in range(100, 1001, 100)]
+            else:
+                result[phase] = lifecycle(lines, (run / "lifecycle-host.txt").read_text().splitlines())
+                points = [result[phase]]
+                names = ["after"]
+            require([row["point"] for row in rows] == names, "Missing settle measurements.")
+            expected_size = "1000" if phase == "stress" else "1"
+            for row, point in zip(rows, points):
+                require(row["size"] == expected_size, "Incorrect settled workload size.")
+                for key in metrics:
+                    require(row[key] and row[key].isascii() and row[key].isdigit(), f"Invalid resource reading for {key}.")
+                    point[key] = int(row[key])
     return result

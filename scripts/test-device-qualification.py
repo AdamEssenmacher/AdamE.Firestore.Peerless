@@ -1,6 +1,8 @@
 """No mobile tools, credentials or live devices required."""
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -110,6 +112,65 @@ class PhysicalQualification(unittest.TestCase):
                 self.assertEqual(result["lifecycle"]["host_versions"], list(range(2, 8)))
                 for private in ("private", "192.168", "127.0.0.1", "8282", "a"*32):
                     self.assertNotIn(private, json.dumps(result))
+
+    def test_android_evidence_rejections(self):
+        for pattern, old, new, reason in [
+            ("**/*", "127.0.0.1", "192.168.10.44", "Expected USB Android"),
+            ("**/*", "Pixel Test", "sdk_gphone64_arm64", "Expected USB Android"),
+            ("stress/*/*-run.txt", "API 37 arm64-v8a", "API 37 x86_64", "Android hardware mismatch"),
+            ("lifecycle/*/*-run.txt", "verify: identical (test)", "verify: DIFFERENT", "verification"),
+            ("stress/*/*-settled.csv", "50,0,16", "bad,0,16", "Invalid resource reading"),
+            ("stress/*/*-settled.csv", "50,0,16", "50,bad,16", "Invalid resource reading"),
+            ("lifecycle/*/*-settled.csv", "50,0,16", "50,0,bad", "Invalid resource reading"),
+        ]:
+            with self.subTest(new=new), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                fixture(root, "android")
+                # Keep manifest, host and device lines consistent for spoofed models and endpoints.
+                for file in root.glob(pattern):
+                    if file.is_file():
+                        file.write_text(file.read_text().replace(old, new))
+                with self.assertRaisesRegex(AssertionError, reason):
+                    report(root)
+
+    def test_report_cli_errors_are_actionable_and_private(self):
+        for pattern, old, new, reason in [
+            ("lifecycle/*/*-run.txt", "transition 3 foreground", "transition private-id",
+             "lifecycle: Unexpected lifecycle transitions"),
+            ("lifecycle/*/*-run.txt", "attached id=1", "attached id=private-id", "lifecycle: Malformed listener attachment"),
+            ("stress/*/*-settled.csv", "gref,", "private-id,", "stress: Missing settled CSV column gref"),
+            ("manifest.json", "{", "{private-id", "Manifest: malformed evidence"),
+            ("manifest.json", '"seed"', '"private-id"', "Manifest: missing required field or column"),
+        ]:
+            with self.subTest(pattern=pattern), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                fixture(root, "android")
+                file = next(root.glob(pattern))
+                file.write_text(file.read_text().replace(old, new))
+                destination = root / "last.json"
+                destination.write_text("last good report")
+                result = subprocess.run([sys.executable, "-B", runner.__file__, "report", directory,
+                                         "--output", str(destination)], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertNotIn("private", result.stderr)
+                self.assertNotIn(directory, result.stderr)
+                self.assertEqual(destination.read_text(), "last good report")
+
+    def test_output_replaced_only_on_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "last.json"
+            destination.write_text("previous")
+            args = ["qualify_listeners.py", "run", "android", "--output", str(destination)]
+            with patch.object(sys, "argv", args), patch.object(runner, "run_suite", return_value={"seed": 7501}):
+                with patch.object(runner.os, "replace", side_effect=OSError("private path")), \
+                        self.assertRaisesRegex(AssertionError, "Could not save report"):
+                    runner.main()
+                self.assertEqual(destination.read_text(), "previous")
+                self.assertEqual(list(Path(directory).iterdir()), [destination])
+                runner.main()
+                self.assertEqual(json.loads(destination.read_text()), {"seed": 7501})
 
     def test_schedule_swap_preserving_totals_rejected(self):
         with tempfile.TemporaryDirectory() as directory:

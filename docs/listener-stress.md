@@ -23,16 +23,17 @@ outside the checkout for the JSON report.
 ~~~sh
 python3 -B scripts/qualify_listeners.py preflight android --target "$TEST_PHONE_SERIAL"
 python3 -B scripts/qualify_listeners.py run android --target "$TEST_PHONE_SERIAL" \
-  --confirm-test-device --seed 7501 > "$HOME/peerless-android.json"
+  --confirm-test-device --seed 7501 --output "$HOME/peerless-android.json"
 
 # Use the LAN emulator instead of the loopback server for the iPhone.
 python3 -B scripts/qualify_listeners.py preflight iphone --target "$TEST_PHONE_UDID"
 python3 -B scripts/qualify_listeners.py run iphone --target "$TEST_PHONE_UDID" \
-  --confirm-test-device --seed 7501 > "$HOME/peerless-iphone.json"
+  --confirm-test-device --seed 7501 --output "$HOME/peerless-iphone.json"
 ~~~
 
 Each run uses the full stress schedule followed by lifecycle verification. A failed step exits nonzero.
-The runner prints a private temporary directory on stderr. Save that directory somewhere private before
+The `--output` option replaces the previous report only after validation and a successful write.
+Without it, the command prints the JSON to stdout. The runner prints a private temporary directory on stderr. Save that directory somewhere private before
 temporary storage expires if you need to retain the original evidence. It can contain unrelated device
 logs, network details, device identifiers and signing metadata. Only share the sanitized JSON after review.
 
