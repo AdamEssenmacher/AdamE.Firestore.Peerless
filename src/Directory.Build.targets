@@ -1,4 +1,10 @@
 <Project>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'AdamE.Firestore.Peerless' Or
+                        '$(MSBuildProjectName)' == 'AdamE.Firestore.Peerless.Android' Or
+                        '$(MSBuildProjectName)' == 'AdamE.Firestore.Peerless.iOS'">
+    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
+  </ItemGroup>
+
   <!-- Platform listeners use core internals through InternalsVisibleTo. NuGet normally
        treats the referenced project's version as a lower bound during pack. -->
   <Target Name="PinPeerlessCoreDependency" AfterTargets="_GetProjectReferenceVersions">
