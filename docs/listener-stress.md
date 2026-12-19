@@ -12,7 +12,7 @@ iOS and the Firebase emulator hub. It does not verify that a signing key or prof
 Start a dedicated demo Firestore emulator as described below. For iPhone, use the LAN configuration
 on a trusted test network, allow Local Network for Peerless Bench, set CODESIGN_KEY and
 CODESIGN_PROVISION, and set LAN_HOST if the phone reaches this Mac on another interface. Keep the
-phone unlocked and follow the Home and reopen prompts three times. Select a wired, paired iPhone by
+phone unlocked. In the default mode, follow the Home and reopen prompts three times. Select a wired, paired iPhone by
 UDID. For Android connect only one USB phone, approve adb and select its exact serial.
 
 **The run command installs over the benchmark app, clears the demo database twice and controls the
@@ -31,11 +31,18 @@ python3 -B scripts/qualify_listeners.py run iphone --target "$TEST_PHONE_UDID" \
   --confirm-test-device --seed 7501 --output "$HOME/peerless-iphone.json"
 ~~~
 
-Each run uses the full stress schedule followed by lifecycle verification. A failed step exits nonzero.
+After the full stress run, the host validates the launch, all 1,000 cycles and the settled measurements.
+A failed command or invalid evidence stops the run before a second preflight, install or database reset.
+A valid stress run produces a private `stress.json` even if lifecycle verification later fails. The final
+report rechecks both phases together. A failed step exits nonzero.
 The `--output` option replaces the previous report only after validation and a successful write.
-Without it, the command prints the JSON to stdout. The runner prints a private temporary directory on stderr. Save that directory somewhere private before
-temporary storage expires if you need to retain the original evidence. It can contain unrelated device
-logs, network details, device identifiers and signing metadata. Only share the sanitized JSON after review.
+Without it, the command prints the JSON to stdout.
+
+The runner prints the evidence directory on stderr. Each attempt gets a new owner-only directory under
+`~/.peerless/qualification/`. Choose another private parent outside the checkout with `--evidence-root`.
+Both successful and failed attempts stay there until you remove them. Raw logs can contain unrelated
+device logs, network details, identifiers and signing metadata. Keep them out of source control and
+share only the sanitized JSON after review.
 
 ~~~sh
 python3 -B scripts/qualify_listeners.py report "$PRIVATE_EVIDENCE_DIRECTORY"
@@ -46,6 +53,32 @@ physical-device metadata, endpoint, NativeAOT, verification results, 1,000-cycle
 resource readings, six external writes and both listener deliveries for every version. It exports only
 validated fields. These reports assume trusted local artifacts. They do not attest device identity
 cryptographically or establish the duration of OS process suspension.
+
+### Require OS suspension observations
+
+Pass `--require-suspension` to either `run` command above for the additional checks in #76. For iPhone
+also set `DEVELOPMENT_TEAM` to the Apple team ID with a locally installed Xcode-managed wildcard
+development profile for the test phone. The benchmark itself still uses the signing settings above.
+The equivalent option for individual lifecycle runs is `PEERLESS_REQUIRE_SUSPENSION=1`.
+
+* On Android, use a recent test OS with `am freeze`, `am unfreeze` and `dumpsys activity processes`
+  support. After Home, the host requests a non-sticky freeze of the benchmark package only. It checks
+  `isFrozen=true` in the benchmark process record for the original PID before and after the external
+  write, then requests an unfreeze even if the check or write failed. This exercises a directed freeze.
+  The OS can otherwise keep its previous foreground app runnable for the entire test.
+* On iPhone, Xcode installs a separate temporary XCTest runner with a unique bundle ID. It presses Home,
+  waits for `XCUIApplicationStateRunningBackgroundSuspended`, and checks the same state again when
+  the host confirms the write. File markers in the runner's own container coordinate activation with
+  the host. Keep the screen unlocked and let XCTest perform all three rounds. The host disables test
+  diagnostics, requests no screen captures, discards test attachments and removes the runner on exit.
+  If the phone disconnects during cleanup, remove the temporary ListenerProbe-Runner from the phone.
+  A simulator can exercise this flow without signing.
+
+The host transcript must tie all six observations to the correct launch, platform and write order.
+The exported `suspension` field names the method and the versions sampled on both sides. These samples
+do not measure how long the process was suspended or guarantee continuous suspension between them.
+Missing observations fail strict qualification. Default runs and older reports without those observations
+retain the explicit `not independently confirmed` status.
 
 ## Individual stress runs
 
@@ -112,7 +145,7 @@ follow the console prompts to leave and reopen the running app. Keep the screen 
 models page navigation by disposing the visible page listener before leaving and creating a new generation
 on each return. One overlapping listener stays active for all three rounds.
 
-The host waits for the platform background callback, allows six seconds for suspension, then updates
+In the default mode the host waits for the platform background callback, waits six seconds, then updates
 the launch-specific document through the Firestore emulator REST API. A response must confirm the
 written version. After resuming, both listeners must converge before the host sends a second update.
 The app rejects stale generations and checks callback retention after forced collections. Background

@@ -1,9 +1,14 @@
 """Offline tests for the ordering of the launch-specific emulator writes."""
+import os
+from pathlib import Path
+import plistlib
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from listener_lifecycle import check_transitions, coordinate, wait_for_marker
+import listener_probe
+from listener_lifecycle import BUNDLE, check_transitions, coordinate, frozen, wait_for_marker
 
 
 class LifecycleDriver(unittest.TestCase):
@@ -33,6 +38,58 @@ class LifecycleDriver(unittest.TestCase):
         coordinate(markers.append, leave, enter, write, lambda _: None)
         self.assertEqual(writes, list(range(2, 8)))
         self.assertTrue(markers[-1].startswith("passed rounds=3"))
+
+    def test_frozen_must_match_the_current_benchmark_process(self):
+        current = f"  *APP* UID 123 ProcessRecord{{abc 99:{BUNDLE}/u0a123}}\n    isFrozen=true\n"
+        other = current.replace(BUNDLE, BUNDLE + ":worker")
+        self.assertTrue(frozen(current, "99"))
+        self.assertFalse(frozen(current, "9"))
+        self.assertFalse(frozen(other, "99"))
+        self.assertFalse(frozen(current.replace("true", "false") + other, "99"))
+
+    def test_required_observations_bracket_background_writes(self):
+        events = []
+        coordinate(Mock(), Mock(), Mock(), events.append, self.fail,
+                   lambda cycle, edge: events.append((cycle, edge)))
+        self.assertEqual(events, [x for i in range(1, 4) for x in ((i, "before"), 2*i, (i, "after"), 2*i+1)])
+
+    def test_failed_observation_blocks_next_action(self):
+        for edge in ("before", "after"):
+            def observe(cycle, step):
+                if step == edge:
+                    raise TimeoutError(step)
+            writes = []
+            with self.assertRaises(TimeoutError):
+                coordinate(Mock(), Mock(), self.fail, writes.append, self.fail, observe)
+            self.assertEqual(writes, [] if edge == "before" else [2])
+
+    def test_failed_background_write_still_thaws(self):
+        thaw = Mock()
+        with self.assertRaises(TimeoutError):
+            coordinate(Mock(), Mock(), self.fail, Mock(side_effect=TimeoutError), self.fail, Mock(), thaw)
+        thaw.assert_called_once()
+
+    def test_probe_failure_stops_xctest_and_removes_only_its_unique_bundle(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"DEVELOPMENT_TEAM": "test"}), \
+                patch.object(listener_probe.uuid, "uuid4", return_value=Mock(hex="abc")), \
+                patch.object(listener_probe, "wait", side_effect=RuntimeError("probe failed")), \
+                patch.object(subprocess, "run") as run, patch.object(subprocess, "Popen") as start:
+            root = Path(directory)
+            plan = root / "Build/Products/test.xctestrun"
+            plan.parent.mkdir(parents=True)
+            bundle = "com.adame.firestore.peerless.ListenerProbe.abc.xctrunner"
+            target = {"TestHostBundleIdentifier": bundle}
+            plan.write_bytes(plistlib.dumps({"TestConfigurations": [{"TestTargets": [target]}]}))
+            start.return_value.poll.return_value = None
+            with self.assertRaisesRegex(RuntimeError, "probe failed"):
+                listener_probe.observe("iphone", "test", ["benchmark"], root)
+            start.return_value.terminate.assert_called_once()
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_args.args[0], ["xcrun", "devicectl", "device", "uninstall", "app",
+                                                      "--device", "test", bundle])
+            test = plistlib.loads(plan.read_bytes())["TestConfigurations"][0]["TestTargets"][0]
+            self.assertEqual(test["SystemAttachmentLifetime"], "deleteAlways")
+            self.assertEqual(test["PreferredScreenCaptureFormat"], "none")
 
     def test_background_again_before_last_write(self):
         lines = []

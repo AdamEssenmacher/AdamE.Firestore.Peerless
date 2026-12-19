@@ -54,7 +54,7 @@ def stress(lines, seed):
     return points
 
 
-def lifecycle(lines, driver):
+def lifecycle(lines, driver, launch, android, strict):
     try:
         check_transitions(lines, "passed")
     except RuntimeError:
@@ -94,8 +94,20 @@ def lifecycle(lines, driver):
     require(markers == expected, "Incomplete or unexpected lifecycle transitions.")
     writes = [line for line in driver if line.startswith("emulator confirmed")]
     require(writes == [f"emulator confirmed {i}" for i in range(2, 8)], "Missing external writes.")
+    suspension = "not independently confirmed"
+    observed = [line for line in driver if line.startswith(("suspension", "emulator confirmed"))]
+    if strict or observed != writes:
+        method = "freezer" if android else "xctest"
+        expected_events = []
+        for cycle in range(1, 4):
+            expected_events.extend([f"suspension {cycle} before {method} {launch}",
+                                    f"emulator confirmed {2*cycle}",
+                                    f"suspension {cycle} after {method} {launch}",
+                                    f"emulator confirmed {2*cycle+1}"])
+        require(observed == expected_events, "Missing, stale or unordered suspension observations.")
+        suspension = dict(method=method, observed_before_and_after_versions=[2, 4, 6])
     return dict(rounds=3, host_versions=list(range(2, 8)), registered=5, disposed=5, live_targets=0,
-                trace=expected, deliveries=deliveries, suspension="not independently confirmed")
+                trace=expected, deliveries=deliveries, suspension=suspension)
 
 
 @contextmanager
@@ -117,8 +129,15 @@ def checking(label):
 def report(folder):
     with checking("Manifest"):
         meta = json.loads((folder / "manifest.json").read_text())
+    return validate_phases(folder, meta, ("stress", "lifecycle"))
+
+
+def validate_phases(folder, meta, phases):
+    with checking("Manifest"):
         platform, commit, seed = meta["platform"], meta["commit"], meta["seed"]
         model, version = meta["model"], meta["os"]
+        strict = meta.get("require_suspension", False)
+        require(type(strict) is bool, "Invalid suspension requirement.")
         require(platform in ("android", "iphone") and re.fullmatch("[0-9a-f]{40}", commit)
                 and type(seed) is int and 0 <= seed < 10**9 and re.fullmatch(r"\d+(\.\d+){0,2}", version),
                 "Invalid physical run manifest.")
@@ -131,7 +150,7 @@ def report(folder):
     result = dict(platform=platform, commit=commit, seed=seed, os_api=version)
     mode = "peerless-direct" if android else "peerless"
     launches = set()
-    for phase in ("stress", "lifecycle"):
+    for phase in phases:
         with checking(phase):
             runs = [path for path in (folder / phase).iterdir() if path.is_dir()]
             require(len(runs) == 1, "Each phase needs exactly one run.")
@@ -176,7 +195,8 @@ def report(folder):
                     ["Inside", "Concurrent", "BeforeFirst", "MidCallback"], 250))
                 names = ["before"] + [f"after-{i}" for i in range(100, 1001, 100)]
             else:
-                result[phase] = lifecycle(lines, (run / "lifecycle-host.txt").read_text().splitlines())
+                driver = (run / "lifecycle-host.txt").read_text().splitlines()
+                result[phase] = lifecycle(lines, driver, launch, android, strict)
                 points = [result[phase]]
                 names = ["after"]
             require([row["point"] for row in rows] == names, "Missing settle measurements.")
