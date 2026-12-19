@@ -110,7 +110,10 @@ The Android SDK also emits a public `Resource` type. Its generated declarations
 are tracked so a tooling change is visible. The first preview is still unshipped.
 
 1. Build the affected project in Release. PublicApiAnalyzers reports additions
-   (RS0016), missing declarations (RS0017) and annotation drift (RS0036).
+   (RS0016) and removals (RS0017). Changing an existing annotation, such as
+   `FirestoreDocument.Path` from `string` to `string?`, can trigger both diagnostics
+   because the new signature replaces the old one. RS0036 asks you to add
+   missing nullability annotations to a baseline declaration.
    Each library treats warnings as errors. CI runs these checks during its
    existing builds and runs `python3 scripts/test-public-api.py` to prove a
    temporary rename fails with both addition and removal diagnostics.
