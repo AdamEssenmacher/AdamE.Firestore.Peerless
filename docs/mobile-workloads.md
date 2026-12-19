@@ -72,6 +72,11 @@ The normal runner validates the emulator, launch ID, verification and NativeAOT 
   estimated missed intervals and maximum gap ms. The report checks expected cases, metadata transitions, final
   versions, duration, replacements and settle points. Any unexpected error or nonconvergence fails the run.
 
+## Exploratory measurements
+
+See the [virtual matrix results](../results/mobile-workloads/20261219-virtual/README.md) for the full Peerless summaries,
+diagnostics from the incomplete ordinary binding controls and guidance on choosing an initial query size.
+
 ## Release evidence still needed
 
 For #65, #85 and #86 retain same-candidate physical runs and investigate missing deliveries or monotonic growth

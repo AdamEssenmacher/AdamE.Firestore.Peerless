@@ -60,3 +60,25 @@ internal sealed class DisplayIntervals
         period = expectedPeriod;
     }
 }
+
+// An overloaded UI queue can time out during cleanup after a listener misses its deadline.
+// Stop the sources of new UI work first, attempt every release and preserve the original failure.
+internal static class WorkloadCleanup
+{
+    public static async Task ReleaseAsync(Exception? failure, IDisposable? secondary, IDisposable primary, Func<Task> stopDisplay)
+    {
+        List<Exception>? cleanup = null;
+        try { secondary?.Dispose(); }
+        catch (Exception error) { (cleanup ??= []).Add(error); }
+        try { primary.Dispose(); }
+        catch (Exception error) { (cleanup ??= []).Add(error); }
+        try { await stopDisplay(); }
+        catch (Exception error) { (cleanup ??= []).Add(error); }
+
+        if (cleanup is null)
+            return;
+        if (failure is not null)
+            cleanup.Insert(0, failure);
+        throw new AggregateException("Workload cleanup failed.", cleanup);
+    }
+}
