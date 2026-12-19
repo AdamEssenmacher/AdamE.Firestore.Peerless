@@ -2,7 +2,8 @@
 
 Run the same NativeAOT benchmark apps, emulator checks and verification steps as the baseline benchmarks.
 Use dedicated targets. Each launch clears the configured Firestore emulator database and reinstalls the benchmark.
-The Android launcher clears logcat. Leave the app in the foreground with its screen awake and record thermal state,
+Workloads poll app-owned results and leave Android logcat buffers and hidden API policy alone. Both apps
+keep the screen awake during workload runs. Leave the app in the foreground and record thermal state,
 power mode, display settings, host load and network conditions alongside each physical run.
 
 ## Commands

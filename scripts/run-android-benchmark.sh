@@ -10,7 +10,7 @@
 #   Add --ez traceRace true for per-listener disposal diagnostics in logcat.txt (can perturb race timing).
 #   ALLOW_DEVICE=1  run against a physical device too: the app then reaches the Firestore emulator through
 #                   `adb reverse` at 127.0.0.1 instead of 10.0.2.2. The script changes a global setting (restored on
-#                   exit, with the port forward) and clears logcat; without it, non-emulator serials are refused
+#                   exit, with the port forward) and clears logcat except during workload runs; without it, non-emulator serials are refused
 #   FIREBASE_HUB_PORT  the emulator hub's port (default 4501), used to check FIRESTORE_PORT is really Firestore's
 #   FIRESTORE_PORT  the Firestore emulator's host port (default 8181, as in firebase.json); the app reaches it at
 #                   10.0.2.2:<port> from an emulator, or at 127.0.0.1:<port> through `adb reverse` from a device
@@ -58,7 +58,7 @@ if is_emulator; then
   app_host="10.0.2.2" # the emulator's alias for the host's loopback
 else
   if [ "${ALLOW_DEVICE:-0}" != "1" ]; then
-    echo "$serial is not an emulator. This script sets hidden_api_policy and clears logcat; set ALLOW_DEVICE=1 to run it on a device anyway." >&2
+    echo "$serial is not an emulator. Baseline runs set hidden_api_policy and clear logcat; set ALLOW_DEVICE=1 to run it on a device anyway." >&2
     exit 1
   fi
   app_host="127.0.0.1" # a device reaches the host's Firestore emulator through `adb reverse` (set up below)
@@ -66,7 +66,11 @@ fi
 
 # Everything this script changes on the device is undone when it exits, however it exits: the hidden-API setting,
 # the logcat buffer size and a port forward it added. (Clearing logcat, done below, can't be undone.)
-previous_policy="$(adb -s "$serial" shell settings get global hidden_api_policy | tr -d '\r')"
+# Workloads use the app's flushed result file, never global device logs or ART dump diagnostics.
+workload="${PEERLESS_WORKLOAD:-}"
+if [ -z "$workload" ]; then
+  previous_policy="$(adb -s "$serial" shell settings get global hidden_api_policy | tr -d '\r')"
+fi
 # The main, system and crash buffers (the ones logcat.txt's entries come from; `logcat -d` may also read the kernel
 # buffer, which is left alone) are each checked, enlarged to 16M and restored on their own, since their sizes can
 # differ (scripts/lib/logcat-buffers.sh reads the sizes). A buffer already 16M or bigger is left as it is. A smaller one
@@ -80,8 +84,11 @@ log_restore=() # the size to restore each buffer to ("" if it can't be restored)
 log_enlarge=() # whether to enlarge each buffer: decided once here, used by the warning and the resize below
 log_big=()     # whether the buffer is already at least 16M
 log_resized=()
-log_props="$(adb -s "$serial" shell getprop 2>/dev/null | tr -d '\r' || true)"
+if [ -z "$workload" ]; then
+  log_props="$(adb -s "$serial" shell getprop 2>/dev/null | tr -d '\r' || true)"
+fi
 for buffer in "${log_buffers[@]}"; do
+  if [ -n "$workload" ]; then break; fi
   printed="$(adb -s "$serial" logcat -g -b "$buffer" 2>/dev/null | log_printed_size || true)"
   exact="$(log_exact_size "$printed" "$log_props" "$buffer" || true)"
   printed_bytes="$(log_size_bytes "$printed" || true)"
@@ -105,13 +112,14 @@ for buffer in "${log_buffers[@]}"; do
 done
 reversed=0
 cleanup() {
+  if [ "$reversed" = "1" ]; then
+    adb -s "$serial" reverse --remove "tcp:$port" >/dev/null 2>&1 || true
+  fi
+  if [ -n "$workload" ]; then return; fi
   if [ "$previous_policy" = "null" ] || [ -z "$previous_policy" ]; then
     adb -s "$serial" shell settings delete global hidden_api_policy >/dev/null 2>&1 || true
   else
     adb -s "$serial" shell settings put global hidden_api_policy "$previous_policy" >/dev/null 2>&1 || true
-  fi
-  if [ "$reversed" = "1" ]; then
-    adb -s "$serial" reverse --remove "tcp:$port" >/dev/null 2>&1 || true
   fi
   for i in "${!log_buffers[@]}"; do
     if [ "${log_resized[$i]}" = "1" ] && [ -n "${log_restore[$i]}" ]; then
@@ -139,19 +147,27 @@ curl -fsS -X DELETE "http://127.0.0.1:$port/emulator/v1/projects/demo-peerless/d
 # The app reads ART's JNI reference tables through a hidden API (dalvik.system.VMDebug). API 36 Google APIs images
 # allow it already; this keeps it working on stricter images. It changes the emulator's (or device's) settings, not
 # the host's, and is restored on exit.
-adb -s "$serial" shell settings put global hidden_api_policy 1
-[ "$(adb -s "$serial" shell settings get global hidden_api_policy | tr -d '\r')" = "1" ] \
-  || { echo "Could not set hidden_api_policy on $serial; ART reference-table dumps will be missing." >&2; }
+if [ -z "$workload" ]; then
+  adb -s "$serial" shell settings put global hidden_api_policy 1
+  [ "$(adb -s "$serial" shell settings get global hidden_api_policy | tr -d '\r')" = "1" ] \
+    || { echo "Could not set hidden_api_policy on $serial; ART reference-table dumps will be missing." >&2; }
+fi
 if [ "$app_host" = "127.0.0.1" ]; then
   # Any forward that already exists for this device port, whatever it points at, stays as it is and isn't removed
   # afterwards either. (A here-string, not a pipe: grep -q closing early would fail the pipe under pipefail.)
-  if ! awk -v device="tcp:$port" '$2 == device { found = 1 } END { exit !found }' <<<"$(adb -s "$serial" reverse --list)"; then
+  forwards="$(adb -s "$serial" reverse --list)"
+  if [ -n "$workload" ] && awk -v device="tcp:$port" '$2 == device { found = 1 } END { exit !found }' <<<"$forwards"; then
+    echo "Workloads require an unused reverse port. Choose another FIRESTORE_PORT." >&2
+    exit 1
+  fi
+  if ! awk -v device="tcp:$port" '$2 == device { found = 1 } END { exit !found }' <<<"$forwards"; then
     adb -s "$serial" reverse "tcp:$port" "tcp:$port" >/dev/null
     reversed=1
   fi
 fi
 # ART's reference-table dumps are long: a bigger ring buffer keeps them from being overwritten before they're pulled.
 for i in "${!log_buffers[@]}"; do
+  if [ -n "$workload" ]; then break; fi
   if [ "${log_enlarge[$i]}" != "1" ]; then continue; fi
   if adb -s "$serial" logcat -b "${log_buffers[$i]}" -G 16M; then
     log_resized[$i]=1
@@ -162,13 +178,13 @@ done
 # Only main is tracked: it holds the ART dumps and monodroid-gc lines, so their counts from logcat.txt may be too low.
 # log_buffers[0] is main; it is under 16M both when it was skipped above and when its -G failed.
 main_not_enlarged=0
-if [ "${log_resized[0]}" != "1" ] && [ "${log_big[0]}" != "1" ]; then main_not_enlarged=1; fi
+if [ -z "$workload" ] && [ "${log_resized[0]}" != "1" ] && [ "${log_big[0]}" != "1" ]; then main_not_enlarged=1; fi
 # A fresh process for every run: the app starts one run per process (MainActivity's static task), and `install -r` of an
 # unchanged APK doesn't always stop it, so a process left from an earlier run would ignore this launch, or read an
 # older intent, and its late lines would end this run's wait.
 adb -s "$serial" shell am force-stop "$package"
 for ((i = 0; i < 20; i++)); do adb -s "$serial" shell pidof "$package" >/dev/null || break; sleep 0.5; done
-adb -s "$serial" logcat -c
+if [ -z "$workload" ]; then adb -s "$serial" logcat -c; fi
 activity="$(adb -s "$serial" shell cmd package resolve-activity --brief "$package" | tail -1 | tr -d '\r')"
 load_before="$(uptime)"
 # --activity-clear-task: Android may relaunch the app by itself right after the force-stop above (SystemUI did, on a
@@ -196,7 +212,7 @@ if ! adb -s "$serial" shell am start -W --activity-clear-task -n "$activity" --e
   || grep -Eq '^(Error(:| type )|Warning: Activity not started)' "$out/launch.txt"; then
   cat "$out/launch.txt" >&2
   echo "outcome: launch-failed" >> "$out/host.txt"
-  adb -s "$serial" logcat -d > "$out/logcat.txt" || true
+  if [ -z "$workload" ]; then adb -s "$serial" logcat -d > "$out/logcat.txt" || true; fi
   exit 1
 fi
 cat "$out/launch.txt"
@@ -214,9 +230,16 @@ if [ "${PEERLESS_LIFECYCLE:-0}" = 1 ]; then
   fi
 fi
 while ((SECONDS < deadline)); do
-  done_line="$(adb -s "$serial" logcat -d -s PeerlessBench | grep -m1 -o "PEERLESS_DONE [a-z]*" || true)"
-  if [ "$done_line" = "PEERLESS_DONE completed" ]; then outcome="done"; break; fi
-  if [ -n "$done_line" ]; then outcome="failed (${done_line#PEERLESS_DONE })"; break; fi
+  if [ -n "$workload" ]; then
+    # The run file is removed before launch and checked against launch_id after pulling.
+    result="$(adb -s "$serial" shell tail -n 3 "$files/$mode-run.txt" 2>/dev/null | tr -d '\r' || true)"
+    if grep -qx 'outcome: completed' <<<"$result"; then outcome="done"; break; fi
+    if grep -qx 'outcome: failed' <<<"$result"; then outcome="failed"; break; fi
+  else
+    done_line="$(adb -s "$serial" logcat -d -s PeerlessBench | grep -m1 -o "PEERLESS_DONE [a-z]*" || true)"
+    if [ "$done_line" = "PEERLESS_DONE completed" ]; then outcome="done"; break; fi
+    if [ -n "$done_line" ]; then outcome="failed (${done_line#PEERLESS_DONE })"; break; fi
+  fi
   if ! adb -s "$serial" shell pidof "$package" >/dev/null; then outcome="process-died"; break; fi
   sleep 5
 done
@@ -228,7 +251,7 @@ for name in "$mode-samples.csv" "$mode-settled.csv" "$mode-run.txt"; do
     pull_failed=1
   fi
 done
-adb -s "$serial" logcat -d > "$out/logcat.txt"
+if [ -z "$workload" ]; then adb -s "$serial" logcat -d > "$out/logcat.txt"; fi
 {
   echo "outcome: $outcome"; echo "build args: ${BUILD_ARGS:-none}"; echo "host load before: $load_before"; echo "host load after: $(uptime)"
   if [ "$main_not_enlarged" = "1" ]; then echo "logcat may be incomplete (the main buffer was not enlarged)"; fi

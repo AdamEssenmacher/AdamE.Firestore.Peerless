@@ -176,6 +176,7 @@ case "$cmd" in
     fi ;;
   shell)
     case "$*" in
+      "tail -n 3 "*-run.txt) echo "outcome: completed" ;;
       getprop) cat "$state/props" 2>/dev/null || true ;;
       "getprop ro.boot.qemu"|"getprop ro.kernel.qemu") echo "${FAKE_QEMU:-}" ;;
       "settings get global hidden_api_policy") cat "$state/policy" ;;
@@ -216,6 +217,7 @@ scenario() {
   shift 6
   local status=0
   local -a launch=("$root/scripts/run-android-benchmark.sh" "$serial" peerless-direct)
+  if [ "$name" = workload ]; then launch+=(--es workload smoke); fi
   if [ "$name" = extras ]; then launch+=(--es sizes 10 --es label "two words"); fi
   env PATH="$bin:$PATH" FAKE_STATE="$state" FAKE_RUN="$sample_run" RESULTS_DIR="$state/results" "$@" \
     "${launch[@]}" > "$state/stdout" 2> "$state/stderr" || status=$?
@@ -226,7 +228,9 @@ scenario() {
     [ -f "$(echo "$state"/results/*/summary.md)" ] || fail "$name: no summary.md"
   else
     [ ! -f "$(echo "$state"/results/*/summary.md)" ] || fail "$name: summarized rejected run"
-    [ -s "$(echo "$state"/results/*/logcat.txt)" ] || fail "$name: missing failure log"
+    if [ "$name" != workload ]; then
+      [ -s "$(echo "$state"/results/*/logcat.txt)" ] || fail "$name: missing failure log"
+    fi
   fi
   expect "$name: hidden_api_policy restored" 0 "$(cat "$state/policy")"
 }
@@ -309,6 +313,15 @@ contains "device: launched at the reversed address" "--es host 127.0.0.1 --ei po
 contains "device: launch clears the task" "am start -W --activity-clear-task" "$calls"
 contains "device: port forward removed" "reverse --remove tcp:8181" "$calls"
 lacks "device: logcat complete" "logcat may be incomplete" "$host"
+
+# A workload polls app-owned files without touching logcat or global settings.
+# The baseline fixture deliberately lacks workloadPassed and must be rejected.
+expected_status=1 scenario workload SERIAL3 262144 262144 262144 "" ALLOW_DEVICE=1 FAKE_QEMU=0 PEERLESS_WORKLOAD=smoke
+contains "workload app file" "shell tail -n 3 " "$calls"
+contains "workload validation" "Missing workload completion for smoke" "$err"
+contains "workload releases port" "reverse --remove tcp:8181" "$calls"
+lacks "workload global settings" "settings " "$calls"
+lacks "workload logcat" "logcat" "$calls"
 
 # A device whose main buffer is 1.5 MiB with nothing to confirm it: main stays as it is, and the run says so.
 scenario device-unknown SERIAL2 1572864 262144 262144 "" ALLOW_DEVICE=1 FAKE_QEMU=0

@@ -6,6 +6,7 @@ namespace AdamE.Firestore.Peerless.Benchmarks;
 public sealed class MainActivity : Activity
 {
     private static Task? run;
+    private static volatile bool keepAwake;
 
     // The run outlives any one Activity (a rotation recreates it), so status goes to whichever view is current and the
     // runner holds the application context, not an Activity.
@@ -21,6 +22,7 @@ public sealed class MainActivity : Activity
         text.SetPadding(48, 96, 48, 48);
         SetContentView(text);
         statusView = ownView = text;
+        text.KeepScreenOn = keepAwake;
 
         StartRun(Intent);
     }
@@ -49,6 +51,8 @@ public sealed class MainActivity : Activity
         }
 
         global::Android.Content.Context context = ApplicationContext ?? this;
+        if (intent.HasExtra("workload"))
+            statusView!.KeepScreenOn = keepAwake = true;
         run = Task.Run(async () =>
         {
             try
@@ -71,6 +75,14 @@ public sealed class MainActivity : Activity
             catch (Exception exception)
             {
                 Log.Error(BenchmarkRunner.Tag, $"PEERLESS_DONE crashed: {exception}");
+            }
+            finally
+            {
+                if (keepAwake)
+                {
+                    keepAwake = false;
+                    _ = MainThread.Post(ShowLastStatus);
+                }
             }
         });
     }
@@ -110,7 +122,10 @@ public sealed class MainActivity : Activity
         public void Run()
         {
             if (statusView is { } view)
+            {
                 view.Text = lastStatus;
+                view.KeepScreenOn = keepAwake;
+            }
         }
     }
 }
