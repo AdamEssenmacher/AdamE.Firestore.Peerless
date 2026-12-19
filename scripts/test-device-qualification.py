@@ -1,0 +1,217 @@
+"""No mobile tools, credentials or live devices required."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
+
+import qualify_listeners as runner
+from listener_evidence import report
+
+
+def fixture(root, platform):
+    android = platform == "android"
+    model, version = ("Pixel Test", "37") if android else ("iPhone12,8", "27.2.1")
+    host = "127.0.0.1" if android else "192.168.10.44"
+    mode = "peerless-direct" if android else "peerless"
+    runtime_device = "Pixel Test API 37 arm64-v8a" if android else "iPhone iOS 27.2.1 Arm64 simulator=False model=device"
+    manifest = dict(platform=platform, seed=7501, host=host, port="8282", model=model, os=version, commit="c"*40)
+    (root / "manifest.json").write_text(json.dumps(manifest))
+    for phase, token in (("stress", "a"*32), ("lifecycle", "b"*32)):
+        folder = root / phase / f"example-{token}-{mode}-{phase}"
+        folder.mkdir(parents=True)
+        (folder / "host.txt").write_text(
+            f"outcome: done\ncommit: {'c'*40}\nemulator: {host}:8282\nlaunchId: {token}\n"
+            f"device: private-name ({model}), iOS {version}\nbuild args: private-key\n")
+        lines = ["outcome: completed", "nativeAot: True", "project: demo-peerless", "runtime: .NET 11.0.0",
+                 f"mode: {mode}", f"launchId: {token}", f"device: {runtime_device}", f"emulator: {host}:8282",
+                 "disposeRace: ok (test)", "verify: identical (test)" if android else "verify: read back as written (test)"]
+        if not android:
+            lines.append("verifyPeerless: identical (test)")
+        csv = ["phase,size,point,gref,wgref,surfaced_peers,peers,peers_alive"]
+        if phase == "stress":
+            for i in range(1001):
+                if i:
+                    case = ("Inside", "Concurrent", "BeforeFirst", "MidCallback")[i % 4]
+                    lines.append(f"stress: begin seed=7501 cycle={i} timing={case} gc=True ticks={i}")
+                if i % 100 == 0:
+                    name = f"after-{i}" if i else "before"
+                    lines.append(f"stress: settled {name} registered={2*i} disposed={2*i} callbacks={4*i} errors=0 liveCallbackTargets=0")
+                    csv.append(f"stress,1000,{name},50,0,16,6,6")
+            lines.append("stress: passed seed=7501 cycles=1000 registered=2000 disposed=2000 callbacks=4000 errors=0")
+        else:
+            lines.extend(["lifecycle: attached id=0", "lifecycle: attached id=1",
+                          "lifecycle: frame id=0 version=1 ticks=1", "lifecycle: frame id=1 version=1 ticks=2",
+                          "lifecycle: converged 1"])
+            for i in range(1, 4):
+                lines.extend([f"lifecycle: away {i}", f"lifecycle: transition {i} background",
+                              f"lifecycle: transition {i} foreground", f"lifecycle: attached id={i+1}"])
+                for version_seen in (2*i, 2*i+1):
+                    lines.extend([f"lifecycle: frame id=0 version={version_seen} ticks=3",
+                                  f"lifecycle: frame id={i+1} version={version_seen} ticks=4",
+                                  f"lifecycle: converged {version_seen}"])
+            lines.extend(["lifecycle: settled liveCallbackTargets=0",
+                          "lifecycle: passed rounds=3 version=7 registrations=5 disposed=5"])
+            csv.append("lifecycle,1,after,50,0,16,6,6")
+            (folder / "lifecycle-host.txt").write_text("\n".join(f"emulator confirmed {i}" for i in range(2, 8)))
+        (folder / "summary.md").write_text("private-name")
+        (folder / f"{mode}-run.txt").write_text("\n".join(lines))
+        (folder / f"{mode}-settled.csv").write_text("\n".join(csv))
+
+
+class PhysicalQualification(unittest.TestCase):
+    def test_usb_android_emulator_rejected(self):
+        with patch.object(runner, "output", return_value="emulator-5554"):
+            with self.assertRaises(AssertionError):
+                runner.android(None)
+
+    def test_usb_iphone_only(self):
+        phone = {"hardwareProperties": {"deviceType": "iPhone", "reality": "simulator", "udid": "ABC",
+                                        "productType": "iPhone12,8"},
+                 "connectionProperties": {"transportType": "wired", "tunnelState": "connected", "pairingState": "paired"},
+                 "deviceProperties": {"developerModeStatus": "enabled", "ddiServicesAvailable": True, "osVersionNumber": "27.2"}}
+        with patch.object(runner, "output", side_effect=lambda *_: json.dumps({"result": {"devices": [phone]}})):
+            with self.assertRaises(AssertionError):
+                runner.iphone(None)
+            phone["hardwareProperties"]["reality"] = "physical"
+            with self.assertRaises(AssertionError):
+                runner.iphone("not-ABC")
+            self.assertEqual(runner.iphone("ABC")[1:], ("iPhone12,8", "27.2"))
+
+    def test_run_requires_explicit_consent_before_any_device_call(self):
+        args = SimpleNamespace(target="selected", confirm_test_device=False)
+        with patch.object(runner, "preflight") as preflight, self.assertRaises(AssertionError):
+            runner.run_suite(args)
+        preflight.assert_not_called()
+
+    def test_failed_stress_cannot_proceed_to_lifecycle_or_publish(self):
+        args = SimpleNamespace(platform="android", target="selected", seed=7501, confirm_test_device=True)
+        with tempfile.TemporaryDirectory() as directory, patch.dict(runner.os.environ, {"BUILD_ARGS": ""}), \
+                patch.object(runner.tempfile, "mkdtemp", return_value=directory), \
+                patch.object(runner, "preflight", return_value=("selected", "Pixel", "37", "127.0.0.1", "8282")), \
+                patch.object(runner, "output", side_effect=["", "c"*40, "c"*40, ""]), \
+                patch.object(runner.subprocess, "Popen") as process, patch("sys.stderr"):
+            child = process.return_value.__enter__.return_value
+            child.stdout = ["private-id\n"]
+            child.wait.return_value = 1
+            with self.assertRaisesRegex(AssertionError, "stress failed"):
+                runner.run_suite(args)
+            process.assert_called_once()
+            self.assertEqual(process.call_args.args[0][1:], ["android", "selected", "full", "7501"])
+            self.assertFalse((Path(directory) / "manifest.json").exists())
+
+    def test_both_reports_are_allowlisted(self):
+        for platform in ("android", "iphone"):
+            with tempfile.TemporaryDirectory() as directory:
+                fixture(Path(directory), platform)
+                result = report(Path(directory))
+                self.assertEqual(len(result["stress"]["checkpoints"]), 11)
+                self.assertEqual(result["lifecycle"]["host_versions"], list(range(2, 8)))
+                for private in ("private", "192.168", "127.0.0.1", "8282", "a"*32):
+                    self.assertNotIn(private, json.dumps(result))
+
+    def test_android_evidence_rejections(self):
+        for pattern, old, new, reason in [
+            ("**/*", "127.0.0.1", "192.168.10.44", "Expected USB Android"),
+            ("**/*", "Pixel Test", "sdk_gphone64_arm64", "Expected USB Android"),
+            ("stress/*/*-run.txt", "API 37 arm64-v8a", "API 37 x86_64", "Android hardware mismatch"),
+            ("lifecycle/*/*-run.txt", "verify: identical (test)", "verify: DIFFERENT", "verification"),
+            ("stress/*/*-settled.csv", "50,0,16", "bad,0,16", "Invalid resource reading"),
+            ("stress/*/*-settled.csv", "50,0,16", "50,bad,16", "Invalid resource reading"),
+            ("lifecycle/*/*-settled.csv", "50,0,16", "50,0,bad", "Invalid resource reading"),
+        ]:
+            with self.subTest(new=new), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                fixture(root, "android")
+                # Keep manifest, host and device lines consistent for spoofed models and endpoints.
+                for file in root.glob(pattern):
+                    if file.is_file():
+                        file.write_text(file.read_text().replace(old, new))
+                with self.assertRaisesRegex(AssertionError, reason):
+                    report(root)
+
+    def test_report_cli_errors_are_actionable_and_private(self):
+        for pattern, old, new, reason in [
+            ("lifecycle/*/*-run.txt", "transition 3 foreground", "transition private-id",
+             "lifecycle: Unexpected lifecycle transitions"),
+            ("lifecycle/*/*-run.txt", "attached id=1", "attached id=private-id", "lifecycle: Malformed listener attachment"),
+            ("stress/*/*-settled.csv", "gref,", "private-id,", "stress: Missing settled CSV column gref"),
+            ("manifest.json", "{", "{private-id", "Manifest: malformed evidence"),
+            ("manifest.json", '"seed"', '"private-id"', "Manifest: missing required field or column"),
+        ]:
+            with self.subTest(pattern=pattern), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                fixture(root, "android")
+                file = next(root.glob(pattern))
+                file.write_text(file.read_text().replace(old, new))
+                destination = root / "last.json"
+                destination.write_text("last good report")
+                result = subprocess.run([sys.executable, "-B", runner.__file__, "report", directory,
+                                         "--output", str(destination)], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertNotIn("private", result.stderr)
+                self.assertNotIn(directory, result.stderr)
+                self.assertEqual(destination.read_text(), "last good report")
+
+    def test_output_replaced_only_on_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "last.json"
+            destination.write_text("previous")
+            args = ["qualify_listeners.py", "run", "android", "--output", str(destination)]
+            with patch.object(sys, "argv", args), patch.object(runner, "run_suite", return_value={"seed": 7501}):
+                with patch.object(runner.os, "replace", side_effect=OSError("private path")), \
+                        self.assertRaisesRegex(AssertionError, "Could not save report"):
+                    runner.main()
+                self.assertEqual(destination.read_text(), "previous")
+                self.assertEqual(list(Path(directory).iterdir()), [destination])
+                runner.main()
+                self.assertEqual(json.loads(destination.read_text()), {"seed": 7501})
+
+    def test_schedule_swap_preserving_totals_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root, "android")
+            file = next(root.glob("stress/*/*-run.txt"))
+            lines = file.read_text().replace("cycle=1 timing=Concurrent", "cycle=1 timing=Inside")
+            file.write_text(lines.replace("cycle=8 timing=Inside", "cycle=8 timing=Concurrent"))
+            with self.assertRaisesRegex(AssertionError, "four-cycle group"):
+                report(root)
+
+    def test_fail_closed(self):
+        for pattern, old, new in [
+            ("stress/*/*-run.txt", "verify: read back as written (test)", "verify: DIFFERENT"),
+            ("lifecycle/*/*-run.txt", "verify: read back as written (test)", ""),
+            ("stress/*/*-run.txt", "verify: read back as written (test)", "verify: read back as written (test)\nverify: DIFFERENT"),
+            ("stress/*/*-run.txt", "gc=True", "gc=False"),
+            ("stress/*/*-run.txt", "gc=True ticks=1\n", "gc=False ticks=1\n"),
+            ("stress/*/*-settled.csv", "stress,1000,", "stress,12,"),
+            ("lifecycle/*/*-settled.csv", "lifecycle,1,", "lifecycle,3,"),
+            ("stress/*/*-run.txt", "simulator=False", "simulator=True"),
+            ("stress/*/*-run.txt", "nativeAot: True", "nativeAot: False"),
+            ("stress/*/*-run.txt", "cycle=700 ", "cycle=699 "),
+            ("stress/*/*-run.txt", "errors=0", "errors=1"),
+            ("stress/*/*-settled.csv", "after-500", "missing"),
+            ("lifecycle/*/host.txt", "b"*32, "a"*32),
+            ("lifecycle/*/host.txt", "c"*40, "d"*40),
+            ("lifecycle/*/*-run.txt", "liveCallbackTargets=0", "liveCallbackTargets=2"),
+            ("lifecycle/*/*-run.txt", "frame id=4 version=7", "frame id=3 version=7"),
+            ("lifecycle/*/*-run.txt", "transition 3 foreground", "transition 3 background"),
+            ("lifecycle/*/lifecycle-host.txt", "confirmed 7", "missing"),
+        ]:
+            with self.subTest(pattern=pattern, old=old), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                fixture(root, "iphone")
+                file = next(root.glob(pattern))
+                self.assertIn(old, file.read_text())
+                file.write_text(file.read_text().replace(old, new))
+                with self.assertRaises((RuntimeError, AssertionError)):
+                    report(root)
+
+
+if __name__ == "__main__":
+    unittest.main()

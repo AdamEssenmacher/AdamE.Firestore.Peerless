@@ -1,5 +1,54 @@
 # Mobile listener stress
 
+## Physical qualification for #75 and #76
+
+[December 18 device results](../results/device-qualification/20261218/README.md) include stress
+checkpoints and lifecycle traces from the Pixel 9 Pro XL and iPhone SE.
+
+Use a clean checkout with .NET 11 and the appropriate mobile workloads. Run on one explicitly selected
+test device at a time. The read-only preflight checks device identity and readiness, signing inputs on
+iOS and the Firebase emulator hub. It does not verify that a signing key or profile can sign the build.
+
+Start a dedicated demo Firestore emulator as described below. For iPhone, use the LAN configuration
+on a trusted test network, allow Local Network for Peerless Bench, set CODESIGN_KEY and
+CODESIGN_PROVISION, and set LAN_HOST if the phone reaches this Mac on another interface. Keep the
+phone unlocked and follow the Home and reopen prompts three times. Select a wired, paired iPhone by
+UDID. For Android connect only one USB phone, approve adb and select its exact serial.
+
+**The run command installs over the benchmark app, clears the demo database twice and controls the
+benchmark foreground state. Android also clears logcat and temporarily changes the hidden API policy.**
+Run the following commands in a separate shell from the Firestore emulator. Use a private destination
+outside the checkout for the JSON report.
+
+~~~sh
+python3 -B scripts/qualify_listeners.py preflight android --target "$TEST_PHONE_SERIAL"
+python3 -B scripts/qualify_listeners.py run android --target "$TEST_PHONE_SERIAL" \
+  --confirm-test-device --seed 7501 --output "$HOME/peerless-android.json"
+
+# Use the LAN emulator instead of the loopback server for the iPhone.
+python3 -B scripts/qualify_listeners.py preflight iphone --target "$TEST_PHONE_UDID"
+python3 -B scripts/qualify_listeners.py run iphone --target "$TEST_PHONE_UDID" \
+  --confirm-test-device --seed 7501 --output "$HOME/peerless-iphone.json"
+~~~
+
+Each run uses the full stress schedule followed by lifecycle verification. A failed step exits nonzero.
+The `--output` option replaces the previous report only after validation and a successful write.
+Without it, the command prints the JSON to stdout. The runner prints a private temporary directory on stderr. Save that directory somewhere private before
+temporary storage expires if you need to retain the original evidence. It can contain unrelated device
+logs, network details, device identifiers and signing metadata. Only share the sanitized JSON after review.
+
+~~~sh
+python3 -B scripts/qualify_listeners.py report "$PRIVATE_EVIDENCE_DIRECTORY"
+~~~
+
+Replay validates both runs against the saved preflight manifest. It checks the commit, launch IDs,
+physical-device metadata, endpoint, NativeAOT, verification results, 1,000-cycle schedule, settled
+resource readings, six external writes and both listener deliveries for every version. It exports only
+validated fields. These reports assume trusted local artifacts. They do not attest device identity
+cryptographically or establish the duration of OS process suspension.
+
+## Individual stress runs
+
 Run one platform at a time against a dedicated Firestore emulator. These commands use the benchmark
 runners, **clear the demo-peerless database**, install over the benchmark app and collect local logs.
 Android also clears logcat and temporarily changes the hidden API policy. Use dedicated test devices.
