@@ -15,6 +15,10 @@ python3 scripts/build-consumers.py iOS /tmp/peerless-ios
 python3 scripts/test-consumers.py <simulator-udid> /tmp/peerless-ios
 ```
 
+Both apps compile [ItemListeners.cs](ItemListeners.cs) and call its query and document
+helpers from [Smoke.cs](Smoke.cs). The builder verifies that the README inside each
+NuGet contains that exact example before building the apps.
+
 The build packs core and the selected platform from the working tree and validates the
 actual binaries with the same checks as the package dependency suite. It copies the
 consumer sources out of the repository and uses fresh NuGet package and HTTP caches.

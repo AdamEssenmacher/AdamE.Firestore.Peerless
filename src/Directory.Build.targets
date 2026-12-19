@@ -1,7 +1,16 @@
 <Project>
-  <ItemGroup Condition="'$(MSBuildProjectName)' == 'AdamE.Firestore.Peerless' Or
-                        '$(MSBuildProjectName)' == 'AdamE.Firestore.Peerless.Android' Or
-                        '$(MSBuildProjectName)' == 'AdamE.Firestore.Peerless.iOS'">
+  <PropertyGroup>
+    <_PeerlessMobile Condition="'$(MSBuildProjectName)' == 'AdamE.Firestore.Peerless' Or
+                                '$(MSBuildProjectName)' == 'AdamE.Firestore.Peerless.Android' Or
+                                '$(MSBuildProjectName)' == 'AdamE.Firestore.Peerless.iOS'">true</_PeerlessMobile>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(_PeerlessMobile)' == 'true'">
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>Firestore Firebase NativeAOT Android iOS</PackageTags>
+    <RepositoryType>git</RepositoryType>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_PeerlessMobile)' == 'true'">
+    <None Include="$(MSBuildThisFileDirectory)MobileREADME.md" Pack="true" PackagePath="README.md" />
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
   </ItemGroup>
 

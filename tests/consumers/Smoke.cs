@@ -41,8 +41,6 @@ internal static class Smoke
         db.FirestoreSettings = new FirebaseFirestoreSettings.Builder()
             .SetLocalCacheSettings(MemoryCacheSettings.NewBuilder().Build()).Build();
         db.UseEmulator(host, Port);
-        var query = db.Collection("items");
-        var document = query.Document("one");
         var denied = db.Collection("denied").Document("one");
 #else
         const string host = "127.0.0.1";
@@ -56,8 +54,6 @@ internal static class Smoke
         settings.SslEnabled = false;
         settings.CacheSettings = new Firebase.CloudFirestore.MemoryCacheSettings();
         db.Settings = settings;
-        var query = db.GetCollection("items");
-        var document = db.GetDocument("items/one");
         var denied = db.GetDocument("denied/one");
 #endif
         using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false });
@@ -78,7 +74,7 @@ internal static class Smoke
         int callbacks = 0;
         void Fail(Exception error) => failed.TrySetException(error);
         async Task Wait(Task expected) => await await Task.WhenAny(failed.Task, expected);
-        using (var listener = PeerlessListener.Listen(query, snapshot =>
+        using (var listener = ItemListeners.WatchItems(db, snapshot =>
         {
             Interlocked.Increment(ref callbacks);
             if (snapshot.Metadata.IsFromCache) return;
@@ -91,12 +87,12 @@ internal static class Smoke
                 ready.TrySetResult();
             }
             catch (Exception error) { Fail(error); }
-        }, Fail, includeMetadataChanges: true))
+        }, Fail))
             await Wait(ready.Task);
 
         var count = Volatile.Read(ref callbacks);
         var initial = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var live = PeerlessListener.Listen(document, snapshot =>
+        using var live = ItemListeners.WatchOne(db, snapshot =>
         {
             if (snapshot.Metadata.IsFromCache) return;
             try
@@ -112,7 +108,7 @@ internal static class Smoke
                 }
             }
             catch (Exception error) { Fail(error); }
-        }, Fail, includeMetadataChanges: true);
+        }, Fail);
         await Wait(initial.Task);
         await Write("updated");
         await Wait(updated.Task);

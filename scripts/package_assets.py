@@ -72,6 +72,18 @@ def validate(root, archive, package, version):
     require(metadata.findtext("{*}id") == package and metadata.findtext("{*}version") == version,
             f"wrong package identity for {package}")
     platform = package.split(".")[-1]
+    if platform in ("Peerless", "Android", "iOS"):
+        repo = "https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless"
+        source = metadata.find("{*}repository")
+        license_node = metadata.find("{*}license")
+        require(source is not None and source.get("type") == "git" and source.get("url") == repo
+                and metadata.findtext("{*}projectUrl") == repo, f"wrong repository for {package}")
+        require(license_node is not None and license_node.get("type") == "expression"
+                and license_node.text == "MIT", f"wrong license for {package}")
+        require("Firestore" in metadata.findtext("{*}description", ""), f"missing description for {package}")
+        require(metadata.findtext("{*}readme") == "README.md" and
+                archive.read("README.md") == (root / "src/MobileREADME.md").read_bytes(),
+                f"missing or stale README for {package}")
     tfm = "net11.0" if platform == "Peerless" else f"net11.0-{platform.lower()}"
     # Workloads add the platform version to the package's TFM folder.
     suffix = "" if platform == "Peerless" else r"(?:[0-9]+(?:\.[0-9]+)*)?"
