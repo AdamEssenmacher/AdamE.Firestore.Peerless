@@ -1,0 +1,47 @@
+using AdamE.Firestore.Peerless.Benchmarks;
+using Xunit;
+
+namespace AdamE.Firestore.Peerless.Tests;
+
+public sealed class WorkloadPlanTests
+{
+    [Fact]
+    public void Matrix_includes_each_size_rate_and_payload_once()
+    {
+        var plans = WorkloadPlan.Cases("matrix").ToDictionary(p => (p.Phase, p.Size));
+        Assert.Equal(22, plans.Count);
+        foreach (int size in new[] { 10, 100, 500, 1000 })
+        {
+            Assert.Equal(0, plans[("metadata", size)].Writes);
+            foreach (int rate in new[] { 1, 5, 10 })
+            {
+                Assert.Equal(rate * 30, plans[($"normal-{rate}", size)].Writes);
+                Assert.Equal(rate * 30, plans[($"text-{rate}", 1)].Writes);
+                Assert.Equal(rate * 30, plans[($"blob-{rate}", 10)].Writes);
+            }
+        }
+    }
+
+    [Fact]
+    public void Soak_requires_an_hour_of_writes_and_regular_replacement()
+    {
+        var soak = Assert.Single(WorkloadPlan.Cases("soak"));
+        Assert.Equal(3600, soak.Seconds);
+        Assert.Equal(18000, soak.Writes);
+        Assert.Equal(60, soak.ReplaceSeconds);
+        Assert.Throws<ArgumentException>(() => WorkloadPlan.Cases("unknown").ToList());
+    }
+
+    [Fact]
+    public void Gap_estimates_use_the_previous_refresh_interval()
+    {
+        var display = new DisplayIntervals();
+        display.Tick(1, .016);
+        display.Tick(1.016, .016);
+        display.Tick(1.064, .008);
+        display.Tick(1.080, .008);
+        Assert.Equal(3, display.Intervals);
+        Assert.Equal(3, display.Missed);
+        Assert.Equal(48, display.WorstMilliseconds, 3);
+    }
+}

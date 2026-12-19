@@ -1,0 +1,80 @@
+# Mobile snapshot workloads
+
+Run the same NativeAOT benchmark apps, emulator checks and verification steps as the baseline benchmarks.
+Use dedicated targets. Each launch clears the configured Firestore emulator database and reinstalls the benchmark.
+The Android launcher clears logcat. Leave the app in the foreground with its screen awake and record thermal state,
+power mode, display settings, host load and network conditions alongside each physical run.
+
+## Commands
+
+From the repository root, start the dedicated emulator with
+`firebase emulators:start --only firestore --project demo-peerless`. The normal hub and Firestore ports are
+4501 and 8181. For iPhones use the LAN setup and signing variables in `scripts/run-ios-device-benchmark.sh`.
+The benchmark launchers share their usual prerequisites and safety checks.
+
+```bash
+scripts/run-workload.sh android emulator-5656 smoke both
+scripts/run-workload.sh ios "$SIMULATOR_UDID" smoke both
+
+# Run only on the selected dedicated phones, one invocation at a time.
+ALLOW_DEVICE=1 scripts/run-workload.sh android "$ANDROID_SERIAL" matrix both
+scripts/run-workload.sh iphone "$IPHONE_UDID" matrix both
+ALLOW_DEVICE=1 scripts/run-workload.sh android "$ANDROID_SERIAL" soak peerless
+scripts/run-workload.sh iphone "$IPHONE_UDID" soak peerless
+```
+
+The final argument selects `peerless` (default, direct buffer on Android), `peered` (ordinary binding),
+or `both` (two sequential independent runs, Peerless first). Alternate order across replicas using separate commands.
+Use a clean checkout at the same candidate commit on both platforms. Compare results from equivalent devices and
+build settings. Simulator smoke runs do not qualify a release or substitute for phone runs.
+
+| Profile | Cases |
+|---|---|
+| smoke | Five cache/server cycles for 10 documents, short normal, text and blob runs, then 30 writes with two listener replacements |
+| matrix | Five cache/server cycles each at 10, 100, 500 and 1,000 documents. Thirty seconds each at 1, 5 and 10 writes/s for all four sizes plus a single 512 KiB text payload and ten 64 KiB blobs |
+| soak | At least 3,600 seconds, 18,000 writes targeting 5/s across a 100-document query and a concurrent limit-five query. Replace the latter every 300 writes, 59 times |
+
+The limited secondary query requests metadata changes. Each attachment waits for a server-confirmed snapshot
+at the current version before the writer continues, even if the cache already contains the right documents.
+
+## How to read the artifacts
+
+The launcher creates one directory per run in `results/workloads/<platform>` or under `RESULTS_DIR`.
+Keep raw CSVs, run and host text files, summary and local diagnostics together. Failed pulls and app failures stay
+in the run directory, with unverified artifacts under `pending`. Do not mix these with the regular comparison
+scripts' baseline input. To regenerate a report, run e.g.
+`python3 scripts/summarize-workload.py "$RUN_DIR" smoke peerless-direct` (iOS uses `peerless`).
+The normal runner validates the emulator, launch ID, verification and NativeAOT before invoking this reporter.
+
+- Metadata cases register with metadata changes included. The REST writer is idle after seeding. The harness disables
+  networking, observes the unchanged cached result and reconnects for server confirmation. Both callbacks must
+  retain the original size and version. Compare the cache and confirm costs to the initial result, especially the
+  frame byte column. Ordinary bindings have no encoded frame. This measures network transitions, not local write acknowledgments.
+- Every ordinary update increments the version on the first document, preserving other payload fields. Write start
+  and completed conversion use the same process stopwatch. The callback captures its own version before another
+  frame can replace it. In the samples CSV, `seq` is that version, starting at 1. Both the main and the overlapping
+  limited query must converge on the last version. A replacement must observe current data before the next write.
+- REST requests are serialized to avoid late writes overwriting newer versions. Writes are paced independently of
+  callbacks between replacement barriers. Slow acknowledgments reduce actual Hz. There is no catch-up burst.
+  Latency percentiles only cover observed versions. Fewer updates than writes may indicate coalescing. Check
+  throughput and gaps together with p95/p99 rather than treating a low latency at low throughput as success.
+- UI intervals come from Android Choreographer and iOS CADisplayLink while writes run. Gaps estimate missed
+  scheduler intervals from the initial Android refresh rate or the previous iOS target interval. Adaptive refresh,
+  OS scheduling, debugger and host load can alter them. These are not GPU presentation counters.
+- Resource rows in the run file contain phase, size, point, monotonic milliseconds, active harness registrations,
+  managed heap bytes, cumulative managed allocation bytes, native bytes, GC counts 0/1/2, cumulative pause ms
+  and references. Sample every ten target seconds plus replacement and boundary points. Android native heap
+  allocation and Darwin malloc in-use bytes are platform-specific allocator views, not process RSS. Reference
+  counters use Java.Interop globals or Apple peer entries. The settled CSV includes platform detail after forced
+  collections. Zero active harness handles only establishes balanced disposal calls, not SDK-internal reclamation.
+- Delivery rows contain phase, size, writes, elapsed seconds, final primary version, replacements, UI intervals,
+  estimated missed intervals and maximum gap ms. The report checks expected cases, metadata transitions, final
+  versions, duration, replacements and settle points. Any unexpected error or nonconvergence fails the run.
+
+## Release evidence still needed
+
+For #65, #85 and #86 retain same-candidate physical runs and investigate missing deliveries or monotonic growth
+before closing the issues. Select a practical query limit from sustained achieved Hz, tail latency, UI gaps and
+resource trends on supported phones. If a large result exceeds the app's frame budget, test pagination or narrower
+queries before changing the wire protocol. Record device-specific limits and unresolved anomalies with the raw
+evidence. These tools establish no universal performance threshold.

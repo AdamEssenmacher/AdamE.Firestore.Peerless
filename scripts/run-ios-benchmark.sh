@@ -28,6 +28,10 @@ case "$mode" in
   *) echo "$usage" >&2; echo "Unknown mode '$mode': the second argument is the mode (peered or peerless)." >&2; exit 2 ;;
 esac
 shift 2 || shift $# || true
+root="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source-path=SCRIPTDIR source=lib/benchmark-checks.sh
+source "$root/scripts/lib/benchmark-checks.sh"
+check_workload_launch ios "$@"
 # Keep launch arguments from sending the app to a different database than the one this runner clears, or its files
 # somewhere other than the ones this runner watches (the app names its files after -mode).
 for arg in "$@"; do
@@ -40,13 +44,10 @@ for arg in "$@"; do
 done
 host="127.0.0.1"
 port="${FIRESTORE_PORT:-8181}"
-root="$(cd "$(dirname "$0")/.." && pwd)"
 project="$root/benchmarks/AdamE.Firestore.Peerless.Benchmarks.iOS"
 bundle="com.adame.firestore.peerless.benchmarks"
 launch_id="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 out="${RESULTS_DIR:-$root/results/ios}/$(date +%Y%m%d-%H%M%S)-$launch_id-$mode${RUN_LABEL:+-$RUN_LABEL}"
-# shellcheck source-path=SCRIPTDIR source=lib/benchmark-checks.sh
-source "$root/scripts/lib/benchmark-checks.sh"
 
 # The run clears the emulator's database, so make sure it's ours: never the CI runner's emulators (8080/9099/4400),
 # and the hub must report a Firestore emulator on this port (scripts/lib/benchmark-checks.sh, shared with Android).
@@ -116,4 +117,8 @@ check_run_file "$out/pending/$mode-run.txt" "read back as written" "launched wit
 mv "$out/pending/"* "$out/"
 rmdir "$out/pending"
 # Only a finished, passing run is summarized; a summarizer error still fails the script.
-python3 -I "$root/scripts/summarize-ios-benchmark.py" "$out" >/dev/null
+if [ -n "${PEERLESS_WORKLOAD:-}" ]; then
+  python3 -I "$root/scripts/summarize-workload.py" "$out" "$PEERLESS_WORKLOAD" "$mode"
+else
+  python3 -I "$root/scripts/summarize-ios-benchmark.py" "$out" >/dev/null
+fi

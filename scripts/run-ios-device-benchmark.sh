@@ -31,6 +31,10 @@ case "$mode" in
   *) echo "$usage" >&2; echo "Unknown mode '$mode': the second argument is the mode (peered or peerless)." >&2; exit 2 ;;
 esac
 shift 2 || shift $# || true
+root="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source-path=SCRIPTDIR source=lib/benchmark-checks.sh
+source "$root/scripts/lib/benchmark-checks.sh"
+check_workload_launch ios "$@"
 for arg in "$@"; do
   case "$arg" in
     -launchId|-launchId=*|-host|-host=*|-port|-port=*|-runFiles|-runFiles=*|-mode|-mode=*)
@@ -44,14 +48,11 @@ done
 host="${LAN_HOST:-$(ipconfig getifaddr en0 || true)}"
 [[ -n "$host" ]] || { echo "No LAN address on en0; set LAN_HOST to the address the phone can reach this Mac at." >&2; exit 1; }
 port="${FIRESTORE_PORT:-8181}"
-root="$(cd "$(dirname "$0")/.." && pwd)"
 project="$root/benchmarks/AdamE.Firestore.Peerless.Benchmarks.iOS"
 bundle="com.adame.firestore.peerless.benchmarks"
 executable="AdamE.Firestore.Peerless.Benchmarks.iOS"
 launch_id="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 out="${RESULTS_DIR:-$root/results/ios}/$(date +%Y%m%d-%H%M%S)-$launch_id-$mode${RUN_LABEL:+-$RUN_LABEL}"
-# shellcheck source-path=SCRIPTDIR source=lib/benchmark-checks.sh
-source "$root/scripts/lib/benchmark-checks.sh"
 
 # The emulator must be ours and listening on the LAN address the phone will use, not just on loopback.
 check_firestore_emulator "$host" "$port"
@@ -153,4 +154,8 @@ if [ "$failed" = 1 ]; then exit 1; fi
 check_run_file "$out/pending/$mode-run.txt" "read back as written" "launched with -verify NO?" "$host:$port" "$launch_id"
 mv "$out/pending/"* "$out/"
 rmdir "$out/pending"
-python3 -I "$root/scripts/summarize-ios-benchmark.py" "$out" >/dev/null
+if [ -n "${PEERLESS_WORKLOAD:-}" ]; then
+  python3 -I "$root/scripts/summarize-workload.py" "$out" "$PEERLESS_WORKLOAD" "$mode"
+else
+  python3 -I "$root/scripts/summarize-ios-benchmark.py" "$out" >/dev/null
+fi

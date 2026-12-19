@@ -1,0 +1,187 @@
+"""Validate one dedicated workload run, then publish descriptive statistics."""
+import argparse
+import csv
+import math
+from collections import defaultdict
+from pathlib import Path
+from statistics import median
+
+
+def plan(profile):
+    if profile == "soak":
+        return {("soak-5", 100): (18000, 3600, 59)}
+    if profile == "smoke":
+        return {("metadata", 10): None, ("normal-5", 10): (10, 2, 0),
+                ("text-1", 1): (2, 2, 0), ("blob-1", 10): (2, 2, 0), ("soak-5", 10): (30, 6, 2)}
+    if profile != "matrix":
+        raise ValueError("unknown profile")
+    sizes = (10, 100, 500, 1000)
+    cases = {("metadata", n): None for n in sizes}
+    for rate in (1, 5, 10):
+        for shape, n in [("normal", n) for n in sizes] + [("text", 1), ("blob", 10)]:
+            cases[(f"{shape}-{rate}", n)] = (30 * rate, 30, 0)
+    return cases
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def nonnegative(value):
+    number = float(value)
+    require(math.isfinite(number) and number >= 0, f"invalid measurement {value}")
+    return number
+
+
+def percentiles(values):
+    # Nearest rank. No interpolation of small samples.
+    values = sorted(nonnegative(x) for x in values)
+    require(values, "empty measurement set")
+    return " / ".join(f"{values[math.ceil(len(values) * p) - 1]:.2f}" for p in (.50, .95, .99))
+
+
+def summarize(directory, profile, mode):
+    cases = plan(profile)
+    run = defaultdict(list)
+    for line in (directory / f"{mode}-run.txt").read_text().splitlines():
+        key, _, value = line.partition(": ")
+        run[key].append(value)
+    for key, value in dict(workload=profile, workloadPassed=profile, mode=mode, outcome="completed",
+                           nativeAot="True", project="demo-peerless").items():
+        require(run[key] == [value], f"missing or inconsistent {key}")
+    direct = mode != "peered"
+    deliveries = {}
+    for line in run["delivery"]:
+        phase, size, writes, elapsed, last, swaps, frames, missed, worst = line.split(",")
+        key = phase, int(size)
+        require(key not in deliveries, f"duplicate delivery {key}")
+        deliveries[key] = (int(writes), nonnegative(elapsed), int(last), int(swaps),
+                           int(frames), int(missed), nonnegative(worst))
+    require(set(deliveries) == {k for k in cases if cases[k]}, "missing or unexpected delivery case")
+    resources = defaultdict(list)
+    for line in run["resource"]:
+        phase, size, point, *values = line.split(",")
+        require(len(values) == 10, "resource row width")
+        resources[phase, int(size)].append((point, *map(nonnegative, values)))
+
+    def rows(suffix):
+        groups = defaultdict(list)
+        with (directory / f"{mode}-{suffix}.csv").open(newline="") as stream:
+            for row in csv.DictReader(stream):
+                groups[row["phase"], int(row["size"])].append(row)
+        return groups
+
+    samples, settled = rows("samples"), rows("settled")
+    require(set(samples) == set(settled) == set(resources) == set(cases), "incomplete workload matrix")
+    host = (directory / "host.txt").read_text().splitlines()
+    lines = [f"# {profile} / {mode}", "", *[s for s in host if s.startswith("host load ")],
+             "", f"Device {run['device'][0]}. Native memory uses {run['nativeMemory'][0]}.",
+             "", "Percentiles use nearest rank p50 / p95 / p99. Latency covers REST send to completed conversion "
+             "for observed versions only. Gaps can reflect coalescing. Display misses estimate scheduler intervals, "
+             "not GPU presentation. Compare equivalent device and host conditions only.", "",
+             "| Case | Docs | Callback | N | Wall ms | Latency ms | Median allocated B | Median frame B |",
+             "|---|---:|---|---:|---|---|---:|---:|"]
+    delivery_lines, resource_lines, trends = [], [], []
+    for key, expected in cases.items():
+        phase, size = key
+        case = samples[key]
+        require([s["point"] for s in settled[key]] == ["before-listen", "after-remove"], f"{key} settle points")
+        points = resources[key]
+        require(points[0][0] == "before" and points[-1][0] == "settled" and
+                points[0][2] == points[-1][2] == 0, f"{key} missing before/settled resources")
+        # Time, active counts, heap, cumulative allocation, native, GC0/1/2, pause ms and peers.
+        for a, b in zip(points, points[1:]):
+            require(all(b[i] >= a[i] for i in (1, 4, 6, 7, 8, 9)), f"{key} counter regression at {b[0]}")
+        require(case[0]["kind"] == "initial" and int(case[0]["seq"]) == 1, f"{key} initial")
+        grouped = defaultdict(list)
+        for row in case:
+            kind = row["kind"]
+            require(row["main_thread"] == "1", f"{key} unexpected callback thread")
+            require(int(row["documents"]) == (5 if kind in ("attach", "secondary") else size), f"{key} document count")
+            require(row["from_cache"] == ("1" if kind == "cache" else "0"), f"{key} cache transition")
+            if direct:
+                require(nonnegative(row["frame_bytes"]) > 0, f"{key} empty frame")
+            grouped[kind].append(row)
+
+        if expected is None:
+            require([r["kind"] for r in case] == ["initial"] + ["cache", "confirm"] * 5 and
+                    all(r["seq"] == "1" for r in case), f"{key} metadata transitions")
+            report_kinds = ["initial", "cache", "confirm"]
+        else:
+            count, seconds, replacements = expected
+            writes, elapsed, last, swaps, frames, missed, worst = deliveries[key]
+            require((writes, last, swaps) == (count, count + 1, replacements), f"{key} convergence")
+            require(elapsed >= seconds and frames > 0 and missed >= 0, f"{key} duration/display")
+            versions = [int(r["seq"]) for r in grouped["update"]]
+            require(versions == sorted(set(versions)) and versions and versions[0] >= 2 and versions[-1] == last,
+                    f"{key} missing or reordered updates")
+            require(len(grouped["initial"]) == 1 and set(grouped) <= {"initial", "update", "attach", "secondary"},
+                    f"{key} unexpected callback")
+            active = 2 if replacements else 1
+            require(points[1][0] == "active" and points[-2][0] == "end" and
+                    all(p[2] == active for p in points[1:-1]), f"{key} active listeners")
+            require(sum(p[0] == "replace" for p in points) == replacements, f"{key} replacements")
+            require(sum(p[0] == "sample" for p in points) == seconds // 10, f"{key} resource series")
+            if replacements:
+                stride = count // (replacements + 1)
+                require([int(r["seq"]) for r in grouped["attach"]] == list(range(1, last, stride)),
+                        f"{key} secondary registration")
+                secondary = [int(r["seq"]) for r in grouped["secondary"]]
+                require(secondary and secondary[0] >= 2 and secondary[-1] == last and
+                        secondary == sorted(set(secondary)) and
+                        set(range(1 + stride, last + 1, stride)) <= set(secondary),
+                        f"{key} secondary convergence")
+            else:
+                require(not grouped["attach"] and not grouped["secondary"], f"{key} unexpected secondary")
+            if profile == "soak":
+                # Trim the first ten minutes of target writes. Equal-write blocks remain
+                # comparable even if the measured write rate falls short of target.
+                series = [p for p in points if p[0] == "sample"][60:]
+                for name, index in [("Heap bytes", 3), ("Native bytes", 5), ("References", 10)]:
+                    levels = [median(p[index] for p in series[start:start+60]) for start in range(0, 300, 60)]
+                    rising = all(a < b for a, b in zip(levels, levels[1:]))
+                    trends.append(f"| {name} | " + " | ".join(f"{v:g}" for v in levels) +
+                                  (" | Investigate monotonic growth |" if rising else " | Review raw series |"))
+            report_kinds = ["update"] + (["secondary"] if replacements else [])
+            delivery_lines.append(f"| {phase} | {size} | {writes / elapsed:.2f} | {len(versions)}/{writes} | "
+                                  f"{last} | {swaps} | {frames} | {missed} | {worst:.2f} |")
+            start, end = points[1], points[-2]
+            duration = (end[1] - start[1]) / 1000
+            require(duration > 0, f"{key} resource duration")
+            resource_lines.append(f"| {phase} | {size} | {(end[4] - start[4]) / duration / 1048576:.2f} | "
+                                  f"{int(end[6]-start[6])}/{int(end[7]-start[7])}/{int(end[8]-start[8])} | "
+                                  f"{end[9]-start[9]:.1f} | " + " | ".join(
+                                      f"{int(points[0][i])} / {int(max(p[i] for p in points))} / {int(points[-1][i])}"
+                                      for i in (3, 5, 10)) + " |")
+        for kind in report_kinds:
+            group = grouped[kind]
+            wall = percentiles(float(r["wall_us"]) / 1000 for r in group)
+            latency = percentiles(r.get("write_to_done_ms", r.get("write_to_callback_ms"))
+                                  for r in group) if expected else "—"
+            alloc = median(nonnegative(r["alloc_bytes"]) for r in group)
+            frame = str(int(median(float(r["frame_bytes"]) for r in group))) if direct else "—"
+            lines.append(f"| {phase} | {size} | {kind} | {len(group)} | {wall} | {latency} | {alloc:.0f} | {frame} |")
+    lines += ["", "## Delivery", "", "| Case | Docs | Actual Hz | Updates / writes | Final version | Replacements | "
+              "UI intervals | Est. missed | Max gap ms |", "|---|---:|---:|---:|---:|---:|---:|---:|---:|", *delivery_lines,
+              "", "## Process resources", "", "Levels show before / sampled peak / settled. Allocation includes "
+              "the harness. Reference counts are Android JNI globals or Apple peer table entries.", "",
+              "| Case | Docs | MiB/s | Gen 0/1/2 | GC pause ms | Heap B | Native B | References |",
+              "|---|---:|---:|---:|---:|---:|---:|---:|", *resource_lines]
+    if trends:
+        lines += ["", "## Warmed medians", "", "Each block covers 3,000 writes after discarding the first "
+                  "3,000. Growth flags require investigation. Flat medians alone cannot establish leak freedom.", "",
+                  "| Counter | Block 2 | Block 3 | Block 4 | Block 5 | Block 6 | Review |",
+                  "|---|---:|---:|---:|---:|---:|---|", *trends]
+    return "\n".join(lines) + "\n"
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("profile", choices=("smoke", "matrix", "soak"))
+    parser.add_argument("mode", choices=("peered", "peerless", "peerless-direct"))
+    args = parser.parse_args()
+    summary = summarize(args.directory, args.profile, args.mode)
+    (args.directory / "summary.md").write_text(summary)
+    print(args.directory / "summary.md")

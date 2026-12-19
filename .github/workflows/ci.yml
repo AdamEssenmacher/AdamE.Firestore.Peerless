@@ -50,7 +50,9 @@ jobs:
       - name: Offline consumer cancellation tests
         run: python3 -B scripts/test-consumer-runner.py
       - name: Benchmark runner script tests (fake adb, no device)
-        run: scripts/test-benchmark-scripts.sh
+        run: |
+          scripts/test-benchmark-scripts.sh
+          python3 -B scripts/test-workload.py
 
   android:
     name: Android shim, library and benchmark

@@ -3,6 +3,32 @@
 # the script (exit 1) when it fails.
 # shellcheck shell=bash
 
+# Workload app arguments, timeouts and reporting must be selected together.
+check_workload_launch() {
+  local platform="$1" profile="${PEERLESS_WORKLOAD:-}" arg
+  shift
+  case "$profile" in
+    "")
+      for arg in "$@"; do
+        case "$arg" in
+          workload|-workload|-workload=*|--workload|--workload=*) echo "Use scripts/run-workload.sh to launch a workload." >&2; exit 2 ;;
+          *) continue ;;
+        esac
+      done
+      return 0
+      ;;
+    smoke|matrix|soak)
+      if [[ "$platform" == android ]]; then
+        [[ $# == 3 && "$1" == --es && "$2" == workload && "$3" == "$profile" ]] && return 0
+      else
+        [[ $# == 2 && "$1" == -workload && "$2" == "$profile" ]] && return 0
+      fi
+      ;;
+  esac
+  echo "Inconsistent workload arguments. Use scripts/run-workload.sh to launch a workload." >&2
+  exit 2
+}
+
 # The run clears the emulator's database, so make sure it's ours: never the CI runner's emulators (8080/9099/4400), and
 # the emulator hub (FIREBASE_HUB_PORT, default 4501) on <host> must report a Firestore emulator on <port>.
 # Usage: check_firestore_emulator <host> <port>
@@ -23,6 +49,13 @@ check_firestore_emulator() {
 # round and settle has its own 30-second app deadline (ListenerStress.cs). Allow them all to finish.
 benchmark_timeout_seconds() {
   local base="$1" expected="${PEERLESS_EXPECT_STRESS:-}" cycles
+  case "${PEERLESS_WORKLOAD:-}" in
+    "") ;;
+    smoke) base=$((base + 900)) ;;
+    matrix) base=$((base + 5400)) ;;
+    soak) base=$((base + 7200)) ;;
+    *) echo "Unknown workload profile" >&2; exit 2 ;;
+  esac
   case "$expected" in
     "") echo "$base" ;;
     *" cycles=12"|*" cycles=1000")
@@ -49,6 +82,10 @@ check_run_file() {
   if [ -n "$launch_id" ] && [ "$(grep '^launchId:' "$run_file")" != "launchId: $launch_id" ]; then
     echo "run has a missing, duplicate or mismatched launchId (expected $launch_id)" >&2
     exit 1
+  fi
+  if [ -n "${PEERLESS_WORKLOAD:-}" ]; then
+    [[ "$(grep '^workloadPassed:' "$run_file")" == "workloadPassed: $PEERLESS_WORKLOAD" ]] ||
+      { echo "Missing workload completion for $PEERLESS_WORKLOAD" >&2; exit 1; }
   fi
   if [ -n "${PEERLESS_EXPECT_STRESS:-}" ]; then
     grep -q "^stress: passed $PEERLESS_EXPECT_STRESS " "$run_file" \

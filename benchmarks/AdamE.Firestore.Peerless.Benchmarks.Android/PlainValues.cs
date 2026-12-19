@@ -60,6 +60,7 @@ internal static class PlainValues
         string text => text,
         Firebase.Timestamp time => new PlainTimestamp(time.Seconds, time.Nanoseconds),
         DocumentReference reference => new PlainReference(reference.Path),
+        Blob blob => blob.ToBytes(),
         Java.Util.IList list => List(list),
         Java.Util.IMap map => Map(map),
         System.Collections.IList list => list.Cast<object?>().Select(From).ToList(),
