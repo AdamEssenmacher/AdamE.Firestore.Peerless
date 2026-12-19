@@ -1,0 +1,83 @@
+# Qualifying the public mobile preview
+
+[Mobile preview](../.github/workflows/preview.yml) creates one core, Android and iOS package set.
+The build has read-only repository permissions. Promotion is a separate job on a fresh hosted runner.
+macOS is outside this release. See #91 for workflow evidence and #93 for the release decision.
+
+## Rehearse without publishing
+
+Pull requests touching the workflow or its driver run a dry build of the GitHub merge commit.
+For a manual rehearsal select **Mobile preview**, choose main, enter a version such as
+`0.1.0-preview.1` and leave **stage** unchecked. A dry run can never promote. Its artifact
+is for testing the procedure. For release qualification use the staged run below.
+
+The run summary identifies the source SHA and SHA-256 digest of manifest.json. Download
+`mobile-preview-<run ID>-<attempt>` and extract it into an empty directory. The artifact holds
+all three nupkg files and their portable PDB symbol packages for 60 days, subject to repository
+retention. The manifest records the SDK, workload set, Xcode version and six file hashes.
+Obtain the digest from the run summary independently of the download.
+
+To reproduce on a clean checkout with the CI mobile toolchain, use a new directory outside the
+checkout. Set VERSION to an unused X.Y.Z-preview.N version and FEED to the destination path.
+
+```sh
+python3 -B scripts/test-preview.py
+scripts/test-preview-source.sh
+python3 -B scripts/preview.py "$FEED" "$VERSION" "$(git rev-parse HEAD)" --build
+```
+
+To check a downloaded candidate set COMMIT and DIGEST from the trusted run summary,
+then run the following from that checkout. Pass the feed to each app as a local-only source
+for the Peerless package IDs and use an empty NuGet cache. The isolated consumer driver
+uses this mapping and checks each restored package against the original bytes.
+
+```sh
+python3 -B scripts/preview.py "$FEED" "$VERSION" "$COMMIT" --verify "$DIGEST"
+for platform in Android iOS; do
+  for graph in minimum latest; do
+    python3 -B scripts/build-consumers.py "$platform" "$FEED-$platform-$graph" \
+      --candidate "$FEED" --dependencies "$graph"
+  done
+done
+```
+
+Review [the package matrix and smoke instructions](../tests/consumers/README.md).
+The workflow checks the package contents, native shims, core tests and isolated builds.
+Runtime testing of the exact staged packages on phones and in the real app remains a release gate.
+
+## Configure once before staging
+
+1. Resolve #104 and review workflow changes. Protect main and version tags against unreviewed changes.
+2. Create the GitHub environment **nuget-preview**, restrict deployments to main, require the
+   repository owner as reviewer and disable administrative bypass. The owner must be able to
+   review their own dispatch. This environment is separate from peerless-mini.
+3. Set environment variable `NUGET_USER` to the publishing user's NuGet.org account.
+   Configure a [NuGet trusted publishing policy](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing)
+   for this owner, repository, `preview.yml` and environment `nuget-preview`. Confirm ownership
+   or availability for all three IDs. Do not store a long-lived API key.
+4. Ensure the repository permits the promotion job's OIDC exchange and release creation.
+   A missing environment reviewer leaves no recorded approval and the workflow fails before login.
+
+## Stage, qualify, approve
+
+1. Wait for successful push CI on the selected main commit. Tag that commit `vX.Y.Z-preview.N`.
+   Dispatch **Mobile preview** from main at that same revision as the owner with **stage** enabled.
+   Enter the version without the tag's leading v. Use a fresh dispatch for each new candidate.
+2. Leave promotion waiting. Record the run, artifact ID and manifest digest on #93. Download and
+   verify as above. Qualify those files for #87 and #88. Record physical profiles, application rollback,
+   known limitations and all required M1–M4 evidence. Keep user data and device identifiers private.
+3. Approve **nuget-preview** only after the explicit #93 release decision and verification of the
+   exact candidate. Reject if qualification fails or the approval window expires. A new build needs
+   new evidence. Reruns cannot promote.
+4. The job rechecks the tag, source CI, recorded owner approval and manifest before obtaining a
+   short-lived credential. It verifies all six hashes before each push. Core must be visible in
+   NuGet's version index before either mobile package is pushed. The 150-minute job allows up
+   to two hours for indexing, with 30-second polling and bounded requests. Once core appears,
+   it rechecks the source and approval and obtains a fresh credential for Android and iOS.
+   Failed GitHub reads retry five times with exponential backoff (5 to 80 seconds).
+   A changed tag, unsuccessful CI or missing owner approval stops the job immediately.
+   The job generates prerelease notes with the manifest. Complete clean public-feed smoke checks on both platforms under #93.
+
+If a push or indexing fails, stop and inventory the public versions and symbol status.
+Do not blindly skip duplicates or rebuild under the same version. Record the partial release on
+#93 and agree on recovery before proceeding. If a new version is needed, repeat qualification.

@@ -1,0 +1,173 @@
+name: Mobile preview
+on:
+  pull_request:
+    paths:
+      - .github/workflows/preview.yml
+      - scripts/preview.py
+      - scripts/test-preview.py
+      - scripts/check-preview-source.sh
+      - scripts/test-preview-source.sh
+      - scripts/build-consumers.py
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact prerelease version (X.Y.Z-preview.N)
+        type: string
+        required: true
+      stage:
+        description: Stage tagged main for protected publication after qualification
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  VERSION: ${{ inputs.version || format('0.1.0-preview.{0}', github.run_number) }}
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  candidate:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    outputs:
+      digest: ${{ steps.verify.outputs.digest }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check source and preview version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGE: ${{ inputs.stage }}
+        run: |
+          python3 -B scripts/test-preview.py
+          scripts/test-preview-source.sh
+          PYTHONPATH=scripts python3 -B -c 'import os, preview; preview.check_version(os.environ["VERSION"])'
+          if [[ "$STAGE" == true ]]; then
+            scripts/check-preview-source.sh
+          fi
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: 'platform-tools platforms;android-36 platforms;android-37.0 build-tools;36.0.0 ndk;28.2.13676358'
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          global-json-file: global.json
+      - name: Install mobile toolchain
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          # MSBuild resolves its own JDK on macOS and passes that path to Gradle.
+          # Keep both the Android workload and the Gradle daemon on setup-java's JDK 21.
+          {
+            echo "JavaSdkDirectory=$JAVA_HOME"
+            echo "AndroidSdkDirectory=$ANDROID_HOME"
+            echo "GRADLE_OPTS=-Dorg.gradle.java.home=$JAVA_HOME"
+            echo "AndroidNdkDirectory=$ANDROID_HOME/ndk/28.2.13676358"
+          } >> "$GITHUB_ENV"
+          dotnet workload install ios android --version 11.0.100.1
+      - name: Pack once from clean checkout and validate native assets
+        run: python3 -B scripts/preview.py "$RUNNER_TEMP/feed" "$VERSION" "$GITHUB_SHA" --build
+      - name: Test core and build isolated consumers from retained bytes
+        id: verify
+        run: |
+          digest=$(shasum -a 256 "$RUNNER_TEMP/feed/manifest.json" | cut -d' ' -f1)
+          dotnet test tests/AdamE.Firestore.Peerless.Tests -c Release
+          for platform in Android iOS; do
+            for graph in minimum latest; do
+              python3 -B scripts/build-consumers.py "$platform" "$RUNNER_TEMP/$platform-$graph" \
+                --dependencies "$graph" --candidate "$RUNNER_TEMP/feed"
+            done
+          done
+          python3 -B scripts/preview.py "$RUNNER_TEMP/feed" "$VERSION" "$GITHUB_SHA" --verify "$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          {
+            echo "Candidate $VERSION from $GITHUB_SHA"
+            echo "Manifest SHA-256 $digest"
+            echo '~~~'
+            cat "$RUNNER_TEMP/feed/manifest.json"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload
+        with:
+          name: mobile-preview-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/feed/
+          retention-days: 60
+          if-no-files-found: error
+
+  promote:
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.stage &&
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    needs: candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    environment: nuget-preview
+    concurrency: peerless-nuget-preview
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+    env:
+      MANIFEST_SHA256: ${{ needs.candidate.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          artifact-ids: ${{ needs.candidate.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/feed
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          global-json-file: global.json
+      - name: Recheck tag, successful main CI and candidate bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/check-preview-source.sh --approved
+          python3 -B scripts/preview.py "$RUNNER_TEMP/feed" "$VERSION" "$GITHUB_SHA" --verify "$MANIFEST_SHA256"
+      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
+        id: login
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Publish verified core
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          python3 -B scripts/preview.py "$RUNNER_TEMP/feed" "$VERSION" "$GITHUB_SHA" --verify "$MANIFEST_SHA256"
+          dotnet nuget push "$RUNNER_TEMP/feed/AdamE.Firestore.Peerless.$VERSION.nupkg" \
+            --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY"
+      - name: Wait for core availability and recheck approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PYTHONPATH=scripts python3 -B -c 'import os, preview; preview.wait_for_core(os.environ["VERSION"])'
+          scripts/check-preview-source.sh --approved
+      # Core indexing can outlast the first trusted-publishing credential.
+      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
+        id: mobile-login
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Publish verified mobile packages
+        env:
+          NUGET_API_KEY: ${{ steps.mobile-login.outputs.NUGET_API_KEY }}
+        run: |
+          for id in AdamE.Firestore.Peerless.Android AdamE.Firestore.Peerless.iOS; do
+            python3 -B scripts/preview.py "$RUNNER_TEMP/feed" "$VERSION" "$GITHUB_SHA" --verify "$MANIFEST_SHA256"
+            dotnet nuget push "$RUNNER_TEMP/feed/$id.$VERSION.nupkg" \
+              --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY"
+          done
+      - name: Record release notes and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v$VERSION" "$RUNNER_TEMP/feed/manifest.json" --verify-tag --prerelease --generate-notes
