@@ -109,7 +109,7 @@ jobs:
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     needs: candidate
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 150
     environment: nuget-preview
     concurrency: peerless-nuget-preview
     permissions:
@@ -140,24 +140,32 @@ jobs:
         id: login
         with:
           user: ${{ vars.NUGET_USER }}
-      - name: Publish verified files in dependency order
+      - name: Publish verified core
         env:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: |
-          for id in AdamE.Firestore.Peerless AdamE.Firestore.Peerless.Android AdamE.Firestore.Peerless.iOS; do
+          python3 -B scripts/preview.py "$RUNNER_TEMP/feed" "$VERSION" "$GITHUB_SHA" --verify "$MANIFEST_SHA256"
+          dotnet nuget push "$RUNNER_TEMP/feed/AdamE.Firestore.Peerless.$VERSION.nupkg" \
+            --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY"
+      - name: Wait for core availability and recheck approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PYTHONPATH=scripts python3 -B -c 'import os, preview; preview.wait_for_core(os.environ["VERSION"])'
+          scripts/check-preview-source.sh --approved
+      # Core indexing can outlast the first trusted-publishing credential.
+      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
+        id: mobile-login
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Publish verified mobile packages
+        env:
+          NUGET_API_KEY: ${{ steps.mobile-login.outputs.NUGET_API_KEY }}
+        run: |
+          for id in AdamE.Firestore.Peerless.Android AdamE.Firestore.Peerless.iOS; do
             python3 -B scripts/preview.py "$RUNNER_TEMP/feed" "$VERSION" "$GITHUB_SHA" --verify "$MANIFEST_SHA256"
             dotnet nuget push "$RUNNER_TEMP/feed/$id.$VERSION.nupkg" \
               --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY"
-            if [[ "$id" == AdamE.Firestore.Peerless ]]; then
-              for attempt in {1..60}; do
-                if curl -fsS "https://api.nuget.org/v3-flatcontainer/adame.firestore.peerless/index.json" |
-                  jq -e --arg version "$VERSION" '.versions | index($version) != null'; then
-                  break
-                fi
-                if [[ "$attempt" == 60 ]]; then exit 1; fi
-                sleep 10
-              done
-            fi
           done
       - name: Record release notes and checksums
         env:

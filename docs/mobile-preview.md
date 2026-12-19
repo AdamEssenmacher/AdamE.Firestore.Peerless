@@ -71,7 +71,10 @@ Runtime testing of the exact staged packages on phones and in the real app remai
    new evidence. Reruns cannot promote.
 4. The job rechecks the tag, source CI, recorded owner approval and manifest before obtaining a
    short-lived credential. It verifies all six hashes before each push. Core must be visible in
-   NuGet's version index before either mobile package is pushed. The job generates prerelease
+   NuGet's version index before either mobile package is pushed. The 150-minute job allows up
+   to two hours for indexing, with 30-second polling and bounded requests. Once core appears,
+   it rechecks the source and approval and obtains a fresh credential for Android and iOS.
+   The job generates prerelease
    notes with the manifest. Complete clean public-feed smoke checks on both platforms under #93.
 
 If a push or indexing fails, stop and inventory the public versions and symbol status.

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import time
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
@@ -37,6 +38,28 @@ def output(*args):
 
 def package_files(version):
     return [f"{name}.{version}.{ext}" for name in PACKAGES for ext in SUFFIXES]
+
+
+def wait_for_core(version):
+    """Wait for NuGet's public index without retrying any push."""
+    check_version(version)
+    url = f"https://api.nuget.org/v3-flatcontainer/{CORE.lower()}/index.json"
+    deadline = time.monotonic() + 2 * 60 * 60
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            response = subprocess.check_output(
+                ["curl", "-fsS", url], text=True, timeout=min(30, remaining))
+            index = json.loads(response)
+            versions = index.get("versions") if isinstance(index, dict) else None
+            if isinstance(versions, list) and version in versions:
+                print(f"Core {version} is indexed.")
+                return
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, json.JSONDecodeError):
+            # Includes an initial 404 for the first ever published version.
+            pass
+        time.sleep(max(0, min(30, deadline - time.monotonic())))
+    raise TimeoutError(f"Core {version} still unavailable after two hours. "
+                       "Stop and review partial publication under #93.")
 
 
 def build(directory, version, commit):

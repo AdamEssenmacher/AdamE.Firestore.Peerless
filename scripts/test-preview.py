@@ -3,8 +3,39 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
+import subprocess
 
 import preview
+
+
+class IndexTests(unittest.TestCase):
+    @patch("preview.time.sleep")
+    @patch("preview.time.monotonic")
+    @patch("preview.subprocess.check_output")
+    def test_slow_index_after_transient_failures(self, fetch, clock, sleep):
+        now = [0]
+        clock.side_effect = lambda: now[0]
+        sleep.side_effect = lambda seconds: now.__setitem__(0, now[0] + seconds)
+        fetch.side_effect = [
+            subprocess.CalledProcessError(22, "curl"), subprocess.TimeoutExpired("curl", 30),
+            "invalid", '{"versions":"0.1.0-preview.3"}',
+            *(['{"versions":["0.1.0-preview.30"]}'] * 130),
+            '{"versions":["0.1.0-preview.3"]}']
+        preview.wait_for_core("0.1.0-preview.3")
+        self.assertGreater(now[0], 3600)
+        self.assertEqual(fetch.call_count, 135)
+
+    @patch("preview.time.sleep")
+    @patch("preview.time.monotonic")
+    @patch("preview.subprocess.check_output")
+    def test_missing_version_times_out_with_bounded_final_request(self, fetch, clock, sleep):
+        clock.side_effect = [0, 7195, 7198, 7200]
+        fetch.return_value = '{"versions":[]}'
+        with self.assertRaisesRegex(TimeoutError, "partial publication"):
+            preview.wait_for_core("0.1.0-preview.3")
+        self.assertEqual(fetch.call_args.kwargs["timeout"], 5)
+        sleep.assert_called_once_with(2)
 
 
 class CandidateTests(unittest.TestCase):
