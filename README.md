@@ -73,7 +73,8 @@ to hosted runners.
 
 A PR can change its own workflow. In **Settings → Actions → General**, keep fork workflow approval set to
 **Require approval for all external contributors**. Review workflow and build changes before approving a run.
-The Mac's job-start hook separately checks the workflow, job, owner and PR source repository and rejects forks.
+The Mac's job-start hook must independently reject forks before checkout. Verify the installed policy using
+the [runner audit checklist](docs/release-operations.md#mac-mini-audit) before relying on it.
 These controls still depend on careful review of code that can run with the Mac user's permissions.
 
 If the Mac is offline, set the variable to `false` or remove it before starting a new PR run. This does not

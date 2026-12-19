@@ -1,0 +1,64 @@
+"""Read-only maintainer check of repository-side mobile preview prerequisites."""
+import json
+import subprocess
+import sys
+
+OWNER = "AdamEssenmacher"
+REPO = f"repos/{OWNER}/AdamE.Firestore.Peerless"
+ENV = "environments/nuget-preview"
+
+
+def get(path):
+    return json.loads(subprocess.check_output(["gh", "api", "--method", "GET", f"{REPO}/{path}"]))
+
+
+def owner_gate(environment):
+    rules = [r for r in environment["protection_rules"] if r["type"] == "required_reviewers"]
+    return (environment.get("can_admins_bypass") is False and len(rules) == 1
+            and rules[0].get("prevent_self_review") is False
+            and [(r["type"], r["reviewer"].get("login")) for r in rules[0]["reviewers"]]
+            == [("User", OWNER)])
+
+
+def checks(read=get):
+    forks = read("actions/permissions/fork-pr-contributor-approval")
+    yield "Fork approvals for all external contributors", forks["approval_policy"] == "all_external_contributors"
+    yield "Mac mini requires owner review without admin bypass", owner_gate(read("environments/peerless-mini"))
+    preview = read(ENV)
+    yield "Preview requires owner review without admin bypass", owner_gate(preview)
+    custom = preview.get("deployment_branch_policy")
+    only_main = False
+    if custom == {"protected_branches": False, "custom_branch_policies": True}:
+        policies = read(ENV + "/deployment-branch-policies")
+        only_main = (policies["total_count"] == 1 and
+                     [(p["type"], p["name"]) for p in policies["branch_policies"]] == [("branch", "main")])
+    yield "Only the main branch can deploy a preview", only_main
+    yield "Main reports protection enabled", read("branches/main")["protected"] is True
+    # Inspect environment variables only. A similarly named repo variable would not prove setup here.
+    names = read(ENV + "/variables?per_page=100")
+    found = False
+    page = 1
+    while True:
+        found = any(v["name"] == "NUGET_USER" and v["value"].strip() for v in names["variables"])
+        if found or len(names["variables"]) < 100:
+            break
+        page += 1
+        names = read(ENV + f"/variables?per_page=100&page={page}")
+    yield "Preview environment defines NUGET_USER", found
+
+
+def main():
+    ok = True
+    try:
+        for name, passed in checks():
+            print("PASS" if passed else "BLOCKED", name)
+            ok &= passed
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError, AttributeError):
+        print("Cannot verify GitHub settings. Check gh access and the release runbook.", file=sys.stderr)
+        return 2
+    print("Manually verify the runner hook, branch and tag rules, NuGet policy and #93 evidence.")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
