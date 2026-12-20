@@ -12,11 +12,11 @@ class Preflight(unittest.TestCase):
                        "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True}}
         self.policy = {"total_count": 1, "branch_policies": [{"type": "branch", "name": "main"}]}
         self.forks = {"approval_policy": "all_external_contributors"}
-        self.variables = {"variables": [{"name": "NUGET_USER", "value": "fixture"}]}
+        self.variables = {"total_count": 1, "variables": [{"name": "NUGET_USER", "value": "fixture"}]}
         self.data = {"actions/permissions/fork-pr-contributor-approval": self.forks,
                      "environments/peerless-mini": copy.deepcopy(environment),
                      ENV: environment, ENV + "/deployment-branch-policies": self.policy,
-                     ENV + "/variables?per_page=100": self.variables, "branches/main": {"protected": True}}
+                     ENV + "/variables?per_page=30&page=1": self.variables, "branches/main": {"protected": True}}
 
     def failures(self):
         return [label for label, passed in checks(self.data.__getitem__) if not passed]
@@ -25,9 +25,17 @@ class Preflight(unittest.TestCase):
         self.assertEqual([], self.failures())
 
     def test_environment_variable_on_next_page(self):
-        self.data[ENV + "/variables?per_page=100"] = {"variables": [{"name": "other"}] * 100}
-        self.data[ENV + "/variables?per_page=100&page=2"] = self.variables
+        self.data[ENV + "/variables?per_page=30&page=1"] = {
+            "total_count": 31, "variables": [{"name": f"OTHER_{i}"} for i in range(30)]}
+        self.variables["total_count"] = 31
+        self.data[ENV + "/variables?per_page=30&page=2"] = self.variables
         self.assertEqual([], self.failures())
+        self.variables["variables"][0]["value"] = " "
+        self.assertEqual(["Preview environment defines NUGET_USER"], self.failures())
+
+    def test_missing_variable_on_full_final_page(self):
+        self.variables.update(total_count=30, variables=[{"name": f"OTHER_{i}"} for i in range(30)])
+        self.assertEqual(["Preview environment defines NUGET_USER"], self.failures())
 
     def test_wrong_ref_or_extra_rules(self):
         for kind, name, count in [("branch", "*", 1), ("tag", "main", 1), ("branch", "main", 2)]:

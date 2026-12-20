@@ -35,15 +35,16 @@ def checks(read=get):
     yield "Only the main branch can deploy a preview", only_main
     yield "Main reports protection enabled", read("branches/main")["protected"] is True
     # Inspect environment variables only. A similarly named repo variable would not prove setup here.
-    names = read(ENV + "/variables?per_page=100")
-    found = False
     page = 1
+    seen = 0
     while True:
-        found = any(v["name"] == "NUGET_USER" and v["value"].strip() for v in names["variables"])
-        if found or len(names["variables"]) < 100:
+        response = read(ENV + f"/variables?per_page=30&page={page}")
+        variables = response["variables"]
+        found = any(v["name"] == "NUGET_USER" and v["value"].strip() for v in variables)
+        seen += len(variables)
+        if found or not variables or seen >= response["total_count"]:
             break
         page += 1
-        names = read(ENV + f"/variables?per_page=100&page={page}")
     yield "Preview environment defines NUGET_USER", found
 
 
