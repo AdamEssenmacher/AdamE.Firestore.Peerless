@@ -176,7 +176,9 @@ case "$cmd" in
     fi ;;
   shell)
     case "$*" in
-      "tail -n 3 "*-run.txt) echo "outcome: completed" ;;
+      "tail -n 3 "*-run.txt)
+        if [ "${FAKE_NO_OUTCOME:-0}" = 1 ]; then exit 1; fi
+        echo "outcome: completed" ;;
       getprop) cat "$state/props" 2>/dev/null || true ;;
       "getprop ro.boot.qemu"|"getprop ro.kernel.qemu") echo "${FAKE_QEMU:-}" ;;
       "settings get global hidden_api_policy") cat "$state/policy" ;;
@@ -217,7 +219,7 @@ scenario() {
   shift 6
   local status=0
   local -a launch=("$root/scripts/run-android-benchmark.sh" "$serial" peerless-direct)
-  if [ "$name" = workload ]; then launch+=(--es workload smoke); fi
+  if [[ "$name" == workload* ]]; then launch+=(--es workload smoke); fi
   if [ "$name" = extras ]; then launch+=(--es sizes 10 --es label "two words"); fi
   env PATH="$bin:$PATH" FAKE_STATE="$state" FAKE_RUN="$sample_run" RESULTS_DIR="$state/results" "$@" \
     "${launch[@]}" > "$state/stdout" 2> "$state/stderr" || status=$?
@@ -228,7 +230,7 @@ scenario() {
     [ -f "$(echo "$state"/results/*/summary.md)" ] || fail "$name: no summary.md"
   else
     [ ! -f "$(echo "$state"/results/*/summary.md)" ] || fail "$name: summarized rejected run"
-    if [ "$name" != workload ]; then
+    if [[ "$name" != workload* ]]; then
       [ -s "$(echo "$state"/results/*/logcat.txt)" ] || fail "$name: missing failure log"
     fi
   fi
@@ -322,6 +324,12 @@ contains "workload validation" "Missing workload completion for smoke" "$err"
 contains "workload releases port" "reverse --remove tcp:8181" "$calls"
 lacks "workload global settings" "settings " "$calls"
 lacks "workload logcat" "logcat" "$calls"
+
+# A workload with an unwritable run file exits the process. The wait must not require an outcome or logcat.
+expected_status=1 scenario workload-crash SERIAL4 262144 262144 262144 "" ALLOW_DEVICE=1 FAKE_QEMU=0 PEERLESS_WORKLOAD=smoke FAKE_NO_OUTCOME=1
+contains "workload crash detected" "outcome: process-died" "$host"
+contains "workload crash releases port" "reverse --remove tcp:8181" "$calls"
+lacks "workload crash avoids logcat" "logcat" "$calls"
 
 # A device whose main buffer is 1.5 MiB with nothing to confirm it: main stays as it is, and the run says so.
 scenario device-unknown SERIAL2 1572864 262144 262144 "" ALLOW_DEVICE=1 FAKE_QEMU=0

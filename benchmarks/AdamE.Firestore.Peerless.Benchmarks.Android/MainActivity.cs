@@ -51,7 +51,8 @@ public sealed class MainActivity : Activity
         }
 
         global::Android.Content.Context context = ApplicationContext ?? this;
-        if (intent.HasExtra("workload"))
+        bool workload = intent.HasExtra("workload");
+        if (workload)
             statusView!.KeepScreenOn = keepAwake = true;
         run = Task.Run(async () =>
         {
@@ -65,7 +66,8 @@ public sealed class MainActivity : Activity
                 catch (Exception exception)
                 {
                     // Bad intent extras: record why, where the script looks, instead of leaving it to see a dead process.
-                    BenchmarkRunner.RecordStartupFailure(context, intent, exception);
+                    if (!BenchmarkRunner.RecordStartupFailure(context, intent, exception) && workload)
+                        Environment.FailFast("Could not record invalid workload arguments.", exception);
                     Status($"Bad intent extras: {exception.Message}");
                     return;
                 }
@@ -74,6 +76,10 @@ public sealed class MainActivity : Activity
             }
             catch (Exception exception)
             {
+                // Workloads never poll logcat. Preserve partial results and let the launcher
+                // detect process death if even opening or flushing the result files failed.
+                if (workload)
+                    Environment.FailFast("Could not write workload results.", exception);
                 Log.Error(BenchmarkRunner.Tag, $"PEERLESS_DONE crashed: {exception}");
             }
             finally

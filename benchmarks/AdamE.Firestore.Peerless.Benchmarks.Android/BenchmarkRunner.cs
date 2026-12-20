@@ -87,8 +87,9 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
 
     private EmulatorWriter Emulator => emulator ?? throw new InvalidOperationException("Not connected.");
 
-    private static string ResultsDirectory(Context context) =>
-        context.GetExternalFilesDir(null)?.AbsolutePath ?? context.FilesDir?.AbsolutePath
+    private static string ResultsDirectory(Context context, bool workload) =>
+        // Workload launchers poll only the external file. A private fallback would be invisible to adb.
+        context.GetExternalFilesDir(null)?.AbsolutePath ?? (workload ? null : context.FilesDir?.AbsolutePath)
             ?? throw new InvalidOperationException("The app has no files directory.");
 
     /// <summary>
@@ -98,15 +99,15 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
     /// (the mode whose files it pulls), even when that extra is what failed. Never throws; a failure to write the run
     /// file is added to the logged line.
     /// </summary>
-    public static void RecordStartupFailure(Context context, Intent? intent, Exception exception) => _ = StartupFailure.Record(
+    public static bool RecordStartupFailure(Context context, Intent? intent, Exception exception) => StartupFailure.Record(
         exception,
         intent?.GetStringExtra("mode"),
-        () => ResultsDirectory(context),
+        () => ResultsDirectory(context, intent?.HasExtra("workload") == true),
         static line => Log.Error(Tag, line));
 
     public async Task RunAsync()
     {
-        string directory = ResultsDirectory(context);
+        string directory = ResultsDirectory(context, options.Workload is not null);
         using var writer = new ResultWriter(directory, options.ModeName);
         results = writer;
         writer.Note("mode", options.ModeName);
