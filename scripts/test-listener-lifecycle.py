@@ -69,27 +69,49 @@ class LifecycleDriver(unittest.TestCase):
             coordinate(Mock(), Mock(), self.fail, Mock(side_effect=TimeoutError), self.fail, Mock(), thaw)
         thaw.assert_called_once()
 
-    def test_probe_failure_stops_xctest_and_removes_only_its_unique_bundle(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"DEVELOPMENT_TEAM": "test"}), \
-                patch.object(listener_probe.uuid, "uuid4", return_value=Mock(hex="abc")), \
-                patch.object(listener_probe, "wait", side_effect=RuntimeError("probe failed")), \
+    def test_build_and_install_do_not_consume_xctest_deadline(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(listener_probe.uuid, "uuid4", return_value=Mock(hex="a"*32)), \
                 patch.object(subprocess, "run") as run, patch.object(subprocess, "Popen") as start:
             root = Path(directory)
             plan = root / "Build/Products/test.xctestrun"
             plan.parent.mkdir(parents=True)
-            bundle = "com.adame.firestore.peerless.ListenerProbe.abc.xctrunner"
+            bundle = "com.adame.firestore.peerless.ListenerProbe." + "a"*32 + ".xctrunner"
             target = {"TestHostBundleIdentifier": bundle}
             plan.write_bytes(plistlib.dumps({"TestConfigurations": [{"TestTargets": [target]}]}))
-            start.return_value.poll.return_value = None
-            with self.assertRaisesRegex(RuntimeError, "probe failed"):
-                listener_probe.observe("iphone", "test", ["benchmark"], root)
-            start.return_value.terminate.assert_called_once()
+
+            def build(command, **kwargs):
+                start.assert_not_called()
+                if command == ["benchmark"]:
+                    self.assertEqual(kwargs["env"]["PEERLESS_PROBE_PLAN"], str(plan))
+                    raise subprocess.CalledProcessError(1, command)
+
+            run.side_effect = build
+            with self.assertRaises(subprocess.CalledProcessError):
+                listener_probe.observe("ios", "test", ["benchmark"], root)
             self.assertEqual(run.call_count, 2)
-            self.assertEqual(run.call_args.args[0], ["xcrun", "devicectl", "device", "uninstall", "app",
-                                                      "--device", "test", bundle])
+            start.assert_not_called()
             test = plistlib.loads(plan.read_bytes())["TestConfigurations"][0]["TestTargets"][0]
             self.assertEqual(test["SystemAttachmentLifetime"], "deleteAlways")
             self.assertEqual(test["PreferredScreenCaptureFormat"], "none")
+
+    def test_probe_failure_stops_xctest_and_removes_only_its_unique_bundle(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(listener_probe, "wait", side_effect=RuntimeError("probe failed")), \
+                patch.object(subprocess, "run") as run, patch.object(subprocess, "Popen") as start:
+            plan = Path(directory) / "Build/Products/test.xctestrun"
+            plan.parent.mkdir(parents=True)
+            bundle = "com.adame.firestore.peerless.ListenerProbe." + "a"*32 + ".xctrunner"
+            target = {"TestHostBundleIdentifier": bundle}
+            plan.write_bytes(plistlib.dumps({"TestConfigurations": [{"TestTargets": [target]}]}))
+            start.return_value.poll.return_value = None
+            with patch.dict(os.environ, {"PEERLESS_PROBE_PLAN": str(plan)}), \
+                    self.assertRaisesRegex(RuntimeError, "probe failed"), listener_probe.running("iphone", "test"):
+                self.fail("The driver cannot run until XCTest is ready")
+            start.return_value.terminate.assert_called_once()
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0], ["xcrun", "devicectl", "device", "uninstall", "app",
+                                                      "--device", "test", bundle])
 
     def test_background_again_before_last_write(self):
         lines = []

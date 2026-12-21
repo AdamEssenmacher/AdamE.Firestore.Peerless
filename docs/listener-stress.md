@@ -66,7 +66,8 @@ The equivalent option for individual lifecycle runs is `PEERLESS_REQUIRE_SUSPENS
   `isFrozen=true` in the benchmark process record for the original PID before and after the external
   write, then requests an unfreeze even if the check or write failed. This exercises a directed freeze.
   The OS can otherwise keep its previous foreground app runnable for the entire test.
-* On iPhone, Xcode installs a separate temporary XCTest runner with a unique bundle ID. It presses Home,
+* On iPhone, Xcode builds a separate temporary XCTest runner with a unique bundle ID. Its first
+  marker timeout starts only after the benchmark build, install and launch. XCTest presses Home,
   waits for `XCUIApplicationStateRunningBackgroundSuspended`, and checks the same state again when
   the host confirms the write. File markers in the runner's own container coordinate activation with
   the host. Keep the screen unlocked and let XCTest perform all three rounds. The host disables test

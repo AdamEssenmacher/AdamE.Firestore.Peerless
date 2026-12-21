@@ -1,7 +1,9 @@
 """Run a temporary standalone XCTest observer around one iOS lifecycle benchmark."""
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -44,17 +46,22 @@ def wait(platform, target, bundle, name, process=None):
     raise RuntimeError(f"XCTest did not confirm {name}.")
 
 
+def xcode(platform, target):
+    destination = "platform=iOS Simulator" if platform == "ios" else "platform=iOS"
+    return ["xcodebuild", "-destination", destination + ",id=" + target, "-parallel-testing-enabled", "NO",
+            "-collect-test-diagnostics", "never", "-jobs", "2"]
+
+
 def observe(platform, target, runner, tmp):
     identifier = "com.adame.firestore.peerless.ListenerProbe." + uuid.uuid4().hex
     bundle = identifier + ".xctrunner"
-    destination = "platform=iOS Simulator" if platform == "ios" else "platform=iOS"
-    common = ["xcodebuild", "-destination", destination + ",id=" + target, "-parallel-testing-enabled", "NO",
-              "-collect-test-diagnostics", "never", "-jobs", "2"]
     source = Path(__file__).parent
     shutil.copytree(source / "ListenerProbe.xcodeproj", tmp / "ListenerProbe.xcodeproj")
     shutil.copy(source / "ListenerProbe.m", tmp)
-    build = common + ["-project", str(tmp / "ListenerProbe.xcodeproj"), "-scheme", "ListenerProbe",
-                      "-derivedDataPath", str(tmp), "PRODUCT_BUNDLE_IDENTIFIER=" + identifier, "build-for-testing"]
+    build = xcode(platform, target) + [
+        "-project", str(tmp / "ListenerProbe.xcodeproj"), "-scheme", "ListenerProbe",
+        "-derivedDataPath", str(tmp), "PRODUCT_BUNDLE_IDENTIFIER=" + identifier, "build-for-testing"
+    ]
     if platform == "iphone":
         # Xcode-managed wildcard profiles cannot be used with manual signing. No provisioning updates.
         if not os.getenv("DEVELOPMENT_TEAM"):
@@ -69,13 +76,29 @@ def observe(platform, target, runner, tmp):
     test.update(SystemAttachmentLifetime="deleteAlways", UserAttachmentLifetime="deleteAlways",
                 PreferredScreenCaptureFormat="none")
     plan.write_bytes(plistlib.dumps(config))
+    # Do not start the XCTest clock during NativeAOT build, install or database reset.
+    subprocess.run(runner, env=dict(os.environ, PEERLESS_PROBE_PLAN=str(plan)), check=True)
+
+
+@contextmanager
+def running(platform, target):
+    """Called by the lifecycle driver only after the benchmark app launches."""
+    plan = Path(os.environ["PEERLESS_PROBE_PLAN"])
+    config = plistlib.loads(plan.read_bytes())
+    test, = config["TestConfigurations"][0]["TestTargets"]
+    bundle = test["TestHostBundleIdentifier"]
+    if not re.fullmatch(r"com\.adame\.firestore\.peerless\.ListenerProbe\.[0-9a-f]{32}\.xctrunner", bundle):
+        raise RuntimeError("Unexpected XCTest bundle.")
+    tmp = plan.parents[2]
     cleanup = (["xcrun", "simctl", "uninstall", target, bundle] if platform == "ios" else
                ["xcrun", "devicectl", "device", "uninstall", "app", "--device", target, bundle])
-    process = subprocess.Popen(common + ["-xctestrun", str(plan), "-resultBundlePath", str(tmp / "report.xcresult"),
-                                        "test-without-building"])
+    # The driver transcript may be shared. Keep Xcode's private target details out of it.
+    process = subprocess.Popen(xcode(platform, target) + [
+        "-xctestrun", str(plan), "-resultBundlePath", str(tmp / "report.xcresult"), "test-without-building"
+    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         wait(platform, target, bundle, "ready", process)
-        subprocess.run(runner, env=dict(os.environ, PEERLESS_PROBE_BUNDLE=bundle), check=True)
+        yield bundle
         if process.wait(timeout=60):
             raise RuntimeError("XCTest observer failed.")
     finally:
@@ -88,7 +111,7 @@ def observe(platform, target, runner, tmp):
                     process.kill()
                     process.wait()
         finally:
-            subprocess.run(cleanup, check=True, timeout=25)
+            subprocess.run(cleanup, check=True, capture_output=True, timeout=25)
 
 
 if __name__ == "__main__":

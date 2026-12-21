@@ -1,4 +1,5 @@
 """Host driver for the mobile benchmark apps. Called after the runner validates the demo emulator."""
+from contextlib import nullcontext
 import json
 import os
 import re
@@ -116,7 +117,6 @@ def run(platform, target, launch, port, path, out, host):
         # The launchers use isolated Python. Only allow this script directory for the probe.
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import listener_probe as probe
-        bundle = os.environ["PEERLESS_PROBE_BUNDLE"]
 
     def observe(index, edge):
         if probe:
@@ -184,8 +184,9 @@ def run(platform, target, launch, port, path, out, host):
     def thaw():
         adb("am", "unfreeze", BUNDLE)
 
-    coordinate(wait, background, foreground, write, observe=observe if strict else None,
-               thaw=thaw if strict and platform == "android" else None)
+    with probe.running(platform, target) if probe else nullcontext() as bundle:
+        coordinate(wait, background, foreground, write, observe=observe if strict else None,
+                   thaw=thaw if strict and platform == "android" else None)
 
 
 if __name__ == "__main__":
