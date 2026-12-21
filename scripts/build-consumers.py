@@ -52,6 +52,13 @@ def build(platform, out, work, emulator, dependencies, candidate=None):
     app = work / "app"
     shutil.copytree(ROOT / "tests/consumers", app, ignore=shutil.ignore_patterns("bin", "obj"))
     shutil.copy2(ROOT / "global.json", app)
+    # Keep the public sample synchronized with the source compiled and run below.
+    sample = (app / "ItemListeners.cs").read_text().strip()
+    for name in (CORE, package):
+        with ZipFile(feed / f"{name}.{version}.nupkg") as archive:
+            guide = archive.read("README.md").decode().replace("\r\n", "\n")
+            if f"```csharp\n{sample}\n```" not in guide:
+                raise RuntimeError(f"The README in {name} does not match the consumer example")
     cache = work / "packages"
     env = dict(os.environ, NUGET_PACKAGES=str(cache), NUGET_HTTP_CACHE_PATH=str(work / "http"))
     # Restrict Peerless to the just-validated feed. The SDK and bindings come from NuGet.

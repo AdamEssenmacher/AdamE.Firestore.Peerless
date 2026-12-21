@@ -66,7 +66,7 @@ def check_repack(root, platform, package, feed):
         validate(root, built, package, VERSION)
 
     with ZipFile(feed / f"{package}.{VERSION}.nupkg") as archive:
-        for defect in ("missing native asset", "version drift"):
+        for defect in ("missing native asset", "version drift", "stale README", "wrong license"):
             broken = BytesIO()
             with ZipFile(broken, "w") as output:
                 for name in archive.namelist():
@@ -75,6 +75,10 @@ def check_repack(root, platform, package, feed):
                     data = archive.read(name)
                     if defect == "version drift" and name.endswith(".nuspec"):
                         data = data.replace(VERSION.encode(), b"9.9.9")
+                    if defect == "stale README" and name == "README.md":
+                        data = b"outdated"
+                    if defect == "wrong license" and name.endswith(".nuspec"):
+                        data = data.replace(b">MIT</license>", b">Apache-2.0</license>")
                     output.writestr(name, data)
             with ZipFile(broken) as candidate:
                 try:

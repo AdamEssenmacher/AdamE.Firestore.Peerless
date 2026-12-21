@@ -15,6 +15,7 @@
     <PackageReference Include="AdamE.Firestore.Peerless.iOS" Version="[$(PeerlessVersion)]" />
     <PackageReference Include="AdamE.Firebase.iOS.CloudFirestore" Version="[$(ConsumerFirestoreVersion)]"
                       Condition="'$(ConsumerFirestoreVersion)' != ''" />
+    <Compile Include="../ItemListeners.cs" />
     <Compile Include="../Smoke.cs" />
   </ItemGroup>
 </Project>

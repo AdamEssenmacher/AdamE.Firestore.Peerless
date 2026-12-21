@@ -12,11 +12,38 @@ On Android and iOS, the scope is listening without peers. Apps keep building que
 and decoding. Full NativeAOT on both platforms is required. Everything is measured against the Firestore emulator,
 compared with the naive peered approach.
 
-Status: the wire format, the .NET decoder and both shims exist, and both are benchmarked against the peered approach
-under NativeAOT. Nothing is published as a NuGet yet.
+## Get started on Android or iOS
 
-To try it as packages before then, pack the core, Android and iOS libraries into a local feed and add that folder to the
-app's NuGet sources. Packing needs macOS with Xcode, the `android` and `ios` workloads, Android SDK platform 37.0
+The [mobile installation and migration guide](src/MobileREADME.md) is included in each mobile NuGet
+and in the shared core. It covers query and document listeners, metadata, disposal, error recovery,
+and troubleshooting Release NativeAOT builds.
+
+To try the preview before public distribution, [build a local feed](#build-a-local-feed).
+Add its absolute path to the app's `NuGet.Config` alongside NuGet.org. If the app has no
+configuration yet, create this file next to the solution and replace the sample path.
+
+```xml
+<configuration>
+  <packageSources>
+    <add key="peerless-local" value="/absolute/path/to/peerless-feed" />
+  </packageSources>
+</configuration>
+```
+
+Set `PEERLESS_VERSION` to the version printed by the packing script. From a single-target
+Android project, install the package with the following command.
+
+```bash
+dotnet package add AdamE.Firestore.Peerless.Android --version "$PEERLESS_VERSION"
+```
+
+For iOS use `AdamE.Firestore.Peerless.iOS` instead. Both bring in the matching core automatically.
+To try the same sample without a cloud project, run the
+[standalone package consumers](tests/consumers/README.md) against the Firestore emulator.
+
+## Build a local feed
+
+Packing needs macOS with Xcode, the `android` and `ios` workloads, Android SDK platform 37.0
 (`platforms;android-37.0`, which the .NET 11 Android build compiles against), and what Gradle needs to build the Android
 shim: the Android SDK with platform 36, the JDK the .NET Android build uses (17 or 21; Gradle 8.13 doesn't run on 24 or
 later), and network access the first time (Gradle, its Android plugin and Firestore's library download then). All three
@@ -100,7 +127,8 @@ IDisposable listening = PeerlessListener.Listen(
     snapshot =>
     {
         foreach (FirestoreDocument document in snapshot.Documents)
-            Console.WriteLine($"{document.Id}: {document.Fields["name"].AsString()}");
+            if (document.Fields.TryGetValue("name", out var field) && field.TryGetString(out var name))
+                Console.WriteLine($"{document.Id}: {name}");
     },
     error => Console.WriteLine(error.Message));   // required: FirestoreListenException or PeerlessFormatException
 ```
@@ -109,7 +137,7 @@ Disposing stops the listener from any thread: once `Dispose()` returns, no callb
 you call it from inside a callback, which then is the last one). Because `Dispose()` waits for a callback in flight,
 don't block inside a callback on a thread that is disposing that listener, and don't call `Dispose()` while holding a
 lock the callback also takes; either deadlocks. The first error stops the listener. If you call `Listen` off the main
-thread, the first callback can arrive before `Listen` returns (an early error is held and posted after it returns).
+thread, either callback may run before you store the returned handle.
 Exceptions thrown from your callbacks are not caught, as with ordinary Firestore listeners.
 
 ### Native macOS
@@ -216,7 +244,8 @@ IDisposable listening = PeerlessListener.Listen(
     snapshot =>
     {
         foreach (FirestoreDocument document in snapshot.Documents)
-            Console.WriteLine($"{document.Id}: {document.Fields["name"].AsString()}");
+            if (document.Fields.TryGetValue("name", out var field) && field.TryGetString(out var name))
+                Console.WriteLine($"{document.Id}: {name}");
     },
     error => Console.WriteLine(error.Message));
 ```
@@ -226,8 +255,8 @@ against the `FirebaseFirestoreInternal` and `FirebaseCore` frameworks that `Adam
 embeds. `src/AdamE.Firestore.Peerless.iOS` builds it with `ios/build-shim.sh` (Xcode needed) and packages it into the
 assembly's `.resources.zip`, as a binding NuGet does. It is compiled against Firebase iOS 12.18.0, and `Listen` refuses
 a different Firebase major version at run time. The device (`ios-arm64`) slice has run the benchmark on one
-iPhone ([findings](results/FINDINGS-devices.md)). The listener's contract (threads, removal, errors, lifetime) matches
-Android's and is in `PeerlessListener`'s docs.
+iPhone ([findings](results/FINDINGS-devices.md)). Firestore uses the main queue by default on iOS. For custom
+queues, see the [mobile API contract](docs/mobile-api.md).
 
 ## Benchmarks (iOS)
 
