@@ -114,6 +114,31 @@ class PhysicalQualification(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "outside"):
                 runner.evidence_folder(runner.ROOT / "results")
 
+    def test_evidence_rejects_checkout_aliases_before_creating_directories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory).resolve()
+            checkout = parent / "Peerless"
+            checkout.mkdir()
+            link = parent / "alias"
+            link.symlink_to(checkout, target_is_directory=True)
+            alternate = parent / "peerless"
+            aliases = [checkout, link]
+            if alternate.exists() and alternate.samefile(checkout):
+                aliases.append(alternate)
+            else:
+                # On case-sensitive volumes a different spelling can name a valid sibling.
+                alternate.mkdir()
+            with patch.object(runner, "ROOT", checkout):
+                for alias in aliases:
+                    for destination in (alias, alias / "results" / "raw"):
+                        with self.subTest(destination=destination), self.assertRaisesRegex(AssertionError, "outside"):
+                            runner.evidence_folder(destination)
+                self.assertEqual(list(checkout.iterdir()), [])
+                sibling = parent / "Peerless-logs"
+                self.assertTrue(runner.evidence_folder(sibling).parent.samefile(sibling))
+                if alternate not in aliases:
+                    self.assertTrue(runner.evidence_folder(alternate).parent.samefile(alternate))
+
     def test_success_exit_with_bad_stress_evidence_stops_before_second_preflight(self):
         args = SimpleNamespace(platform="android", target="selected", seed=7501, confirm_test_device=True,
                                evidence_root=None, require_suspension=False)

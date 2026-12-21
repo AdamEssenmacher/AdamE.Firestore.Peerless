@@ -96,7 +96,14 @@ def preflight(platform, target):
 
 def evidence_folder(root):
     base = (root or Path.home() / ".peerless" / "qualification").expanduser().resolve()
-    require(base != ROOT and ROOT not in base.parents, "Keep private evidence outside the checkout.")
+    # resolve() can preserve alternate spellings on case-insensitive volumes.
+    # Check filesystem identity before creating even a missing parent in the checkout.
+    for ancestor in (base, *base.parents):
+        try:
+            inside = ancestor.samefile(ROOT)
+        except FileNotFoundError:
+            continue
+        require(not inside, "Keep private evidence outside the checkout.")
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
     return Path(tempfile.mkdtemp(prefix="listeners-", dir=base))
 
