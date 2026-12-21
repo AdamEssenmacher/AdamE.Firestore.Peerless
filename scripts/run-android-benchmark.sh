@@ -133,6 +133,23 @@ trap cleanup EXIT
 # The run clears the emulator's database, so make sure it's ours (scripts/lib/benchmark-checks.sh, shared with iOS).
 check_firestore_emulator 127.0.0.1 "$port"
 
+# A second workload must not stop the running app, delete results or reset its database.
+# Baselines can reuse an existing mapping. Never replace a mapping won by a concurrent launcher.
+if [ "$app_host" = "127.0.0.1" ]; then
+  forwards="$(adb -s "$serial" reverse --list)"
+  if awk -v device="tcp:$port" '$2 == device { found = 1 } END { exit !found }' <<<"$forwards"; then
+    if [ -n "$workload" ]; then
+      echo "Workloads require an unused reverse port. Choose another FIRESTORE_PORT." >&2
+      exit 1
+    fi
+  elif adb -s "$serial" reverse --no-rebind "tcp:$port" "tcp:$port" >/dev/null; then
+    reversed=1
+  else
+    echo "Could not reserve reverse port $port. Check adb and choose an unused FIRESTORE_PORT." >&2
+    exit 1
+  fi
+fi
+
 # Extra build properties, if any: BUILD_ARGS="-p:Name=Value"
 benchmark_build_options android android-arm64 "$@"
 dotnet build "$project" -c Release ${BUILD_ARGS:-} "${benchmark_args[@]}"
@@ -151,19 +168,6 @@ if [ -z "$workload" ]; then
   adb -s "$serial" shell settings put global hidden_api_policy 1
   [ "$(adb -s "$serial" shell settings get global hidden_api_policy | tr -d '\r')" = "1" ] \
     || { echo "Could not set hidden_api_policy on $serial; ART reference-table dumps will be missing." >&2; }
-fi
-if [ "$app_host" = "127.0.0.1" ]; then
-  # Any forward that already exists for this device port, whatever it points at, stays as it is and isn't removed
-  # afterwards either. (A here-string, not a pipe: grep -q closing early would fail the pipe under pipefail.)
-  forwards="$(adb -s "$serial" reverse --list)"
-  if [ -n "$workload" ] && awk -v device="tcp:$port" '$2 == device { found = 1 } END { exit !found }' <<<"$forwards"; then
-    echo "Workloads require an unused reverse port. Choose another FIRESTORE_PORT." >&2
-    exit 1
-  fi
-  if ! awk -v device="tcp:$port" '$2 == device { found = 1 } END { exit !found }' <<<"$forwards"; then
-    adb -s "$serial" reverse "tcp:$port" "tcp:$port" >/dev/null
-    reversed=1
-  fi
 fi
 # ART's reference-table dumps are long: a bigger ring buffer keeps them from being overwritten before they're pulled.
 for i in "${!log_buffers[@]}"; do
@@ -234,7 +238,11 @@ while ((SECONDS < deadline)); do
     # The run file is removed before launch and checked against launch_id after pulling.
     result="$(adb -s "$serial" shell tail -n 3 "$files/$mode-run.txt" 2>/dev/null | tr -d '\r' || true)"
     if grep -qx 'outcome: completed' <<<"$result"; then outcome="done"; break; fi
-    if grep -qx 'outcome: failed' <<<"$result"; then outcome="failed"; break; fi
+    # Also tolerate older writers that flush the failed marker before the exception.
+    if grep -qx 'outcome: failed' <<<"$result" && grep -q '^failure: ' <<<"$result"; then
+      outcome="failed"
+      break
+    fi
   else
     done_line="$(adb -s "$serial" logcat -d -s PeerlessBench | grep -m1 -o "PEERLESS_DONE [a-z]*" || true)"
     if [ "$done_line" = "PEERLESS_DONE completed" ]; then outcome="done"; break; fi

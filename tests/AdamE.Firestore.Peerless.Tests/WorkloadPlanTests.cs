@@ -11,6 +11,19 @@ public sealed class WorkloadPlanTests
     }
 
     [Fact]
+    public void Failure_reason_is_visible_when_the_launcher_observes_the_terminal_marker()
+    {
+        var notes = new List<string>();
+        RunFailure.Publish(new InvalidOperationException("first\nsecond"), (key, value) =>
+        {
+            if (key == "outcome")
+                Assert.Contains("first | second", Assert.Single(notes));
+            notes.Add($"{key}: {value}");
+        });
+        Assert.Equal("outcome: failed", notes.Last());
+    }
+
+    [Fact]
     public async Task Cleanup_retains_convergence_failure_and_attempts_every_release()
     {
         var timeout = new TimeoutException("convergence");

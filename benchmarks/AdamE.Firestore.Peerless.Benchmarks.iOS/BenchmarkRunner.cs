@@ -220,8 +220,7 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
         catch (Exception exception)
         {
             // The failure first: the script stops reading at the outcome line.
-            writer.Note("failure", exception.ToString().ReplaceLineEndings(" | "));
-            writer.Note("outcome", "failed");
+            RunFailure.Publish(exception, writer.Note);
             Report($"PEERLESS_DONE failed: {exception}");
         }
     }

@@ -189,8 +189,7 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
         }
         catch (Exception exception)
         {
-            writer.Note("outcome", "failed");
-            writer.Note("failure", exception.ToString().ReplaceLineEndings(" | "));
+            RunFailure.Publish(exception, writer.Note);
             Report($"PEERLESS_DONE failed: {exception}");
         }
     }

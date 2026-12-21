@@ -133,6 +133,7 @@ case "$cmd" in
       exit 1
     fi
     if [[ "$1" == *-run.txt ]] && [ -f "$state/host" ]; then
+      if [ -f "$state/polled" ]; then cp "$state/polled" "$2"; exit 0; fi
       sed "s/^emulator: .*/emulator: $(cat "$state/host")/" "$FAKE_RUN/${1##*/}" > "$2"
       echo "launchId: ${FAKE_LAUNCH_ID:-$(cat "$state/launchId")}" >> "$2"
     else
@@ -140,7 +141,13 @@ case "$cmd" in
     fi ;;
   reverse)
     case "$1" in
-      --list) cat "$state/reverse" 2>/dev/null || true ;;
+      --list)
+        if [ "${FAKE_PORT:-}" = occupied ]; then echo "host tcp:8181 tcp:9001" > "$state/reverse"; fi
+        cat "$state/reverse" 2>/dev/null || true ;;
+      --no-rebind)
+        if [ "${FAKE_PORT:-}" = race ]; then echo "host tcp:8181 tcp:9001" > "$state/reverse"; fi
+        if [ -s "$state/reverse" ]; then exit 1; fi
+        echo "host $2 $3" > "$state/reverse" ;;
       --remove) : > "$state/reverse" ;;
       *) echo "host $1 $2" >> "$state/reverse" ;;
     esac ;;
@@ -178,6 +185,15 @@ case "$cmd" in
     case "$*" in
       "tail -n 3 "*-run.txt)
         if [ "${FAKE_NO_OUTCOME:-0}" = 1 ]; then exit 1; fi
+        if [ "${FAKE_DELAYED_REASON:-0}" = 1 ]; then
+          if [ -f "$state/polled" ]; then
+            echo "failure: delayed diagnostic" >> "$state/polled"
+          else
+            echo "outcome: failed" > "$state/polled"
+          fi
+          cat "$state/polled"
+          exit 0
+        fi
         echo "outcome: completed" ;;
       getprop) cat "$state/props" 2>/dev/null || true ;;
       "getprop ro.boot.qemu"|"getprop ro.kernel.qemu") echo "${FAKE_QEMU:-}" ;;
@@ -196,7 +212,7 @@ case "$cmd" in
           [ "${args[$i]}" = "port" ] && port="${args[$((i + 1))]}"
         done
         echo "$host:$port" > "$state/host" ;;
-      pidof*) exit 1 ;; # no process remains after the force-stop
+      pidof*) [ -f "$state/polled" ] && ! grep -q "^failure:" "$state/polled" ;;
       *) ;; # am force-stop, rm -f
     esac ;;
   *) echo "fake adb: unexpected $cmd" >&2; exit 1 ;;
@@ -205,7 +221,8 @@ EOF
 printf '#!/bin/sh\n# fake dotnet\nexit 0\n' > "$bin/dotnet"
 # shellcheck disable=SC2016 # $1 is the fake's own argument
 printf '#!/bin/sh\n# fake ls: the APK path\necho "$1"\n' > "$bin/ls"
-printf '#!/bin/sh\n# fake curl: the emulator hub reports Firestore on 8181; anything else succeeds\ncase "$*" in *"/emulators"*) echo '"'"'{"firestore":{"port":8181}}'"'"' ;; esac\n' > "$bin/curl"
+printf '#!/bin/sh\n# fake curl: the emulator hub reports Firestore on 8181; anything else succeeds\nif [ -n "${FAKE_STATE:-}" ]; then echo "curl $*" >> "$FAKE_STATE/calls"; fi\ncase "$*" in *"/emulators"*) echo '"'"'{"firestore":{"port":8181}}'"'"' ;; esac\n' > "$bin/curl"
+printf '#!/bin/sh\nexit 0\n' > "$bin/sleep"
 chmod +x "$bin"/*
 
 # scenario <name> <serial> <main bytes> <system bytes> <crash bytes> <getprop lines> [env assignments...]
@@ -308,7 +325,7 @@ expect "device: crash restored" 524288 "$(size crash)"
 contains "device: main restored to 1536K" "logcat -b main -G 1536K" "$calls"
 lacks "device: system not resized" "-b system -G" "$calls"
 contains "device: system warning" "system buffer as 2M, rounded down, and its exact size is unknown; it won't be enlarged, so its entries may be cut off." "$err"
-contains "device: port reversed" "reverse tcp:8181 tcp:8181" "$calls"
+contains "device: port reversed" "reverse --no-rebind tcp:8181 tcp:8181" "$calls"
 # Each run gets a fresh process (an app left running would ignore the launch), launched at the reversed address.
 contains "device: app stopped before launch" "shell am force-stop com.adame.firestore.peerless.benchmarks" "$calls"
 contains "device: launched at the reversed address" "--es host 127.0.0.1 --ei port 8181" "$calls"
@@ -330,6 +347,28 @@ expected_status=1 scenario workload-crash SERIAL4 262144 262144 262144 "" ALLOW_
 contains "workload crash detected" "outcome: process-died" "$host"
 contains "workload crash releases port" "reverse --remove tcp:8181" "$calls"
 lacks "workload crash avoids logcat" "logcat" "$calls"
+
+# Neither an occupied port nor a competing reservation can be allowed to interrupt the first run.
+for conflict in occupied race; do
+  expected_status=1 scenario "workload-$conflict" SERIAL5 262144 262144 262144 "" ALLOW_DEVICE=1 FAKE_QEMU=0 PEERLESS_WORKLOAD=smoke FAKE_PORT="$conflict"
+  expect "$conflict preserves owner" "host tcp:8181 tcp:9001" "$(cat "$state/reverse")"
+  for mutation in "install -r" "am force-stop" "rm -f" "-X DELETE" "reverse --remove"; do
+    lacks "$conflict prevents $mutation" "$mutation" "$calls"
+  done
+  if [ "$conflict" = occupied ]; then
+    contains "occupied conflict" "unused reverse port" "$err"
+    lacks "occupied skips reservation" "reverse --no-rebind" "$calls"
+  else
+    contains "race rejected" "Could not reserve reverse port" "$err"
+    contains "race uses no-rebind" "reverse --no-rebind tcp:8181 tcp:8181" "$calls"
+  fi
+done
+
+expected_status=1 scenario workload-delayed SERIAL6 262144 262144 262144 "" ALLOW_DEVICE=1 FAKE_QEMU=0 PEERLESS_WORKLOAD=smoke FAKE_DELAYED_REASON=1
+contains "normal launch clears emulator" "-X DELETE" "$calls"
+expect "wait for delayed diagnostic" 2 "$(grep -c 'shell tail -n 3' <<<"$calls")"
+contains "diagnostic retained" "failure: delayed diagnostic" "$err"
+contains "failed run releases port" "reverse --remove tcp:8181" "$calls"
 
 # A device whose main buffer is 1.5 MiB with nothing to confirm it: main stays as it is, and the run says so.
 scenario device-unknown SERIAL2 1572864 262144 262144 "" ALLOW_DEVICE=1 FAKE_QEMU=0
@@ -388,8 +427,7 @@ case "$*" in
   *) exit 2 ;;
 esac
 EOF
-printf '#!/bin/sh\nexit 0\n' > "$bin/sleep"
-chmod +x "$bin/xcrun" "$bin/sleep"
+chmod +x "$bin/xcrun"
 ios_failure() {
   local target="$1" fault="$2" runner status
   runner=run-ios-benchmark.sh
