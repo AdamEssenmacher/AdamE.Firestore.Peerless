@@ -26,6 +26,7 @@ internal sealed partial class MetadataTests : MetadataScenario
     private readonly FirebaseFirestore db;
     private readonly Query query;
     private readonly DocumentReference document;
+    private readonly DocumentReference metadataDocument;
     protected override string Host => "127.0.0.1";
 
     private MetadataTests(string fixture) : base(fixture, Console.WriteLine)
@@ -41,6 +42,7 @@ internal sealed partial class MetadataTests : MetadataScenario
         settings.SslEnabled = false;
         db.Settings = settings;
         query = db.GetCollection(Collection);
+        metadataDocument = db.GetDocument(MetadataPath);
         document = db.GetDocument($"{Collection}/{Document}");
     }
 
@@ -60,8 +62,8 @@ internal sealed partial class MetadataTests : MetadataScenario
         return isQuery
             ? include ? PeerlessListener.Listen(query, OnQuery, trace.Fail, true)
                       : PeerlessListener.Listen(query, OnQuery, trace.Fail)
-            : include ? PeerlessListener.Listen(document, OnDocument, trace.Fail, true)
-                      : PeerlessListener.Listen(document, OnDocument, trace.Fail);
+            : include ? PeerlessListener.Listen(metadataDocument, OnDocument, trace.Fail, true)
+                      : PeerlessListener.Listen(metadataDocument, OnDocument, trace.Fail);
     }
 
     protected override Action ListenNative(bool isQuery, bool include, MetadataTrace trace)
@@ -86,7 +88,7 @@ internal sealed partial class MetadataTests : MetadataScenario
 
         var native = isQuery
             ? include ? query.AddSnapshotListener(true, OnQuery) : query.AddSnapshotListener(OnQuery)
-            : include ? document.AddSnapshotListener(true, OnDocument) : document.AddSnapshotListener(OnDocument);
+            : include ? metadataDocument.AddSnapshotListener(true, OnDocument) : metadataDocument.AddSnapshotListener(OnDocument);
         return native.Remove;
     }
 }
