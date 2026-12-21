@@ -4,6 +4,11 @@
 The build has read-only repository permissions. Promotion is a separate job on a fresh hosted runner.
 macOS is outside this release. See #91 for workflow evidence and #93 for the release decision.
 
+Use the [maintainer checklist](release-operations.md) for version selection, release evidence and
+incident response. Run `python3 -B scripts/release_preflight.py` as the repository administrator
+before staging. It reads GitHub settings and makes no changes. It cannot inspect the runner host,
+verify the publishing account at NuGet.org or authorize a release.
+
 ## Rehearse without publishing
 
 Pull requests touching the workflow or its driver run a dry build of the GitHub merge commit.

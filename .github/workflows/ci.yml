@@ -37,6 +37,11 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
+      - name: Check preview safeguards with offline fixtures
+        run: |
+          python3 -B scripts/test-release-preflight.py
+          python3 -B scripts/test-preview.py
+          scripts/test-preview-source.sh
       - name: Test
         run: dotnet test tests/AdamE.Firestore.Peerless.Tests -c Release
       - name: Check listener stress and lifecycle coordination

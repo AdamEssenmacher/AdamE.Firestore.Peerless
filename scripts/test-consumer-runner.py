@@ -50,7 +50,8 @@ if '-jar' in sys.argv:
     print('Dev App Server is now running', flush=True)
     block('server')
 elif 'uninstall' in sys.argv:
-    block('uninstall')
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    time.sleep(60)
 elif 'launch' in sys.argv or ('install' in sys.argv and 'simctl' not in sys.argv):
     block('device')
 elif 'getprop' in sys.argv:
@@ -64,6 +65,16 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location("consumer", sys.argv.pop(1))
 consumer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(consumer)
+# The wrapper may terminate a slow uninstall before the stub interpreter
+# starts. Capture the actual pid at spawn, independent of child startup.
+from pathlib import Path
+from subprocess import Popen
+def capture_uninstall(command, **kwargs):
+    child = Popen(command, **kwargs)
+    if 'uninstall' in command:
+        Path('uninstall.pid').write_text(str(child.pid))
+    return child
+consumer.subprocess.Popen = capture_uninstall
 consumer.PORT = int(sys.argv.pop(1))
 consumer.compat.emulator_jar = lambda work: work / "stub.jar"
 consumer.main()
