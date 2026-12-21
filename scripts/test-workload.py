@@ -3,8 +3,11 @@ import csv
 import importlib.util
 import os
 from pathlib import Path
+import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -142,6 +145,69 @@ class Workloads(unittest.TestCase):
     def test_invalid_profile_rejected_before_any_device_operation(self):
         result = subprocess.run([SCRIPTS / "run-workload.sh", "android", "unused", "typo"], capture_output=True)
         self.assertEqual(result.returncode, 2)
+
+    def test_device_lock_spans_worktrees_ports_and_modes_and_releases_on_exit(self):
+        other = self.out / "other" / "scripts"
+        (other / "lib").mkdir(parents=True)
+        for name in ("run-android-benchmark.sh", "lib/android-benchmark-lock.py",
+                     "lib/benchmark-checks.sh", "lib/logcat-buffers.sh"):
+            shutil.copy2(SCRIPTS / name, other / name)
+        # Hold the owner inside a fake build. No adb calls should reach the contested device.
+        for name, body in {
+            "adb": 'echo "$*" >> "$TRACE"; exit 0',
+            "curl": """printf '{"firestore":{"port":%s}}' "$FIRESTORE_PORT" """,
+            "dotnet": """touch "$TRACE.build"
+while [ -e "$TRACE.hold" ]; do sleep 0.05; done
+exit 42""",
+        }.items():
+            tool = self.out / name
+            tool.write_text("#!/bin/sh\n" + body + "\n")
+            tool.chmod(0o700)
+
+        def launch(root, serial, port, workload, trace):
+            env = dict(os.environ, HOME=str(self.out), PATH=f"{self.out}:{os.environ['PATH']}",
+                       ALLOW_DEVICE="1", FIRESTORE_PORT=str(port), TRACE=str(self.out / trace),
+                       PEERLESS_WORKLOAD="smoke" if workload else "")
+            args = ["--es", "workload", "smoke"] if workload else []
+            return subprocess.Popen([root / "run-android-benchmark.sh", serial, "peered", *args],
+                                    env=env, stderr=subprocess.PIPE, text=True)
+
+        for serial, workload in [("phone-A", True), ("emulator-5556", False)]:
+            with self.subTest(serial=serial):
+                hold = self.out / "owner.hold"
+                hold.touch()
+                with launch(SCRIPTS, serial, 8181, workload, "owner") as owner:
+                    try:
+                        ready = self.out / "owner.build"
+                        deadline = time.monotonic() + 15
+                        while not ready.exists() and owner.poll() is None and time.monotonic() < deadline:
+                            time.sleep(.05)
+                        self.assertTrue(ready.exists(), "owner never reached build")
+                        ready.unlink()
+                        for mode in (True, False):
+                            with launch(other, serial, 8281, mode, "contender") as contender:
+                                _, error = contender.communicate(timeout=15)
+                                self.assertEqual(contender.returncode, 1, error)
+                                self.assertIn(f"already running on {serial}", error)
+                                self.assertFalse((self.out / "contender").exists())
+                        with launch(other, "phone-B", 8381, True, "independent") as independent:
+                            _, error = independent.communicate(timeout=15)
+                            self.assertEqual(independent.returncode, 42, error)
+                        # Exercise both an ordinary unsuccessful exit and a launcher killed
+                        # without running its EXIT trap while the build child is still alive.
+                        if not workload:
+                            owner.kill()
+                            owner.wait(timeout=15)
+                            with launch(other, serial, 8281, True, "after-kill") as after_kill:
+                                _, error = after_kill.communicate(timeout=15)
+                                self.assertEqual(after_kill.returncode, 42, error)
+                    finally:
+                        hold.unlink()
+                        owner.communicate(timeout=15)
+                    self.assertEqual(owner.returncode, 42 if workload else -signal.SIGKILL)
+                with launch(other, serial, 8281, not workload, "retry") as retry:
+                    _, error = retry.communicate(timeout=15)
+                    self.assertEqual(retry.returncode, 42, error)
 
     def test_percentiles_are_nearest_rank(self):
         self.assertEqual(report.percentiles(range(1, 101)), "50.00 / 95.00 / 99.00")

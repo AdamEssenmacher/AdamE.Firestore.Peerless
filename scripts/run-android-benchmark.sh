@@ -26,13 +26,19 @@
 set -euo pipefail
 
 serial="${1:-emulator-5650}"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+# Re-enter this script once with the same PID and an open device lock. Every mode
+# shares the same installed package and result files, regardless of Firestore port.
+if [ "${PEERLESS_ANDROID_LOCK_OWNER:-}" != "$$" ]; then
+  exec python3 -I "$root/scripts/lib/android-benchmark-lock.py" "$serial" "$0" "$@"
+fi
+unset PEERLESS_ANDROID_LOCK_OWNER
 mode="${2:-peered}"
 case "$mode" in
   peered|peerless-direct|peerless-bytes) ;;
   *) echo "Unknown mode '$mode': the second argument is peered, peerless-direct or peerless-bytes (extra am start args follow it)." >&2; exit 1 ;;
 esac
 shift 2 || shift $# || true
-root="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source-path=SCRIPTDIR source=lib/benchmark-checks.sh
 source "$root/scripts/lib/benchmark-checks.sh"
 check_workload_launch android "$@"
@@ -139,13 +145,13 @@ if [ "$app_host" = "127.0.0.1" ]; then
   forwards="$(adb -s "$serial" reverse --list)"
   if awk -v device="tcp:$port" '$2 == device { found = 1 } END { exit !found }' <<<"$forwards"; then
     if [ -n "$workload" ]; then
-      echo "Workloads require an unused reverse port. Choose another FIRESTORE_PORT." >&2
+      echo "Workloads require an unused reverse port. Check the existing mapping before retrying." >&2
       exit 1
     fi
   elif adb -s "$serial" reverse --no-rebind "tcp:$port" "tcp:$port" >/dev/null; then
     reversed=1
   else
-    echo "Could not reserve reverse port $port. Check adb and choose an unused FIRESTORE_PORT." >&2
+    echo "Could not reserve reverse port $port. Check adb and the existing mapping before retrying." >&2
     exit 1
   fi
 fi
