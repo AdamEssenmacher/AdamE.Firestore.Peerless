@@ -64,7 +64,13 @@ record. It cannot authenticate the supplied links or tell a rehearsal from a sta
 the run, artifact, tag and staging input on GitHub before attaching evidence to #93. Start a new
 record for every build. Never carry a passing result over from a different manifest.
 
-For each of the four profiles in #88 use a distinct physical device. Record model, OS, runtime,
+For the first preview (#88) qualify the Pixel 9 Pro XL, iPhone SE and a newer iPad mini.
+State the single-device limit on Android. The older iPad is optional. Record the actual iPadOS
+version and app presentation mode. The current qualification driver accepts iPhones only and
+the test apps declare the phone family. Verify tablet deployment, selection and lifecycle support
+before counting the iPad row. Never relabel an iPhone trace as iPad evidence.
+
+Record model, OS, runtime,
 workloads and Firebase versions. Restore the exact packages into empty caches, compare the restored
 archives with the manifest and record the Release NativeAOT build settings. Exercise the
 [listener scenarios](listener-stress.md) and [workloads](mobile-workloads.md). For #87 use the

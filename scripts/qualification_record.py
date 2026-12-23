@@ -31,10 +31,9 @@ links against GitHub. A rehearsal cannot qualify a release.
 
 | Profile | Model and OS | .NET runtime, workloads, Firebase | Correctness | Lifecycle (#76) | Resources (#85) | Workload (#65, #86) | Evidence |
 |---|---|---|---|---|---|---|---|
-| Android constrained | — | — | Pending | Pending | Pending | Pending | — |
-| Android current | — | — | Pending | Pending | Pending | Pending | — |
-| iOS constrained | — | — | Pending | Pending | Pending | Pending | — |
-| iOS current | — | — | Pending | Pending | Pending | Pending | — |
+| Android · Pixel 9 Pro XL | — | — | Pending | Pending | Pending | Pending | — |
+| iOS · iPhone SE | — | — | Pending | Pending | Pending | Pending | — |
+| iPadOS · newer iPad mini | — | — | Pending | Pending | Pending | Pending | — |
 
 ## Real application (#87)
 
