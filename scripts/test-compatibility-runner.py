@@ -1,6 +1,7 @@
 """Offline regressions for the compatibility runner's cache and port handling."""
 
 import hashlib
+import json
 import os
 import signal
 import subprocess
@@ -10,7 +11,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 spec = importlib.util.spec_from_file_location("compat", Path(__file__).with_name("test-compatibility.py"))
 compat = importlib.util.module_from_spec(spec)
@@ -60,6 +61,59 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "8181.*starts its own Firestore emulator"):
             compat.run(self.work, "android", "emulator-5554")
         jar.assert_not_called()
+
+    @patch.object(compat, "run_command")
+    def test_readiness_validates_a_commit_outside_listener_targets(self, run):
+        fixture = "a"*32
+        name = f"projects/demo-peerless/databases/(default)/documents/compat_{fixture}/access/independent/ready"
+        response = self.work / "ready.json"
+        data = dict(name=name, fields={"marker": {"stringValue": "ready"}}, updateTime="2026-01-02T00:00:00Z")
+        response.write_text(json.dumps(data))
+        compat.warm_up(fixture, response)
+        command = run.call_args.args[0]
+        self.assertEqual(command[-1], f"http://127.0.0.1:8181/v1/{name}")
+        self.assertEqual(command[command.index("--request")+1], "PATCH")
+        self.assertEqual(command[command.index("--max-time")+1], "60")
+        self.assertEqual(command[command.index("--output")+1], response)
+        self.assertEqual(json.loads(command[command.index("--data")+1]), {"fields": data["fields"]})
+        for invalid in (dict(name="wrong"), dict(fields={}), dict(updateTime=None)):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(RuntimeError, "readiness write"):
+                response.write_text(json.dumps(data | invalid))
+                compat.warm_up(fixture, response)
+
+    @patch.object(compat, "warm_up")
+    def test_startup_wait_is_bounded_and_requires_a_live_server(self, warm):
+        log = self.work / "firestore.log"
+        log.write_text("")
+        server = Mock()
+        server.poll.return_value = None
+        with patch.object(compat.time, "monotonic", side_effect=[0, 120]), self.assertRaises(TimeoutError):
+            compat.wait_ready(server, log, "fixture")
+        warm.assert_not_called()
+        log.write_text("Dev App Server is now running")
+        server.poll.side_effect = [None, 1]
+        with self.assertRaisesRegex(RuntimeError, "exited during readiness"):
+            compat.wait_ready(server, log, "fixture")
+        warm.assert_called_once()
+
+    @patch.object(compat, "run_command")
+    @patch.object(compat, "emulator_process")
+    @patch.object(compat.socket, "socket")
+    def test_failed_readiness_blocks_mobile_launch(self, socket, emulator, run):
+        self.cached.write_bytes(b"valid")
+        server = emulator.return_value.__enter__.return_value
+        server.poll.return_value = None
+        def start(*args, **kwargs):
+            kwargs["stdout"].write(b"Dev App Server is now running")
+            kwargs["stdout"].flush()
+            return emulator.return_value
+
+        emulator.side_effect = start
+        run.side_effect = subprocess.CalledProcessError(28, "curl")
+        with self.assertRaises(subprocess.CalledProcessError):
+            compat.run(self.work, "ios", "simulator")
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0][0], "curl")
 
     @patch.object(compat.os, "killpg", side_effect=PermissionError)
     @patch.object(compat.subprocess, "Popen")
@@ -137,6 +191,7 @@ compat = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(compat)
 compat.socket.socket = MagicMock()
 compat.emulator_jar = lambda work: work / "stub.jar"
+compat.warm_up = lambda fixture, response: None
 compat.ROOT = Path.cwd()
 compat.main()
 """

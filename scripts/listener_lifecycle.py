@@ -1,5 +1,8 @@
 """Host driver for the mobile benchmark apps. Called after the runner validates the demo emulator."""
+from contextlib import nullcontext
 import json
+import os
+import re
 import subprocess
 import sys
 import time
@@ -13,15 +16,24 @@ def command(*args):
     return subprocess.run(args, check=True, capture_output=True, text=True, timeout=15).stdout
 
 
-def coordinate(wait, background, foreground, write, pause=time.sleep):
+def coordinate(wait, background, foreground, write, pause=time.sleep, observe=None, thaw=None):
     """Only write after receiving the corresponding marker from this launch."""
     for cycle in range(1, 4):
         wait(f"away {cycle}")
         background()
         wait(f"transition {cycle} background")
-        pause(6)
-        wait(f"transition {cycle} background")
-        write(2 * cycle)
+        try:
+            if observe:
+                observe(cycle, "before")
+            else:
+                pause(6)
+            wait(f"transition {cycle} background")
+            write(2 * cycle)
+            if observe:
+                observe(cycle, "after")
+        finally:
+            if thaw:
+                thaw()
         wait(f"transition {cycle} background")
         foreground()
         wait(f"transition {cycle} foreground")
@@ -65,6 +77,17 @@ def wait_for_marker(read, launch, marker):
         time.sleep(0.5)
     raise TimeoutError(f"No {marker} for launch {launch}")
 
+
+def frozen(dump, pid):
+    # Restrict the flag to this exact process record. Even a filtered dumpsys contains other processes.
+    for record in re.split(r"(?m)^\s*\*APP\* ", dump)[1:]:
+        first = record.splitlines()[0]
+        if f" {pid}:{BUNDLE}/" in first:
+            flag = re.search(r"\bisFrozen=(true|false)\b", record)
+            return flag is not None and flag[1] == "true"
+    return False
+
+
 def run(platform, target, launch, port, path, out, host):
     def adb(*args):
         return command("adb", "-s", target, "shell", *args)
@@ -86,7 +109,43 @@ def run(platform, target, launch, port, path, out, host):
     def wait(marker):
         wait_for_marker(read, launch, marker)
 
+    strict = os.environ.get("PEERLESS_REQUIRE_SUSPENSION") == "1"
+    probe = None
+    cycle = 0
+    pid = None
+    if strict and platform != "android":
+        # The launchers use isolated Python. Only allow this script directory for the probe.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import listener_probe as probe
+
+    def observe(index, edge):
+        if probe:
+            if edge == "after":
+                probe.marker(platform, target, bundle, f"written{index}", send=True)
+            probe.wait(platform, target, bundle, f"{edge}{index}")
+            method = "xctest"
+        else:
+            if edge == "before":
+                # The previous foreground app can stay in LAST indefinitely. Never change global freezer policy.
+                adb("am", "freeze", BUNDLE)
+            deadline = time.monotonic() + 15
+            while not frozen(adb("dumpsys", "activity", "processes", BUNDLE), pid):
+                if edge == "after" or time.monotonic() >= deadline:
+                    raise RuntimeError("Benchmark process not confirmed frozen.")
+                time.sleep(0.5)
+            method = "freezer"
+        print(f"suspension {index} {edge} {method} {launch}", flush=True)
+
     def background():
+        nonlocal cycle, pid
+        cycle += 1
+        if probe:
+            probe.marker(platform, target, bundle, f"home{cycle}", send=True)
+            return
+        if platform == "android" and strict:
+            pid = adb("pidof", BUNDLE).strip()
+            if not pid.isdecimal():
+                raise RuntimeError("Expected one benchmark process.")
         if platform == "android":
             adb("input", "keyevent", "KEYCODE_HOME")
         elif platform == "ios":
@@ -95,7 +154,9 @@ def run(platform, target, launch, port, path, out, host):
             print("Press Home on the test iPhone now.", flush=True)
 
     def foreground():
-        if platform == "android":
+        if probe:
+            probe.marker(platform, target, bundle, f"resume{cycle}", send=True)
+        elif platform == "android":
             component = adb("cmd", "package", "resolve-activity", "--brief", BUNDLE).splitlines()[-1]
             if not component.startswith(BUNDLE + "/"):
                 raise RuntimeError("Could not resolve the benchmark activity")
@@ -120,7 +181,12 @@ def run(platform, target, launch, port, path, out, host):
             connection.close()
         print(f"emulator confirmed {version}", flush=True)
 
-    coordinate(wait, background, foreground, write)
+    def thaw():
+        adb("am", "unfreeze", BUNDLE)
+
+    with probe.running(platform, target) if probe else nullcontext() as bundle:
+        coordinate(wait, background, foreground, write, observe=observe if strict else None,
+                   thaw=thaw if strict and platform == "android" else None)
 
 
 if __name__ == "__main__":

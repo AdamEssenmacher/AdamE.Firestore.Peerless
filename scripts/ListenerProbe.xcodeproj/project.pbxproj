@@ -1,0 +1,64 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    objectVersion = 56;
+    objects = {
+        000000000000000000000001 = {
+            isa = PBXProject;
+            buildConfigurationList = 000000000000000000000002;
+            compatibilityVersion = "Xcode 14.0";
+            mainGroup = 000000000000000000000003;
+            targets = (000000000000000000000004,);
+        };
+        000000000000000000000002 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (000000000000000000000005,);
+            defaultConfigurationName = Debug;
+        };
+        000000000000000000000003 = {
+            isa = PBXGroup;
+            children = (000000000000000000000006,000000000000000000000007,);
+            sourceTree = "<group>";
+        };
+        000000000000000000000004 = {
+            isa = PBXNativeTarget;
+            name = ListenerProbe;
+            productName = ListenerProbe;
+            buildConfigurationList = 000000000000000000000008;
+            buildPhases = (000000000000000000000009,);
+            dependencies = ();
+            productReference = 000000000000000000000007;
+            productType = "com.apple.product-type.bundle.ui-testing";
+        };
+        000000000000000000000005 = {
+            isa = XCBuildConfiguration;
+            name = Debug;
+            buildSettings = {
+                SDKROOT = iphoneos;
+                IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+                CLANG_ENABLE_MODULES = YES;
+                CLANG_ENABLE_OBJC_ARC = YES;
+            };
+        };
+        000000000000000000000006 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ListenerProbe.m; sourceTree = "<group>";};
+        000000000000000000000007 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = ListenerProbe.xctest; sourceTree = BUILT_PRODUCTS_DIR;};
+        000000000000000000000008 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (00000000000000000000000A,);
+            defaultConfigurationName = Debug;
+        };
+        000000000000000000000009 = {isa = PBXSourcesBuildPhase; files = (00000000000000000000000B,);};
+        00000000000000000000000A = {
+            isa = XCBuildConfiguration;
+            name = Debug;
+            buildSettings = {
+                GENERATE_INFOPLIST_FILE = YES;
+                PRODUCT_BUNDLE_IDENTIFIER = com.adame.firestore.peerless.ListenerProbe;
+                PRODUCT_NAME = ListenerProbe;
+                TARGETED_DEVICE_FAMILY = 1;
+            };
+        };
+        00000000000000000000000B = {isa = PBXBuildFile; fileRef = 000000000000000000000006;};
+    };
+    rootObject = 000000000000000000000001;
+}

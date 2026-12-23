@@ -11,7 +11,11 @@ case "$1" in
   ios|iphone)
     runner=run-ios-benchmark.sh
     if [ "$1" = iphone ]; then runner=run-ios-device-benchmark.sh; fi
-    exec "$root/scripts/$runner" "$2" peerless \
+    command=("$root/scripts/$runner" "$2" peerless)
+    if [ "${PEERLESS_REQUIRE_SUSPENSION:-0}" = 1 ]; then
+      command=(python3 -I "$root/scripts/listener_probe.py" "$1" "$2" "${command[@]}")
+    fi
+    exec "${command[@]}" \
       -lifecycle YES -sizes 10 -updates 1 -singleUpdates 1 ;;
   *) echo "$usage" >&2; exit 2 ;;
 esac

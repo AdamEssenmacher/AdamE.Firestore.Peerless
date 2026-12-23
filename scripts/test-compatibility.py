@@ -3,6 +3,7 @@
 import argparse
 from contextlib import contextmanager
 import hashlib
+import json
 import os
 from pathlib import Path
 import signal
@@ -102,6 +103,37 @@ def emulator_process(command, *, grace=10, **kwargs):
             server.wait(timeout=2)
 
 
+def wait_ready(server, log, fixture):
+    deadline = time.monotonic() + 120
+    while True:
+        check_cancelled()
+        if server.poll() is not None:
+            raise RuntimeError("Firestore emulator exited at startup")
+        if "Dev App Server is now running" in log.read_text(errors="replace"):
+            break
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Firestore emulator did not start within 120 seconds")
+        time.sleep(0.25)
+
+    warm_up(fixture, log.with_name("ready.json"))
+    if server.poll() is not None:
+        raise RuntimeError("Firestore emulator exited during readiness check")
+    print("Firestore emulator ready after fixture write", flush=True)
+
+
+def warm_up(fixture, response):
+    # A startup banner alone does not exercise REST dispatch, the rules engine or a commit.
+    # Use a separate document in this disposable emulator. Leave the guarded target cold.
+    name = f"projects/demo-peerless/databases/(default)/documents/compat_{fixture}/access/independent/ready"
+    fields = {"marker": {"stringValue": "ready"}}
+    run_command(["curl", "--disable", "--noproxy", "*", "--fail", "--silent", "--show-error", "--max-time", "60",
+                 "--request", "PATCH", "--header", "Content-Type: application/json",
+                 "--data", json.dumps({"fields": fields}), "--output", response, f"http://127.0.0.1:8181/v1/{name}"])
+    result = json.loads(response.read_text())
+    if result.get("name") != name or result.get("fields") != fields or not result.get("updateTime"):
+        raise RuntimeError("Firestore readiness write did not confirm the expected fixture")
+
+
 def run(work, platform, device):
     # Never reuse a server that might belong to another test or developer.
     with socket.socket() as probe:
@@ -148,15 +180,7 @@ service cloud.firestore {
         command, cwd=work, stdout=out, stderr=subprocess.STDOUT
     ) as server:
         try:
-            for _ in range(120):
-                check_cancelled()
-                if server.poll() is not None:
-                    raise RuntimeError("Firestore emulator exited at startup")
-                if "Dev App Server is now running" in log.read_text(errors="replace"):
-                    break
-                time.sleep(0.25)
-            else:
-                raise TimeoutError("Firestore emulator did not start within 30 seconds")
+            wait_ready(server, log, fixture)
             run_command([ROOT / f"scripts/test-{platform}-managed.sh", "--compat", device],
                         cwd=ROOT, env=dict(os.environ, PEERLESS_COMPAT_FIXTURE=fixture))
             if server.poll() is not None:

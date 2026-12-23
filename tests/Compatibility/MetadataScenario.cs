@@ -19,13 +19,16 @@ internal abstract partial class MetadataScenario(string fixture, Action<string> 
     protected static Observation Read(FirestoreDocument doc, SnapshotMetadata metadata) =>
         new(doc.Path, doc.Fields["marker"].AsString(), metadata);
 
+    // A timed-out seed PATCH can commit after its cleanup DELETE. Keep it off the
+    // snapshot test's item path. Marker-only documents also lack the ordered rank field.
+    protected string MetadataPath => $"{Collection}/metadata";
     private string Path => $"{Collection}/{Document}";
 
     public async Task Run()
     {
         using var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false })
             { Timeout = TimeSpan.FromSeconds(8) };
-        var uri = new Uri($"http://{Host}:{Port}/v1/projects/{Project}/databases/(default)/documents/{Path}");
+        var uri = new Uri($"http://{Host}:{Port}/v1/projects/{Project}/databases/(default)/documents/{MetadataPath}");
 
         async Task Write(string value)
         {
@@ -42,7 +45,7 @@ internal abstract partial class MetadataScenario(string fixture, Action<string> 
             // Populate both the query target and the document cache before attaching listeners.
             // Otherwise a query response can race a document listener's first server response.
             // Keep the target active because the memory cache can eagerly evict unreferenced data.
-            var warm = new WarmQuery(Path, log);
+            var warm = new WarmQuery(MetadataPath, log);
             using var registration = Warm(warm);
             await warm.WaitAsync(TimeSpan.FromSeconds(12));
             await DisableNetwork();
@@ -85,7 +88,7 @@ internal abstract partial class MetadataScenario(string fixture, Action<string> 
             }
 
             Task Expect(List<MetadataTrace> traces, string marker, bool cache) =>
-                Task.WhenAll(traces.Select(t => t.Expect(new(Path, marker, new(cache, false)))));
+                Task.WhenAll(traces.Select(t => t.Expect(new(MetadataPath, marker, new(cache, false)))));
 
             await Expect(all, "seed", true);
             await EnableNetwork();

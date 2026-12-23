@@ -88,9 +88,10 @@ class PhysicalQualification(unittest.TestCase):
         preflight.assert_not_called()
 
     def test_failed_stress_cannot_proceed_to_lifecycle_or_publish(self):
-        args = SimpleNamespace(platform="android", target="selected", seed=7501, confirm_test_device=True)
+        args = SimpleNamespace(platform="android", target="selected", seed=7501, confirm_test_device=True,
+                               evidence_root=None, require_suspension=False)
         with tempfile.TemporaryDirectory() as directory, patch.dict(runner.os.environ, {"BUILD_ARGS": ""}), \
-                patch.object(runner.tempfile, "mkdtemp", return_value=directory), \
+                patch.object(runner, "evidence_folder", return_value=Path(directory)), \
                 patch.object(runner, "preflight", return_value=("selected", "Pixel", "37", "127.0.0.1", "8282")), \
                 patch.object(runner, "output", side_effect=["", "c"*40, "c"*40, ""]), \
                 patch.object(runner.subprocess, "Popen") as process, patch("sys.stderr"):
@@ -103,6 +104,88 @@ class PhysicalQualification(unittest.TestCase):
             self.assertEqual(process.call_args.args[0][1:], ["android", "selected", "full", "7501"])
             self.assertFalse((Path(directory) / "manifest.json").exists())
 
+    def test_private_evidence_is_unique_and_outside_checkout(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(Path, "home", return_value=Path(directory)):
+            first = runner.evidence_folder(None)
+            second = runner.evidence_folder(first.parent)
+            self.assertNotEqual(first, second)
+            self.assertEqual(first.parent, Path(directory).resolve() / ".peerless" / "qualification")
+            self.assertEqual(first.stat().st_mode & 0o777, 0o700)
+            with self.assertRaisesRegex(AssertionError, "outside"):
+                runner.evidence_folder(runner.ROOT / "results")
+
+    def test_evidence_rejects_checkout_aliases_before_creating_directories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory).resolve()
+            checkout = parent / "Peerless"
+            checkout.mkdir()
+            link = parent / "alias"
+            link.symlink_to(checkout, target_is_directory=True)
+            alternate = parent / "peerless"
+            aliases = [checkout, link]
+            if alternate.exists() and alternate.samefile(checkout):
+                aliases.append(alternate)
+            else:
+                # On case-sensitive volumes a different spelling can name a valid sibling.
+                alternate.mkdir()
+            with patch.object(runner, "ROOT", checkout):
+                for alias in aliases:
+                    for destination in (alias, alias / "results" / "raw"):
+                        with self.subTest(destination=destination), self.assertRaisesRegex(AssertionError, "outside"):
+                            runner.evidence_folder(destination)
+                self.assertEqual(list(checkout.iterdir()), [])
+                sibling = parent / "Peerless-logs"
+                self.assertTrue(runner.evidence_folder(sibling).parent.samefile(sibling))
+                if alternate not in aliases:
+                    self.assertTrue(runner.evidence_folder(alternate).parent.samefile(alternate))
+
+    def test_success_exit_with_bad_stress_evidence_stops_before_second_preflight(self):
+        args = SimpleNamespace(platform="android", target="selected", seed=7501, confirm_test_device=True,
+                               evidence_root=None, require_suspension=False)
+        for filename, edit in [("run.txt", "stress: settled after-500"), ("settled.csv", "after-500")]:
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as directory, \
+                    patch.dict(runner.os.environ, {"BUILD_ARGS": ""}), \
+                    patch.object(runner, "evidence_folder", return_value=Path(directory)), \
+                    patch.object(runner, "preflight", return_value=("selected", "Pixel Test", "37", "127.0.0.1", "8282")) as preflight, \
+                    patch.object(runner, "output", side_effect=["", "c"*40, "c"*40, ""]), \
+                    patch.object(runner.subprocess, "Popen") as process, patch("sys.stderr"):
+                root = Path(directory)
+                fixture(root, "android")
+                (root / "manifest.json").unlink()
+                file = next(root.glob(f"stress/*/*-{filename}"))
+                file.write_text(file.read_text().replace(edit, "broken"))
+                child = process.return_value.__enter__.return_value
+                child.stdout = []
+                child.wait.return_value = 0
+                with self.assertRaisesRegex(AssertionError, "stress:"):
+                    runner.run_suite(args)
+                process.assert_called_once()
+                preflight.assert_called_once()
+                self.assertFalse((root / "manifest.json").exists())
+
+    def test_lifecycle_failure_preserves_validated_stress_for_diagnosis(self):
+        args = SimpleNamespace(platform="android", target="selected", seed=7501, confirm_test_device=True,
+                               evidence_root=None, require_suspension=True)
+        with tempfile.TemporaryDirectory() as directory, patch.dict(runner.os.environ, {"BUILD_ARGS": ""}), \
+                patch.object(runner, "evidence_folder", return_value=Path(directory)), \
+                patch.object(runner, "preflight", return_value=("selected", "Pixel Test", "37", "127.0.0.1", "8282")), \
+                patch.object(runner, "output", side_effect=["", "c"*40, "c"*40, "", "c"*40, ""]), \
+                patch.object(runner.subprocess, "Popen") as process, patch("sys.stderr"):
+            root = Path(directory)
+            fixture(root, "android")
+            (root / "manifest.json").unlink()
+            child = process.return_value.__enter__.return_value
+            child.stdout = []
+            child.wait.side_effect = [0, 1]
+            with self.assertRaisesRegex(AssertionError, "lifecycle failed"):
+                runner.run_suite(args)
+            self.assertEqual(process.call_count, 2)
+            self.assertEqual(process.call_args.kwargs["env"]["PEERLESS_REQUIRE_SUSPENSION"], "1")
+            partial = json.loads((root / "stress.json").read_text())
+            self.assertEqual(len(partial["stress"]["checkpoints"]), 11)
+            self.assertNotIn("lifecycle", partial)
+            self.assertFalse((root / "manifest.json").exists())
+
     def test_both_reports_are_allowlisted(self):
         for platform in ("android", "iphone"):
             with tempfile.TemporaryDirectory() as directory:
@@ -112,6 +195,33 @@ class PhysicalQualification(unittest.TestCase):
                 self.assertEqual(result["lifecycle"]["host_versions"], list(range(2, 8)))
                 for private in ("private", "192.168", "127.0.0.1", "8282", "a"*32):
                     self.assertNotIn(private, json.dumps(result))
+
+    def test_suspension_requires_launch_specific_observations_bracketing_each_write(self):
+        for platform, method in (("android", "freezer"), ("iphone", "xctest")):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                fixture(root, platform)
+                path = root / "manifest.json"
+                self.assertEqual(report(root)["lifecycle"]["suspension"], "not independently confirmed")
+                path.write_text(json.dumps(dict(json.loads(path.read_text()), require_suspension=True)))
+                with self.assertRaisesRegex(AssertionError, "suspension"):
+                    report(root)
+                transcript = next(root.glob("lifecycle/*/lifecycle-host.txt"))
+                events = []
+                for i in range(1, 4):
+                    events += [f"suspension {i} before {method} {'b'*32}", f"emulator confirmed {2*i}",
+                               f"suspension {i} after {method} {'b'*32}", f"emulator confirmed {2*i+1}"]
+                transcript.write_text("\n".join(events))
+                result = report(root)
+                self.assertEqual(result["lifecycle"]["suspension"],
+                                 dict(method=method, observed_before_and_after_versions=[2, 4, 6]))
+                self.assertNotIn("b"*32, json.dumps(result))
+                for bad in [events[:-2] + events[-1:], [events[1], events[0]] + events[2:],
+                            [events[0].replace("b"*32, "c"*32)] + events[1:],
+                            [events[0].replace(method, "other")] + events[1:]]:
+                    transcript.write_text("\n".join(bad))
+                    with self.assertRaisesRegex(AssertionError, "suspension"):
+                        report(root)
 
     def test_android_evidence_rejections(self):
         for pattern, old, new, reason in [

@@ -26,6 +26,7 @@ internal sealed partial class MetadataTests : MetadataScenario
     private readonly FirebaseFirestore db;
     private readonly Query query;
     private readonly DocumentReference document;
+    private readonly DocumentReference metadataDocument;
     protected override string Host => "10.0.2.2";
 
     private MetadataTests(string fixture) : base(fixture, TestRunner.Write)
@@ -40,6 +41,7 @@ internal sealed partial class MetadataTests : MetadataScenario
         db.UseEmulator(Host, Port);
         var collection = db.Collection(Collection);
         query = collection;
+        metadataDocument = db.Document(MetadataPath);
         document = collection.Document(Document);
     }
 
@@ -59,8 +61,8 @@ internal sealed partial class MetadataTests : MetadataScenario
         return isQuery
             ? include ? PeerlessListener.Listen(query, OnQuery, trace.Fail, true)
                       : PeerlessListener.Listen(query, OnQuery, trace.Fail)
-            : include ? PeerlessListener.Listen(document, OnDocument, trace.Fail, true)
-                      : PeerlessListener.Listen(document, OnDocument, trace.Fail);
+            : include ? PeerlessListener.Listen(metadataDocument, OnDocument, trace.Fail, true)
+                      : PeerlessListener.Listen(metadataDocument, OnDocument, trace.Fail);
     }
 
     protected override Action ListenNative(bool isQuery, bool include, MetadataTrace trace)
@@ -69,8 +71,8 @@ internal sealed partial class MetadataTests : MetadataScenario
         var native = isQuery
             ? include ? query.AddSnapshotListener(MetadataChanges.Include!, listener)
                       : query.AddSnapshotListener(listener)
-            : include ? document.AddSnapshotListener(MetadataChanges.Include!, listener)
-                      : document.AddSnapshotListener(listener);
+            : include ? metadataDocument.AddSnapshotListener(MetadataChanges.Include!, listener)
+                      : metadataDocument.AddSnapshotListener(listener);
         return native.Remove;
     }
 
