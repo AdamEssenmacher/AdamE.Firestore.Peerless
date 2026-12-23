@@ -10,7 +10,7 @@
 #   Add --ez traceRace true for per-listener disposal diagnostics in logcat.txt (can perturb race timing).
 #   ALLOW_DEVICE=1  run against a physical device too: the app then reaches the Firestore emulator through
 #                   `adb reverse` at 127.0.0.1 instead of 10.0.2.2. The script changes a global setting (restored on
-#                   exit, with the port forward) and clears logcat except during workload runs; without it, non-emulator serials are refused
+#                   exit, with the port forward) and clears logcat except during workload and listener qualification runs; without it, non-emulator serials are refused
 #   FIREBASE_HUB_PORT  the emulator hub's port (default 4501), used to check FIRESTORE_PORT is really Firestore's
 #   FIRESTORE_PORT  the Firestore emulator's host port (default 8181, as in firebase.json); the app reaches it at
 #                   10.0.2.2:<port> from an emulator, or at 127.0.0.1:<port> through `adb reverse` from a device
@@ -72,9 +72,12 @@ fi
 
 # Everything this script changes on the device is undone when it exits, however it exits: the hidden-API setting,
 # the logcat buffer size and a port forward it added. (Clearing logcat, done below, can't be undone.)
-# Workloads use the app's flushed result file, never global device logs or ART dump diagnostics.
-workload="${PEERLESS_WORKLOAD:-}"
-if [ -z "$workload" ]; then
+# Workload and listener qualification use launch-bound app files and leave global logs and settings alone.
+app_files_only=""
+if [ -n "${PEERLESS_WORKLOAD:-}" ] || [ "${PEERLESS_LIFECYCLE:-0}" = 1 ] || [ -n "${PEERLESS_EXPECT_STRESS:-}" ]; then
+  app_files_only=1
+fi
+if [ -z "$app_files_only" ]; then
   previous_policy="$(adb -s "$serial" shell settings get global hidden_api_policy | tr -d '\r')"
 fi
 # The main, system and crash buffers (the ones logcat.txt's entries come from; `logcat -d` may also read the kernel
@@ -90,11 +93,11 @@ log_restore=() # the size to restore each buffer to ("" if it can't be restored)
 log_enlarge=() # whether to enlarge each buffer: decided once here, used by the warning and the resize below
 log_big=()     # whether the buffer is already at least 16M
 log_resized=()
-if [ -z "$workload" ]; then
+if [ -z "$app_files_only" ]; then
   log_props="$(adb -s "$serial" shell getprop 2>/dev/null | tr -d '\r' || true)"
 fi
 for buffer in "${log_buffers[@]}"; do
-  if [ -n "$workload" ]; then break; fi
+  if [ -n "$app_files_only" ]; then break; fi
   printed="$(adb -s "$serial" logcat -g -b "$buffer" 2>/dev/null | log_printed_size || true)"
   exact="$(log_exact_size "$printed" "$log_props" "$buffer" || true)"
   printed_bytes="$(log_size_bytes "$printed" || true)"
@@ -121,7 +124,7 @@ cleanup() {
   if [ "$reversed" = "1" ]; then
     adb -s "$serial" reverse --remove "tcp:$port" >/dev/null 2>&1 || true
   fi
-  if [ -n "$workload" ]; then return; fi
+  if [ -n "$app_files_only" ]; then return; fi
   if [ "$previous_policy" = "null" ] || [ -z "$previous_policy" ]; then
     adb -s "$serial" shell settings delete global hidden_api_policy >/dev/null 2>&1 || true
   else
@@ -144,7 +147,7 @@ check_firestore_emulator 127.0.0.1 "$port"
 if [ "$app_host" = "127.0.0.1" ]; then
   forwards="$(adb -s "$serial" reverse --list)"
   if awk -v device="tcp:$port" '$2 == device { found = 1 } END { exit !found }' <<<"$forwards"; then
-    if [ -n "$workload" ]; then
+    if [ -n "${PEERLESS_WORKLOAD:-}" ]; then
       echo "Workloads require an unused reverse port. Check the existing mapping before retrying." >&2
       exit 1
     fi
@@ -170,14 +173,14 @@ curl -fsS -X DELETE "http://127.0.0.1:$port/emulator/v1/projects/demo-peerless/d
 # The app reads ART's JNI reference tables through a hidden API (dalvik.system.VMDebug). API 36 Google APIs images
 # allow it already; this keeps it working on stricter images. It changes the emulator's (or device's) settings, not
 # the host's, and is restored on exit.
-if [ -z "$workload" ]; then
+if [ -z "$app_files_only" ]; then
   adb -s "$serial" shell settings put global hidden_api_policy 1
   [ "$(adb -s "$serial" shell settings get global hidden_api_policy | tr -d '\r')" = "1" ] \
     || { echo "Could not set hidden_api_policy on $serial; ART reference-table dumps will be missing." >&2; }
 fi
 # ART's reference-table dumps are long: a bigger ring buffer keeps them from being overwritten before they're pulled.
 for i in "${!log_buffers[@]}"; do
-  if [ -n "$workload" ]; then break; fi
+  if [ -n "$app_files_only" ]; then break; fi
   if [ "${log_enlarge[$i]}" != "1" ]; then continue; fi
   if adb -s "$serial" logcat -b "${log_buffers[$i]}" -G 16M; then
     log_resized[$i]=1
@@ -188,13 +191,13 @@ done
 # Only main is tracked: it holds the ART dumps and monodroid-gc lines, so their counts from logcat.txt may be too low.
 # log_buffers[0] is main; it is under 16M both when it was skipped above and when its -G failed.
 main_not_enlarged=0
-if [ -z "$workload" ] && [ "${log_resized[0]}" != "1" ] && [ "${log_big[0]}" != "1" ]; then main_not_enlarged=1; fi
+if [ -z "$app_files_only" ] && [ "${log_resized[0]}" != "1" ] && [ "${log_big[0]}" != "1" ]; then main_not_enlarged=1; fi
 # A fresh process for every run: the app starts one run per process (MainActivity's static task), and `install -r` of an
 # unchanged APK doesn't always stop it, so a process left from an earlier run would ignore this launch, or read an
 # older intent, and its late lines would end this run's wait.
 adb -s "$serial" shell am force-stop "$package"
 for ((i = 0; i < 20; i++)); do adb -s "$serial" shell pidof "$package" >/dev/null || break; sleep 0.5; done
-if [ -z "$workload" ]; then adb -s "$serial" logcat -c; fi
+if [ -z "$app_files_only" ]; then adb -s "$serial" logcat -c; fi
 activity="$(adb -s "$serial" shell cmd package resolve-activity --brief "$package" | tail -1 | tr -d '\r')"
 load_before="$(uptime)"
 # --activity-clear-task: Android may relaunch the app by itself right after the force-stop above (SystemUI did, on a
@@ -222,7 +225,7 @@ if ! adb -s "$serial" shell am start -W --activity-clear-task -n "$activity" --e
   || grep -Eq '^(Error(:| type )|Warning: Activity not started)' "$out/launch.txt"; then
   cat "$out/launch.txt" >&2
   echo "outcome: launch-failed" >> "$out/host.txt"
-  if [ -z "$workload" ]; then adb -s "$serial" logcat -d > "$out/logcat.txt" || true; fi
+  if [ -z "$app_files_only" ]; then adb -s "$serial" logcat -d > "$out/logcat.txt" || true; fi
   exit 1
 fi
 cat "$out/launch.txt"
@@ -240,7 +243,7 @@ if [ "${PEERLESS_LIFECYCLE:-0}" = 1 ]; then
   fi
 fi
 while ((SECONDS < deadline)); do
-  if [ -n "$workload" ]; then
+  if [ -n "$app_files_only" ]; then
     # The run file is removed before launch and checked against launch_id after pulling.
     result="$(adb -s "$serial" shell tail -n 3 "$files/$mode-run.txt" 2>/dev/null | tr -d '\r' || true)"
     if grep -qx 'outcome: completed' <<<"$result"; then outcome="done"; break; fi
@@ -265,7 +268,7 @@ for name in "$mode-samples.csv" "$mode-settled.csv" "$mode-run.txt"; do
     pull_failed=1
   fi
 done
-if [ -z "$workload" ]; then adb -s "$serial" logcat -d > "$out/logcat.txt"; fi
+if [ -z "$app_files_only" ]; then adb -s "$serial" logcat -d > "$out/logcat.txt"; fi
 {
   echo "outcome: $outcome"; echo "build args: ${BUILD_ARGS:-none}"; echo "host load before: $load_before"; echo "host load after: $(uptime)"
   if [ "$main_not_enlarged" = "1" ]; then echo "logcat may be incomplete (the main buffer was not enlarged)"; fi

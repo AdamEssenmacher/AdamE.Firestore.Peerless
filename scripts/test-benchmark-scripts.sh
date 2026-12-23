@@ -247,7 +247,7 @@ scenario() {
     [ -f "$(echo "$state"/results/*/summary.md)" ] || fail "$name: no summary.md"
   else
     [ ! -f "$(echo "$state"/results/*/summary.md)" ] || fail "$name: summarized rejected run"
-    if [[ "$name" != workload* ]]; then
+    if [[ "$name" != workload* && "$name" != listener-* ]]; then
       [ -s "$(echo "$state"/results/*/logcat.txt)" ] || fail "$name: missing failure log"
     fi
   fi
@@ -332,6 +332,19 @@ contains "device: launched at the reversed address" "--es host 127.0.0.1 --ei po
 contains "device: launch clears the task" "am start -W --activity-clear-task" "$calls"
 contains "device: port forward removed" "reverse --remove tcp:8181" "$calls"
 lacks "device: logcat complete" "logcat may be incomplete" "$host"
+
+# Listener qualification must leave global settings and log buffers alone even on launch failure.
+expected_status=1 scenario listener-lifecycle SERIAL3 262144 262144 262144 "" ALLOW_DEVICE=1 FAKE_QEMU=0 PEERLESS_LIFECYCLE=1 FAKE_START_FAILURE=1
+contains "lifecycle startup rejected" "outcome: launch-failed" "$host"
+lacks "lifecycle settings" "settings " "$calls"
+lacks "lifecycle logcat" "logcat" "$calls"
+contains "lifecycle releases port" "reverse --remove tcp:8181" "$calls"
+
+expected_status=1 scenario listener-stress SERIAL3 262144 262144 262144 "" ALLOW_DEVICE=1 FAKE_QEMU=0 PEERLESS_EXPECT_STRESS="seed=7501 cycles=12"
+contains "stress polls app file" "shell tail -n 3 " "$calls"
+contains "stress evidence required" "missing successful stress run" "$err"
+lacks "stress settings" "settings " "$calls"
+lacks "stress logcat" "logcat" "$calls"
 
 # A workload polls app-owned files without touching logcat or global settings.
 # The baseline fixture deliberately lacks workloadPassed and must be rejected.

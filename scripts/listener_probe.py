@@ -43,6 +43,8 @@ def wait(platform, target, bundle, name, process=None):
         except (FileNotFoundError, subprocess.SubprocessError):
             pass
         time.sleep(0.5)
+    if platform == "iphone" and name == "ready":
+        raise RuntimeError("XCTest did not start. Check signing, unlock the iPhone and check Enable UI Automation in Developer settings.")
     raise RuntimeError(f"XCTest did not confirm {name}.")
 
 
@@ -73,6 +75,9 @@ def observe(platform, target, runner, tmp):
     test, = config["TestConfigurations"][0]["TestTargets"]
     if test["TestHostBundleIdentifier"] != bundle:
         raise RuntimeError("Unexpected XCTest bundle.")
+    # Only install the signed test app. A DSTROOT requests an internal system-root install
+    # on physical devices, which retail iOS does not support.
+    test.pop("DSTROOTPath", None)
     test.update(SystemAttachmentLifetime="deleteAlways", UserAttachmentLifetime="deleteAlways",
                 PreferredScreenCaptureFormat="none")
     plan.write_bytes(plistlib.dumps(config))
