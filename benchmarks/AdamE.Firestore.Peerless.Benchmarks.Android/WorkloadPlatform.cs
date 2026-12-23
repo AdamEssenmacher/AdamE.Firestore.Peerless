@@ -33,28 +33,32 @@ internal sealed partial class BenchmarkRunner
 
     private async Task<DisplayWatch> WatchDisplay(DisplayIntervals ticks)
     {
-        DisplayWatch? watch = null;
-        await OnUi(() =>
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        return await DisplayStartup.StartAsync(PostUi, () =>
         {
             var displays = (DisplayManager)context.GetSystemService(global::Android.Content.Context.DisplayService)!;
             var rate = displays.GetDisplay(0)?.RefreshRate ?? 0;
             if (rate <= 0)
                 throw new InvalidOperationException("Display refresh rate unavailable.");
-            watch = new DisplayWatch(ticks, 1.0 / rate);
-        });
-        return watch!;
+            return new DisplayWatch(ticks, 1.0 / rate);
+        }, static watch => watch.StopOnUi(), timeout.Token);
+    }
+
+    private static void PostUi(Action action)
+    {
+        using var handler = new Handler(Looper.MainLooper!);
+        if (!handler.Post(action))
+            throw new InvalidOperationException("Main looper unavailable.");
     }
 
     private static async Task OnUi(Action action)
     {
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var handler = new Handler(Looper.MainLooper!);
-        if (!handler.Post(() =>
+        PostUi(() =>
         {
             try { action(); ready.TrySetResult(); }
             catch (Exception error) { ready.TrySetException(error); }
-        }))
-            throw new InvalidOperationException("Main looper unavailable.");
+        });
         await ready.Task.WaitAsync(TimeSpan.FromSeconds(60));
     }
 
@@ -77,10 +81,12 @@ internal sealed partial class BenchmarkRunner
             scheduler.PostFrameCallback(this);
         }
 
-        public Task StopAsync() => OnUi(() =>
+        public Task StopAsync() => OnUi(StopOnUi);
+
+        public void StopOnUi()
         {
             scheduler.RemoveFrameCallback(this);
             Dispose();
-        });
+        }
     }
 }

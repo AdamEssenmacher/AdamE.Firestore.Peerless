@@ -68,20 +68,11 @@ internal sealed partial class BenchmarkRunner
                 return;
             }
 
-            async Task<WorkloadListener> SubscribeSecondary(int version)
+            Task<WorkloadListener> SubscribeSecondary(int version)
             {
                 var listener = new WorkloadListener(this, plan, starts, 5, true);
                 listener.Registration = SubscribeLoad(collection, limited: true, metadata: true, listener.Capture);
-                try
-                {
-                    await listener.Initial(version);
-                    return listener;
-                }
-                catch
-                {
-                    listener.Dispose();
-                    throw;
-                }
+                return WorkloadCleanup.InitializeAsync(listener, () => listener.Initial(version));
             }
 
             if (plan.ReplaceSeconds > 0)

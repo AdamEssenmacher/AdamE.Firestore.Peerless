@@ -65,6 +65,25 @@ internal sealed class DisplayIntervals
 // Stop the sources of new UI work first, attempt every release and preserve the original failure.
 internal static class WorkloadCleanup
 {
+    // The caller owns the subscription only after the initial server snapshot arrives.
+    public static async Task<T> InitializeAsync<T>(T listener, Func<Task> initialize) where T : IDisposable
+    {
+        try
+        {
+            await initialize();
+            return listener;
+        }
+        catch (Exception failure)
+        {
+            try { listener.Dispose(); }
+            catch (Exception cleanup)
+            {
+                throw new AggregateException("Listener initialization and cleanup failed.", failure, cleanup);
+            }
+            throw;
+        }
+    }
+
     public static async Task ReleaseAsync(Exception? failure, IDisposable? secondary, IDisposable primary, Func<Task> stopDisplay)
     {
         List<Exception>? cleanup = null;
@@ -80,5 +99,36 @@ internal static class WorkloadCleanup
         if (failure is not null)
             cleanup.Insert(0, failure);
         throw new AggregateException("Workload cleanup failed.", cleanup);
+    }
+}
+
+// The UI callback and timeout compete for ownership through the same completion source.
+// A probe that loses the handoff is stopped immediately on the UI thread.
+internal static class DisplayStartup
+{
+    public static async Task<T> StartAsync<T>(Action<Action> post, Func<T> create, Action<T> stop,
+        CancellationToken deadline)
+    {
+        var ready = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = deadline.Register(() =>
+            ready.TrySetException(new TimeoutException("Timed out starting the workload display probe.")));
+        post(() =>
+        {
+            if (ready.Task.IsCompleted)
+                return;
+
+            try
+            {
+                T watch = create();
+                if (!ready.TrySetResult(watch))
+                    stop(watch);
+            }
+            catch (Exception error)
+            {
+                if (!ready.TrySetException(error))
+                    Console.Error.WriteLine($"Late display probe error: {error}");
+            }
+        });
+        return await ready.Task;
     }
 }
