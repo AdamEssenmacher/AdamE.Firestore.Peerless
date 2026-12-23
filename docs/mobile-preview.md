@@ -50,6 +50,33 @@ Review [the package matrix and smoke instructions](../tests/consumers/README.md)
 The workflow checks the package contents, native shims, core tests and isolated builds.
 Runtime testing of the exact staged packages on phones and in the real app remains a release gate.
 
+## Record qualification evidence
+
+Use the trusted run summary for VERSION, COMMIT and DIGEST. Copy the numeric RUN and ARTIFACT IDs
+from the GitHub artifact link. Write the record outside the feed in a new directory.
+
+```sh
+python3 -B scripts/qualification_record.py "$FEED" "$VERSION" "$COMMIT" "$DIGEST" "$RUN" "$ARTIFACT" > qualification.md
+```
+
+The generator verifies the manifest, source, version and all six files before printing a blank
+record. It cannot authenticate the supplied links or tell a rehearsal from a staged run. Confirm
+the run, artifact, tag and staging input on GitHub before attaching evidence to #93. Start a new
+record for every build. Never carry a passing result over from a different manifest.
+
+For each of the four profiles in #88 use a distinct physical device. Record model, OS, runtime,
+workloads and Firebase versions. Restore the exact packages into empty caches, compare the restored
+archives with the manifest and record the Release NativeAOT build settings. Exercise the
+[listener scenarios](listener-stress.md) and [workloads](mobile-workloads.md). For #87 use the
+same packages in a real app on both platforms. Check final state against server data and rehearse
+switching back to ordinary listeners or a known-good version. A source benchmark can inform query
+limits but cannot establish that the packaged application passed.
+
+Replace each pending cell with a result and link sanitized traces for the row. Include failures,
+test duration, environment limitations and follow-up issues. Record a skipped test as unverified.
+Keep raw evidence private. Unexplained crashes, stalls, resource growth or data discrepancies
+block publication. The completed record supports the owner's decision and cannot approve a release.
+
 ## Configure once before staging
 
 1. Resolve #104 and review workflow changes. Protect main and version tags against unreviewed changes.
