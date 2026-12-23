@@ -166,7 +166,6 @@ apk="$(ls "$benchmark_bin"/*-Signed.apk)"
 
 adb -s "$serial" install -r "$apk"
 adb -s "$serial" shell am force-stop "$package"
-adb -s "$serial" shell rm -f "$files/$mode-samples.csv" "$files/$mode-settled.csv" "$files/$mode-run.txt"
 # Start each run from an empty emulator database.
 curl -fsS -X DELETE "http://127.0.0.1:$port/emulator/v1/projects/demo-peerless/databases/(default)/documents" >/dev/null \
   || { echo "Could not clear the Firestore emulator database on port $port." >&2; exit 1; }
@@ -219,6 +218,9 @@ echo "results: $out"
   if [ "$#" -gt 0 ]; then printf ' %q' "$@"; fi
   printf '\n'
 } > "$out/launch.txt"
+# Clear only after the final force-stop and PID wait. A self-relaunch during setup can
+# recreate an old startup failure, which has no launch ID to distinguish it from this run.
+adb -s "$serial" shell rm -f "$files/$mode-samples.csv" "$files/$mode-settled.csv" "$files/$mode-run.txt"
 # Keep evidence even when am start itself fails. Never summarize a rejected launch.
 if ! adb -s "$serial" shell am start -W --activity-clear-task -n "$activity" --es mode "$mode" --es host "$app_host" \
   --ei port "$port" --es launchId "$launch_id" "$@" >> "$out/launch.txt" 2>&1 \

@@ -183,7 +183,15 @@ case "$cmd" in
     fi ;;
   shell)
     case "$*" in
+      "am force-stop "*)
+        if [ "${FAKE_RELAUNCH:-0}" = 1 ] && [ -f "$state/stopped" ]; then
+          # The old task wrote a startup failure before this second stop.
+          printf 'failure: startup: stale intent\noutcome: failed\n' > "$state/polled"
+        fi
+        touch "$state/stopped" ;;
+      "rm -f "*-run.txt*) rm -f "$state/polled" ;;
       "tail -n 3 "*-run.txt)
+        if [ "${FAKE_RELAUNCH:-0}" = 1 ] && [ -f "$state/polled" ]; then cat "$state/polled"; exit 0; fi
         if [ "${FAKE_NO_OUTCOME:-0}" = 1 ]; then exit 1; fi
         if [ "${FAKE_DELAYED_REASON:-0}" = 1 ]; then
           if [ -f "$state/polled" ]; then
@@ -213,7 +221,7 @@ case "$cmd" in
         done
         echo "$host:$port" > "$state/host" ;;
       pidof*) [ -f "$state/polled" ] && ! grep -q "^failure:" "$state/polled" ;;
-      *) ;; # am force-stop, rm -f
+      *) ;;
     esac ;;
   *) echo "fake adb: unexpected $cmd" >&2; exit 1 ;;
 esac
@@ -237,6 +245,8 @@ scenario() {
   local status=0
   local -a launch=("$root/scripts/run-android-benchmark.sh" "$serial" peerless-direct)
   if [[ "$name" == workload* ]]; then launch+=(--es workload smoke); fi
+  if [[ "$name" == listener-stress* ]]; then launch+=(--ei stressCycles 12); fi
+  if [ "$name" = listener-lifecycle ]; then launch+=(--ez lifecycle true); fi
   if [ "$name" = extras ]; then launch+=(--es sizes 10 --es label "two words"); fi
   env PATH="$bin:$PATH" FAKE_STATE="$state" FAKE_RUN="$sample_run" RESULTS_DIR="$state/results" "$@" \
     "${launch[@]}" > "$state/stdout" 2> "$state/stderr" || status=$?
@@ -345,6 +355,20 @@ contains "stress polls app file" "shell tail -n 3 " "$calls"
 contains "stress evidence required" "missing successful stress run" "$err"
 lacks "stress settings" "settings " "$calls"
 lacks "stress logcat" "logcat" "$calls"
+
+# A failed file writer terminates the app. Even a long stress run must stop at the first missing PID.
+expected_status=1 scenario listener-stress-crash SERIAL3 262144 262144 262144 "" ALLOW_DEVICE=1 FAKE_QEMU=0 PEERLESS_EXPECT_STRESS="seed=7501 cycles=12" FAKE_NO_OUTCOME=1
+contains "stress detects missing writer" "outcome: process-died" "$host"
+expect "stress crash stops at first poll" 1 "$(grep -c 'shell tail -n 3' <<<"$calls")"
+lacks "stress crash avoids logcat" "logcat" "$calls"
+contains "stress crash releases port" "reverse --remove tcp:8181" "$calls"
+
+# Replaying a stale failed intent during setup must not end the new launch. The current
+# fixture completes and subsequently fails verification because it lacks stress evidence.
+expected_status=1 scenario listener-stress-relaunch SERIAL3 262144 262144 262144 "" ALLOW_DEVICE=1 FAKE_QEMU=0 PEERLESS_EXPECT_STRESS="seed=7501 cycles=12" FAKE_RELAUNCH=1
+contains "current launch completed" "outcome: done" "$host"
+contains "current stress result validated" "missing successful stress run" "$err"
+lacks "stale failure removed" "stale intent" "$err"
 
 # A workload polls app-owned files without touching logcat or global settings.
 # The baseline fixture deliberately lacks workloadPassed and must be rejected.

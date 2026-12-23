@@ -63,7 +63,8 @@ internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, 
 /// every update reaching it from the server. Listens through the default instance and records each snapshot. The
 /// phases and settle points are <see cref="BenchmarkPhases"/>, shared with iOS.
 /// </summary>
-internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions options, Action<string> status)
+internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions options, Action<string> status,
+    AndroidResultPolicy policy)
     : IBenchmarkPlatform<Sample>
 {
     public const string Tag = "PeerlessBench";
@@ -87,10 +88,8 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
 
     private EmulatorWriter Emulator => emulator ?? throw new InvalidOperationException("Not connected.");
 
-    private static string ResultsDirectory(Context context, bool workload) =>
-        // Workload launchers poll only the external file. A private fallback would be invisible to adb.
-        context.GetExternalFilesDir(null)?.AbsolutePath ?? (workload ? null : context.FilesDir?.AbsolutePath)
-            ?? throw new InvalidOperationException("The app has no files directory.");
+    private static string ResultsDirectory(Context context, AndroidResultPolicy policy) =>
+        policy.ResultsDirectory(context.GetExternalFilesDir(null)?.AbsolutePath, () => context.FilesDir?.AbsolutePath);
 
     /// <summary>
     /// Records a failure before the run could start (bad intent extras) in the files the script reads
@@ -99,15 +98,16 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
     /// (the mode whose files it pulls), even when that extra is what failed. Never throws; a failure to write the run
     /// file is added to the logged line.
     /// </summary>
-    public static bool RecordStartupFailure(Context context, Intent? intent, Exception exception) => StartupFailure.Record(
+    public static bool RecordStartupFailure(Context context, Intent? intent, Exception exception,
+        AndroidResultPolicy policy) => StartupFailure.Record(
         exception,
         intent?.GetStringExtra("mode"),
-        () => ResultsDirectory(context, intent?.HasExtra("workload") == true),
+        () => ResultsDirectory(context, policy),
         static line => Log.Error(Tag, line));
 
     public async Task RunAsync()
     {
-        string directory = ResultsDirectory(context, options.Workload is not null);
+        string directory = ResultsDirectory(context, policy);
         using var writer = new ResultWriter(directory, options.ModeName);
         results = writer;
         writer.Note("mode", options.ModeName);
