@@ -2,7 +2,11 @@
 
 Run the same NativeAOT benchmark apps, emulator checks and verification steps as the baseline benchmarks.
 Use dedicated targets. Each launch clears the configured Firestore emulator database and reinstalls the benchmark.
-The Android launcher clears logcat. Leave the app in the foreground with its screen awake and record thermal state,
+On Android, baseline and workload launchers share one lock per adb serial under the current user’s home
+directory. It covers phones and emulators across worktrees and Firestore ports. Wait for the running command
+to exit before reusing a serial. Independent devices still need separate dedicated Firestore instances.
+Workloads poll app-owned results and leave Android logcat buffers and hidden API policy alone. Both apps
+keep the screen awake during workload runs. Leave the app in the foreground and record thermal state,
 power mode, display settings, host load and network conditions alongside each physical run.
 
 ## Commands
@@ -70,6 +74,11 @@ The normal runner validates the emulator, launch ID, verification and NativeAOT 
 - Delivery rows contain phase, size, writes, elapsed seconds, final primary version, replacements, UI intervals,
   estimated missed intervals and maximum gap ms. The report checks expected cases, metadata transitions, final
   versions, duration, replacements and settle points. Any unexpected error or nonconvergence fails the run.
+
+## Exploratory measurements
+
+See the [virtual matrix results](../results/mobile-workloads/20261219-virtual/README.md) for the full Peerless summaries,
+diagnostics from the incomplete ordinary binding controls and guidance on choosing an initial query size.
 
 ## Release evidence still needed
 

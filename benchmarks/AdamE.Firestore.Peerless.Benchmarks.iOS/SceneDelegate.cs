@@ -60,6 +60,8 @@ public sealed class SceneDelegate : UIResponder, IUIWindowSceneDelegate
         // A GCD block, not BeginInvokeOnMainThread: that makes an NSObject dispatcher per call, which would sit in the
         // peer table until the next settle and be counted as listener cost.
         void Status(string message) => CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(() => label.Text = message);
+        if (options.Workload is not null)
+            UIApplication.SharedApplication.IdleTimerDisabled = true;
         run = Task.Run(async () =>
         {
             try
@@ -72,6 +74,11 @@ public sealed class SceneDelegate : UIResponder, IUIWindowSceneDelegate
                 // process-died at once instead of waiting out its timeout.
                 Console.WriteLine($"{BenchmarkRunner.Tag} PEERLESS_DONE crashed: {exception}");
                 Environment.FailFast($"The benchmark could not start: {exception.Message}", exception);
+            }
+            finally
+            {
+                if (options.Workload is not null)
+                    CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(() => UIApplication.SharedApplication.IdleTimerDisabled = false);
             }
         });
     }

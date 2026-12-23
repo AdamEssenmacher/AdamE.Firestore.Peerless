@@ -50,6 +50,7 @@ internal sealed partial class BenchmarkRunner
         var primary = new WorkloadListener(this, plan, starts, plan.Size, false);
         WorkloadListener? secondary = null;
         DisplayWatch? display = null;
+        Exception? failure = null;
         try
         {
             primary.Registration = SubscribeLoad(collection, false, plan.Rate == 0, primary.Capture);
@@ -119,24 +120,22 @@ internal sealed partial class BenchmarkRunner
             if (secondary is not null)
                 await secondary.Converge(plan.Writes + 1);
             double elapsed = Stopwatch.GetElapsedTime(begin).TotalSeconds;
-            await display.StopAsync();
+            // A timed-out UI post can still run later. Never schedule disposal twice.
+            var completed = display;
             display = null;
+            await completed.StopAsync();
             Resource(writer, plan, "end", secondary is null ? 1 : 2);
             writer.Note("delivery", FormattableString.Invariant(
                 $"{plan.Phase},{plan.Size},{plan.Writes},{elapsed:F6},{primary.Last},{replacements},{ticks.Intervals},{ticks.Missed},{ticks.WorstMilliseconds:F3}"));
         }
+        catch (Exception error)
+        {
+            failure = error;
+            throw;
+        }
         finally
         {
-            try
-            {
-                if (display is not null)
-                    await display.StopAsync();
-            }
-            finally
-            {
-                try { secondary?.Dispose(); }
-                finally { primary.Dispose(); }
-            }
+            await WorkloadCleanup.ReleaseAsync(failure, secondary, primary, () => display?.StopAsync() ?? Task.CompletedTask);
         }
     }
 
@@ -237,8 +236,19 @@ internal sealed partial class BenchmarkRunner
         public async Task Converge(int version)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            while (Last < version)
-                Record(await events.Reader.ReadAsync(timeout.Token));
+            try
+            {
+                while (Last < version)
+                {
+                    timeout.Token.ThrowIfCancellationRequested();
+                    Record(await events.Reader.ReadAsync(timeout.Token));
+                }
+            }
+            catch (OperationCanceledException error) when (timeout.IsCancellationRequested)
+            {
+                throw new TimeoutException(
+                    $"{plan.Phase} size={plan.Size} secondary={secondary}: expected v{version} within 60s, last v{Last}.", error);
+            }
         }
 
         public void Dispose()

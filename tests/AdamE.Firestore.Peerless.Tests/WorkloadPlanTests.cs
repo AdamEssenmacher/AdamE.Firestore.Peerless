@@ -5,6 +5,44 @@ namespace AdamE.Firestore.Peerless.Tests;
 
 public sealed class WorkloadPlanTests
 {
+    private sealed class BrokenListener(string name) : IDisposable
+    {
+        public void Dispose() => throw new InvalidOperationException(name);
+    }
+
+    [Fact]
+    public void Failure_reason_is_visible_when_the_launcher_observes_the_terminal_marker()
+    {
+        var notes = new List<string>();
+        RunFailure.Publish(new InvalidOperationException("first\nsecond"), (key, value) =>
+        {
+            if (key == "outcome")
+                Assert.Contains("first | second", Assert.Single(notes));
+            notes.Add($"{key}: {value}");
+        });
+        Assert.Equal("outcome: failed", notes.Last());
+    }
+
+    [Fact]
+    public async Task Cleanup_retains_convergence_failure_and_attempts_every_release()
+    {
+        var timeout = new TimeoutException("convergence");
+        var failure = await Assert.ThrowsAsync<AggregateException>(() =>
+            WorkloadCleanup.ReleaseAsync(timeout, new BrokenListener("secondary"), new BrokenListener("primary"),
+                () => Task.FromException(new TimeoutException("main queue"))));
+        Assert.Same(timeout, failure.InnerExceptions[0]);
+        Assert.Equal(new[] { "convergence", "secondary", "primary", "main queue" },
+            failure.InnerExceptions.Select(error => error.Message));
+    }
+
+    [Fact]
+    public async Task Cleanup_errors_alone_still_fail_the_run()
+    {
+        var failure = await Assert.ThrowsAsync<AggregateException>(() =>
+            WorkloadCleanup.ReleaseAsync(null, null, new BrokenListener("primary"), () => Task.CompletedTask));
+        Assert.Equal("primary", Assert.Single(failure.InnerExceptions).Message);
+    }
+
     [Fact]
     public void Matrix_includes_each_size_rate_and_payload_once()
     {

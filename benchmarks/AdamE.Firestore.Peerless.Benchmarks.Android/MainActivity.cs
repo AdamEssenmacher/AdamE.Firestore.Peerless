@@ -6,6 +6,7 @@ namespace AdamE.Firestore.Peerless.Benchmarks;
 public sealed class MainActivity : Activity
 {
     private static Task? run;
+    private static volatile bool keepAwake;
 
     // The run outlives any one Activity (a rotation recreates it), so status goes to whichever view is current and the
     // runner holds the application context, not an Activity.
@@ -21,6 +22,7 @@ public sealed class MainActivity : Activity
         text.SetPadding(48, 96, 48, 48);
         SetContentView(text);
         statusView = ownView = text;
+        text.KeepScreenOn = keepAwake;
 
         StartRun(Intent);
     }
@@ -49,6 +51,9 @@ public sealed class MainActivity : Activity
         }
 
         global::Android.Content.Context context = ApplicationContext ?? this;
+        bool workload = intent.HasExtra("workload");
+        if (workload)
+            statusView!.KeepScreenOn = keepAwake = true;
         run = Task.Run(async () =>
         {
             try
@@ -61,7 +66,8 @@ public sealed class MainActivity : Activity
                 catch (Exception exception)
                 {
                     // Bad intent extras: record why, where the script looks, instead of leaving it to see a dead process.
-                    BenchmarkRunner.RecordStartupFailure(context, intent, exception);
+                    if (!BenchmarkRunner.RecordStartupFailure(context, intent, exception) && workload)
+                        Environment.FailFast("Could not record invalid workload arguments.", exception);
                     Status($"Bad intent extras: {exception.Message}");
                     return;
                 }
@@ -70,7 +76,19 @@ public sealed class MainActivity : Activity
             }
             catch (Exception exception)
             {
+                // Workloads never poll logcat. Preserve partial results and let the launcher
+                // detect process death if even opening or flushing the result files failed.
+                if (workload)
+                    Environment.FailFast("Could not write workload results.", exception);
                 Log.Error(BenchmarkRunner.Tag, $"PEERLESS_DONE crashed: {exception}");
+            }
+            finally
+            {
+                if (keepAwake)
+                {
+                    keepAwake = false;
+                    _ = MainThread.Post(ShowLastStatus);
+                }
             }
         });
     }
@@ -110,7 +128,10 @@ public sealed class MainActivity : Activity
         public void Run()
         {
             if (statusView is { } view)
+            {
                 view.Text = lastStatus;
+                view.KeepScreenOn = keepAwake;
+            }
         }
     }
 }
