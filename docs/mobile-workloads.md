@@ -62,6 +62,11 @@ The normal runner validates the emulator, launch ID, verification and NativeAOT 
   callbacks between replacement barriers. Slow acknowledgments reduce actual Hz. There is no catch-up burst.
   Latency percentiles only cover observed versions. Fewer updates than writes may indicate coalescing. Check
   throughput and gaps together with p95/p99 rather than treating a low latency at low throughput as success.
+- The soak report groups primary and secondary updates into six consecutive blocks of 3,000 writes.
+  Read counts and maximum latency alongside percentiles to catch a backlog that later drains. Version 1
+  is the seed, so block 1 covers versions 2 through 3,001. Attachments are excluded from delivery counts.
+  The resource trend table omits the first block for warm-up and shows medians of the 60 regular samples
+  in each subsequent block. Blocks span equal write counts and can take different lengths of time.
 - UI intervals come from Android Choreographer and iOS CADisplayLink while writes run. Gaps estimate missed
   scheduler intervals from the initial Android refresh rate or the previous iOS target interval. Adaptive refresh,
   OS scheduling, debugger and host load can alter them. These are not GPU presentation counters.
@@ -80,10 +85,12 @@ The normal runner validates the emulator, launch ID, verification and NativeAOT 
 See the [virtual matrix results](../results/mobile-workloads/20261219-virtual/README.md) for the full Peerless summaries,
 diagnostics from the incomplete ordinary binding controls and guidance on choosing an initial query size.
 
-## Release evidence still needed
+## Physical device results
 
-For #65, #85 and #86 retain same-candidate physical runs and investigate missing deliveries or monotonic growth
-before closing the issues. Select a practical query limit from sustained achieved Hz, tail latency, UI gaps and
-resource trends on supported phones. If a large result exceeds the app's frame budget, test pagination or narrower
-queries before changing the wire protocol. Record device-specific limits and unresolved anomalies with the raw
-evidence. These tools establish no universal performance threshold.
+See the [physical matrices and hour-long soaks](../results/mobile-workloads/20261223-phones/README.md)
+for measured callback costs, query sizing, latency and resource trends. The Pixel accumulated a
+backlog at 1,000 documents and a target of ten writes/s. Its warmed native allocation medians
+also rose during the 100-document soak. Track these findings in
+[#126](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/126) and
+[#85](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/85).
+Repeat with the intended package candidate and app workload before making release claims.
