@@ -21,7 +21,28 @@ gh() {
   fi
   case "$2" in
     */commits/refs/tags/v0.1.0-preview.1) echo "${TAG:-$GITHUB_SHA}" ;;
-    */actions/workflows/ci.yml/runs\?*) echo "{\"workflow_runs\":[{\"head_sha\":\"$GITHUB_SHA\",\"conclusion\":\"${CI_RESULT:-success}\"}]}" ;;
+    */actions/workflows/ci.yml/runs\?*)
+      jq -n --arg sha "$GITHUB_SHA" --arg result "${CI_RESULT:-success}" --arg event "${EVENT:-push}" '
+        {workflow_runs:[{id:99,run_attempt:2,path:".github/workflows/ci.yml",head_sha:$sha,
+          head_branch:"main",event:$event,status:"completed",conclusion:$result}]}' ;;
+    */actions/runs/99/attempts/2/jobs\?per_page=100)
+      jq -n --arg sha "$GITHUB_SHA" --arg problem "${PROBLEM:-}" '
+        {total_count:5, jobs: (["Core library and tests", "Android shim, library and benchmark",
+          "Android managed receiver tests (emulator)", "iOS shim, library and benchmark",
+          "macOS NuGet dependencies and restore conflicts"] | map({
+            name:., head_sha:$sha, run_id:99, run_attempt:2, status:"completed", conclusion:"success",
+            runner_group_name:"GitHub Actions",
+            labels:[if test("^(macOS|iOS)") then "xcode-27" else "ubuntu-latest" end]}))}
+        | if $problem=="missing" then del(.jobs[1]) | .total_count=4
+          elif $problem=="duplicate" then .jobs[0]=.jobs[1]
+          elif $problem=="skipped" then .jobs[2].conclusion="skipped"
+          elif $problem=="host" then .jobs[3].runner_group_name="Default"
+          elif $problem=="label" then .jobs[4].labels=["ubuntu-latest"]
+          elif $problem=="commit" then .jobs[0].head_sha="other"
+          elif $problem=="attempt" then .jobs[2].run_attempt=1
+          elif $problem=="run" then .jobs[1].run_id=100
+          elif $problem=="partial" then .total_count=6
+          else . end' ;;
     */actions/runs/42/approvals) echo "${REVIEWS:-[]}" ;;
     *) exit 1 ;;
   esac
@@ -46,8 +67,12 @@ reject GITHUB_TRIGGERING_ACTOR=other
 reject GITHUB_RUN_ATTEMPT=2
 reject TAG=moved
 reject CI_RESULT=failure
+reject EVENT=pull_request
+for problem in missing duplicate skipped host label commit attempt run partial; do
+  reject PROBLEM="$problem"
+done
 [[ ! -e "$scratch/delays" ]] || exit 1
-for endpoint in commits workflows approvals; do
+for endpoint in commits workflows jobs approvals; do
   : > "$scratch/attempts"
   : > "$scratch/delays"
   FAULT=$endpoint scripts/check-preview-source.sh --approved
