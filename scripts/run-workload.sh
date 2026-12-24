@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Reuse the existing NativeAOT launchers, emulator safeguards and failure retention.
 set -euo pipefail
-usage="usage: run-workload.sh android|ios|iphone|ipad <serial-or-udid> smoke|matrix|soak [peerless|peered|both]"
+usage="usage: run-workload.sh <platform> <serial-or-udid> <workload> [peerless|peered|both] (see docs/mobile-workloads.md)"
 [[ $# == 3 || $# == 4 ]] && [[ -n "$2" ]] || { echo "$usage" >&2; exit 2; }
 platform="$1"
 target="$2"
