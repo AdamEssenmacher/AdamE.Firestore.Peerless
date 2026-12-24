@@ -42,11 +42,29 @@ shift 2 || shift $# || true
 # shellcheck source-path=SCRIPTDIR source=lib/benchmark-checks.sh
 source "$root/scripts/lib/benchmark-checks.sh"
 check_workload_launch android "$@"
+memory=""
+for arg in "$@"; do
+  if [ "$arg" = memoryStudy ]; then
+    if [[ $# != 3 || "$1" != --es || "$2" != memoryStudy || "$mode" != peerless-direct ||
+          -n "${PEERLESS_EXPECT_STRESS:-}" || "${PEERLESS_LIFECYCLE:-0}" != 0 ]]; then
+      echo "Use peerless-direct --es memoryStudy smoke|trace|hour|extended alone." >&2
+      exit 2
+    fi
+    case "$3" in
+      smoke|trace|hour|extended) memory="$3" ;;
+      *) echo "Unknown memoryStudy profile." >&2; exit 2 ;;
+    esac
+  fi
+done
 port="${FIRESTORE_PORT:-8181}"
 project="$root/benchmarks/AdamE.Firestore.Peerless.Benchmarks.Android"
 package="com.adame.firestore.peerless.benchmarks"
 files="/sdcard/Android/data/$package/files"
 launch_id="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+if [ -n "$memory" ]; then
+  umask 077
+  RESULTS_DIR="${RESULTS_DIR:-$HOME/.peerless/qualification/android-memory}"
+fi
 out="${RESULTS_DIR:-$root/results/android}/$(date +%Y%m%d-%H%M%S)-$launch_id-$mode${RUN_LABEL:+-$RUN_LABEL}"
 # shellcheck source-path=SCRIPTDIR source=lib/logcat-buffers.sh
 source "$root/scripts/lib/logcat-buffers.sh"
@@ -74,7 +92,7 @@ fi
 # the logcat buffer size and a port forward it added. (Clearing logcat, done below, can't be undone.)
 # Workload and listener qualification use launch-bound app files and leave global logs and settings alone.
 app_files_only=""
-if [ -n "${PEERLESS_WORKLOAD:-}" ] || [ "${PEERLESS_LIFECYCLE:-0}" = 1 ] || [ -n "${PEERLESS_EXPECT_STRESS:-}" ]; then
+if [ -n "$memory" ] || [ -n "${PEERLESS_WORKLOAD:-}" ] || [ "${PEERLESS_LIFECYCLE:-0}" = 1 ] || [ -n "${PEERLESS_EXPECT_STRESS:-}" ]; then
   app_files_only=1
 fi
 if [ -z "$app_files_only" ]; then
@@ -147,7 +165,7 @@ check_firestore_emulator 127.0.0.1 "$port"
 if [ "$app_host" = "127.0.0.1" ]; then
   forwards="$(adb -s "$serial" reverse --list)"
   if awk -v device="tcp:$port" '$2 == device { found = 1 } END { exit !found }' <<<"$forwards"; then
-    if [ -n "${PEERLESS_WORKLOAD:-}" ]; then
+    if [ -n "${PEERLESS_WORKLOAD:-}$memory" ]; then
       echo "Workloads require an unused reverse port. Check the existing mapping before retrying." >&2
       exit 1
     fi
@@ -161,6 +179,13 @@ fi
 
 # Extra build properties, if any: BUILD_ARGS="-p:Name=Value"
 benchmark_build_options android android-arm64 "$@"
+if [ "$memory" = trace ]; then
+  # A trace operator can supply a temporary profileable manifest in BUILD_ARGS.
+  # Never reuse those intermediates or the resulting APK for a normal launch.
+  trace_build="$project/obj/memory-trace"
+  benchmark_args+=(--artifacts-path "$trace_build")
+  benchmark_bin="$trace_build/bin/${project##*/}/release_android-arm64"
+fi
 dotnet build "$project" -c Release ${BUILD_ARGS:-} "${benchmark_args[@]}"
 apk="$(ls "$benchmark_bin"/*-Signed.apk)"
 
@@ -234,6 +259,10 @@ cat "$out/launch.txt"
 
 echo "Waiting for the run to finish…"
 timeout_seconds="$(benchmark_timeout_seconds 1800)"
+case "$memory" in
+  hour) timeout_seconds=5400 ;;
+  extended) timeout_seconds=14400 ;;
+esac
 deadline=$((SECONDS + timeout_seconds))
 outcome="timeout"
 if [ "${PEERLESS_LIFECYCLE:-0}" = 1 ]; then
@@ -288,10 +317,15 @@ if [ "$pull_failed" = 1 ]; then exit 1; fi
 # Completed, NativeAOT, verify passed (unless ALLOW_NO_VERIFY=1): scripts/lib/benchmark-checks.sh, shared with iOS.
 # Against the emulator address this launch passed, too: a run that read another intent used another host.
 check_run_file "$out/pending/$mode-run.txt" "identical" "launched with --ez verify false?" "$app_host:$port" "$launch_id"
+if [ -n "$memory" ]; then
+  python3 -I "$root/scripts/android_memory.py" "$out" "$memory"
+fi
 mv "$out/pending/"* "$out/"
 rmdir "$out/pending"
 # Only a finished, passing run is summarized; a summarizer error still fails the script.
-if [ -n "${PEERLESS_WORKLOAD:-}" ]; then
+if [ -n "$memory" ]; then
+  echo "Validated Android memory study ($memory)."
+elif [ -n "${PEERLESS_WORKLOAD:-}" ]; then
   python3 -I "$root/scripts/summarize-workload.py" "$out" "$PEERLESS_WORKLOAD" "$mode"
 else
   python3 -I "$root/scripts/summarize-benchmark.py" "$out" >/dev/null

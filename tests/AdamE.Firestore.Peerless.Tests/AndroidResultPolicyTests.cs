@@ -9,6 +9,7 @@ public sealed class AndroidResultPolicyTests
     [InlineData("stressCycles")]
     [InlineData("lifecycle")]
     [InlineData("workload")]
+    [InlineData("memoryStudy")]
     public void File_polled_launches_require_external_storage_even_before_parsing(string extra)
     {
         var policy = AndroidResultPolicy.From(key => key == extra);

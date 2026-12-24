@@ -52,7 +52,7 @@ public sealed class MainActivity : Activity
 
         global::Android.Content.Context context = ApplicationContext ?? this;
         var policy = AndroidResultPolicy.From(intent.HasExtra);
-        if (intent.HasExtra("workload"))
+        if (intent.HasExtra("workload") || intent.HasExtra("memoryStudy"))
             statusView!.KeepScreenOn = keepAwake = true;
         run = Task.Run(async () =>
         {
