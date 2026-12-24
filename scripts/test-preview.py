@@ -1,5 +1,7 @@
 """Offline tests for the release boundary. No credentials or public feed needed."""
 import json
+import zipfile
+import fetch_candidate
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -61,6 +63,53 @@ class CandidateTests(unittest.TestCase):
 
     def verify(self):
         preview.verify(self.root, self.version, self.commit, self.digest)
+
+    def test_manual_download(self):
+        owner = fetch_candidate.REPO.split("/")[0]
+        run = dict(id=123, path=".github/workflows/preview.yml", event="workflow_dispatch",
+                   head_branch="main", head_sha=self.commit, run_attempt=1,
+                   head_repository=dict(full_name=fetch_candidate.REPO),
+                   actor=dict(login=owner), triggering_actor=dict(login=owner))
+        job = dict(name="candidate", conclusion="success")
+        origin = dict(id=123, head_sha=self.commit)
+        archive = self.root / "test.zip"
+        with zipfile.ZipFile(archive, "w") as bundle:
+            for name in self.files + ["manifest.json"]:
+                bundle.write(self.root / name, name)
+        item = dict(id=456, expired=False, name="mobile-preview-123-1",
+                    workflow_run=origin, digest="sha256:" + preview.sha(archive))
+
+        def download(digest=self.digest):
+            responses = {"runs/123": run, "runs/123/attempts/1/jobs": {"jobs": [job]},
+                         "artifacts/456": item}
+            def read(path):
+                return archive.read_bytes() if path == "artifacts/456/zip" else json.dumps(responses[path])
+            with patch("fetch_candidate.get", side_effect=read):
+                return fetch_candidate.fetch(self.root, self.version, self.commit, digest, 123, 456)
+
+        for target, bad in [
+            (run, dict(event="pull_request", path="other", head_branch="topic", run_attempt=2,
+                       head_sha="b"*40, triggering_actor=dict(login="other"),
+                       actor=dict(login="other"), head_repository=dict(full_name="other"))),
+            (job, dict(conclusion="failure", name="other")),
+            (origin, dict(id=124, head_sha="c"*40)),
+            (item, dict(id=457, expired=True, name="other", digest="bad")),
+        ]:
+            for key, value in bad.items():
+                with self.subTest(key=key), patch.dict(target, {key: value}), self.assertRaises(ValueError):
+                    download()
+        with self.assertRaisesRegex(ValueError, "Manifest digest"):
+            download("0"*64)
+        self.assertFalse(list(self.root.glob("peerless-candidate-*")))
+        result = download()
+        preview.verify(result / "feed", self.version, self.commit, self.digest)
+        self.assertIn(preview.sha(archive), (result / "qualification.md").read_text())
+        with zipfile.ZipFile(archive, "a") as bundle:
+            bundle.writestr("../extra", b"unexpected")
+        item["digest"] = "sha256:" + preview.sha(archive)
+        with self.assertRaisesRegex(ValueError, "archive entries"):
+            download()
+        self.assertEqual(list(self.root.glob("peerless-candidate-*")), [result])
 
     def test_record_requires_verified_files(self):
         args = (self.root, self.version, self.commit, self.digest)

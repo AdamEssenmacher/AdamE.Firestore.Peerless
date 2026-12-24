@@ -128,7 +128,8 @@ that the account may publish. Publication still requires the independent #93 app
    [staging procedure](mobile-preview.md#stage-qualify-approve). Record the commit, tag, run URL, artifact
    ID, manifest digest and six hashes. Never promote a PR rehearsal. Rebuilding invalidates qualification.
 4. **Qualify.** Test the extracted artifacts from empty caches. Attach [device evidence](listener-stress.md),
-   [resource and workload results](mobile-workloads.md), two physical profiles per OS and a real application
+   [resource and workload results](mobile-workloads.md), the Pixel 9 Pro XL, iPhone SE and newer iPad mini,
+   and a real application
    rollback rehearsal. Distinguish source benchmarks from tests of the actual packages. Record unresolved
    limitations and stop for data loss, incorrect state, crashes, stalls, sustained resource growth or a missing
    gate. Require explicit owner approval on the release issue and the protected deployment.

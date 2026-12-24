@@ -53,7 +53,19 @@ Runtime testing of the exact staged packages on physical devices and in the real
 ## Record qualification evidence
 
 Use the trusted run summary for VERSION, COMMIT and DIGEST. Copy the numeric RUN and ARTIFACT IDs
-from the GitHub artifact link. Write the record outside the feed in a new directory.
+from the GitHub artifact link. For an owner dispatch on main, use a trusted checkout and the
+authenticated GitHub CLI. Set PARENT to an existing private directory outside the checkout.
+
+```sh
+python3 -B scripts/fetch_candidate.py "$PARENT" "$VERSION" "$COMMIT" "$DIGEST" "$RUN" "$ARTIFACT"
+```
+
+The command checks the first attempt, candidate job success, artifact identity and GitHub
+archive digest. It verifies the supplied manifest digest and all six files before printing a new
+directory containing `feed/` and `qualification.md`. This also works while promotion waits for
+approval. A successful download does not prove staging. Confirm the stage input and tag separately.
+
+For an offline check of an already extracted feed, write the record outside the feed.
 
 ```sh
 python3 -B scripts/qualification_record.py "$FEED" "$VERSION" "$COMMIT" "$DIGEST" "$RUN" "$ARTIFACT" > qualification.md
