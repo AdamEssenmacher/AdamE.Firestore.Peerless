@@ -59,6 +59,11 @@ dotnet build "$project" -c Release ${BUILD_ARGS:-} "${benchmark_args[@]}"
 app="$benchmark_bin/AdamE.Firestore.Peerless.Benchmarks.iOS.app"
 
 xcrun simctl bootstatus "$udid" -b >/dev/null
+if ! model="$(xcrun simctl getenv "$udid" SIMULATOR_MODEL_IDENTIFIER)" ||
+    [[ ! "$model" =~ ^(iPhone|iPad)[0-9]+,[0-9]+$ ]]; then
+  echo "Could not determine simulator family. Expected an iPhone or iPad model identifier." >&2
+  exit 1
+fi
 xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
 xcrun simctl install "$udid" "$app"
 container="$(xcrun simctl get_app_container "$udid" "$bundle" data)"
@@ -69,7 +74,6 @@ curl -sf -X DELETE "http://$host:$port/emulator/v1/projects/demo-peerless/databa
 mkdir -p "$out/pending"
 record_ios_launch "$@"
 # Keep host.txt shareable. Neither the UDID nor a user-chosen simulator name belongs in it.
-model="$(xcrun simctl getenv "$udid" SIMULATOR_MODEL_IDENTIFIER 2>/dev/null || true)"
 os="$(xcrun simctl getenv "$udid" SIMULATOR_RUNTIME_VERSION 2>/dev/null || true)"
 echo "simulator: ${model:-unknown}, iOS ${os:-unknown}" >> "$out/host.txt"
 files="$container/Library/Caches/peerless"
@@ -114,6 +118,10 @@ xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
 # scripts/lib/benchmark-checks.sh, shared with Android.
 if [ "$failed" = 1 ]; then exit 1; fi
 check_run_file "$out/pending/$mode-run.txt" "read back as written" "launched with -verify NO?" "$host:$port" "$launch_id"
+if [[ "$model" == iPad* ]] && [[ "$(grep '^idiom:' "$out/pending/$mode-run.txt")" != "idiom: Pad" ]]; then
+  echo "Expected native iPad presentation. Check the app's device families." >&2
+  exit 1
+fi
 mv "$out/pending/"* "$out/"
 rmdir "$out/pending"
 # Only a finished, passing run is summarized; a summarizer error still fails the script.

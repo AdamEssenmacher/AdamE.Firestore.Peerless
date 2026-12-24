@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
-# Builds the iOS benchmark under NativeAOT for a physical iPhone, runs it there against the Firestore emulator on this
+# Builds the iOS benchmark under NativeAOT for a physical iPhone or iPad, runs it there against the Firestore emulator on this
 # Mac, and copies the files it writes into results/ios/<timestamp>-<launch-id>-<mode>/ (the app's console stays local, uncommitted).
 # The simulator equivalent is scripts/run-ios-benchmark.sh.
 #
-# The phone reaches the emulator over Wi-Fi, so both must be on the same network, and the emulator must listen there.
+# The device reaches the emulator over Wi-Fi, so both must be on the same network, and the emulator must listen there.
 # Start it from the repo root with the LAN config (same ports as firebase.json, all interfaces):
 #   firebase emulators:start --only firestore --project demo-peerless --config firebase.lan.json
-# On the first run, iOS asks on the phone whether the app may find devices on the local network: tap Allow. Keep the
-# phone unlocked while a run launches.
+# On the first run, iOS asks on the device whether the app may find devices on the local network: tap Allow. Keep the
+# device unlocked while a run launches.
 #
 # Usage: scripts/run-ios-device-benchmark.sh <device-udid> [peered|peerless] [extra launch arguments, e.g. -sizes 10,100]
 #   CODESIGN_KEY        the signing identity (e.g. "Apple Development: Name (ID)"); required
 #   CODESIGN_PROVISION  the provisioning profile's name; it must cover com.adame.firestore.peerless.benchmarks and the
-#                       phone (a team wildcard development profile does); required
-#   LAN_HOST            the Mac's address the phone uses (default: en0's IPv4 address)
+#                       device (a team wildcard development profile does); required
+#   LAN_HOST            the Mac's address the device uses (default: en0's IPv4 address)
 #   FIRESTORE_PORT      the Firestore emulator's port (default 8181)
 #   The runner supplies -host, -port, -runFiles and -mode.
 #
 # The app is installed over the previous one (keeping the local-network permission) and the previous run's files on
-# the phone are emptied before the launch. Exits nonzero unless
+# the device are emptied before the launch. Exits nonzero unless
 # the run completed under NativeAOT with every self-check passing, as scripts/run-ios-benchmark.sh does.
 # Add -traceRace YES to retain per-listener disposal diagnostics. This changes race timing.
 set -euo pipefail
@@ -44,9 +44,9 @@ for arg in "$@"; do
   esac
 done
 : "${CODESIGN_KEY:?set CODESIGN_KEY to the signing identity (security find-identity -v -p codesigning)}"
-: "${CODESIGN_PROVISION:?set CODESIGN_PROVISION to a development profile covering the app and the phone}"
+: "${CODESIGN_PROVISION:?set CODESIGN_PROVISION to a development profile covering the app and the device}"
 host="${LAN_HOST:-$(ipconfig getifaddr en0 || true)}"
-[[ -n "$host" ]] || { echo "No LAN address on en0; set LAN_HOST to the address the phone can reach this Mac at." >&2; exit 1; }
+[[ -n "$host" ]] || { echo "No LAN address on en0; set LAN_HOST to the address the device can reach this Mac at." >&2; exit 1; }
 port="${FIRESTORE_PORT:-8181}"
 project="$root/benchmarks/AdamE.Firestore.Peerless.Benchmarks.iOS"
 bundle="com.adame.firestore.peerless.benchmarks"
@@ -54,32 +54,40 @@ executable="AdamE.Firestore.Peerless.Benchmarks.iOS"
 launch_id="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 out="${RESULTS_DIR:-$root/results/ios}/$(date +%Y%m%d-%H%M%S)-$launch_id-$mode${RUN_LABEL:+-$RUN_LABEL}"
 
-# The emulator must be ours and listening on the LAN address the phone will use, not just on loopback.
+# The emulator must be ours and listening on the LAN address the device will use, not just on loopback.
 check_firestore_emulator "$host" "$port"
 curl -sf -o /dev/null "http://$host:$port/" \
   || { echo "The Firestore emulator isn't reachable at $host:$port; start it with --config firebase.lan.json." >&2; exit 1; }
+
+# Check the requested hardware family before installation and database reset. Keep personal identifiers and the user-chosen name out of host.txt.
+details="$(xcrun devicectl device info details --device "$device" 2>/dev/null || true)"
+model="$(sed -n 's/.*Marketing Name: //p' <<<"$details" | sed -n '1p')"
+product="$(sed -n 's/.*Product Type: //p' <<<"$details" | sed -n '1p')"
+os="$(sed -n 's/.*OS Version: //p' <<<"$details" | sed -n '1p')"
+platform="${PEERLESS_APPLE_PLATFORM:-}"
+case "$platform:$product" in
+  iphone:iPhone*|ipad:iPad*) ;;
+  :iPad*) platform=ipad ;;
+  :iPhone*) platform=iphone ;;
+  *) echo "Device does not match the selected Apple family ($platform)." >&2; exit 1 ;;
+esac
 
 benchmark_build_options ios ios-arm64 "$@"
 dotnet build "$project" -c Release -p:RuntimeIdentifier=ios-arm64 \
   -p:CodesignKey="$CODESIGN_KEY" -p:CodesignProvision="$CODESIGN_PROVISION" ${BUILD_ARGS:-} "${benchmark_args[@]}"
 app="$benchmark_bin/$executable.app"
 
-# Installed over the existing app, not after an uninstall: an uninstall would also reset the phone's local-network
+# Installed over the existing app, not after an uninstall: an uninstall would also reset the device's local-network
 # permission and ask again. The last run's files are emptied below instead.
 xcrun devicectl device install app --device "$device" "$app" >/dev/null
 curl -sf -X DELETE "http://$host:$port/emulator/v1/projects/demo-peerless/databases/(default)/documents" >/dev/null
 
 mkdir -p "$out/pending"
 record_ios_launch "$@"
-# Best effort before launch. Keep personal identifiers and the user-chosen name out of host.txt.
-details="$(xcrun devicectl device info details --device "$device" 2>/dev/null || true)"
-model="$(sed -n 's/.*Marketing Name: //p' <<<"$details" | sed -n '1p')"
-product="$(sed -n 's/.*Product Type: //p' <<<"$details" | sed -n '1p')"
-os="$(sed -n 's/.*OS Version: //p' <<<"$details" | sed -n '1p')"
 echo "device: ${model:-unknown} (${product:-unknown}), iOS ${os:-unknown}" >> "$out/host.txt"
 pulled="$(mktemp -d)"
 trap 'rm -rf "$pulled"' EXIT
-# Empties the result files the last run left on the phone, so its PEERLESS_DONE line and results can't pass for this
+# Empties the result files the last run left on the device, so its PEERLESS_DONE line and results can't pass for this
 # run's. Only files that exist: on a first run there are none. Any failure ends the script, since an old file left in
 # place could be published as this run's.
 cleanup_failed() {
@@ -89,15 +97,15 @@ cleanup_failed() {
 }
 existing="$(xcrun devicectl device info files --device "$device" --domain-type appDataContainer \
   --domain-identifier "$bundle" --subdirectory Library/Caches)" \
-  || cleanup_failed "Could not list the app's files on the phone, so the last run's can't be ruled out."
+  || cleanup_failed "Could not list the app's files on the device, so the last run's can't be ruled out."
 : >"$pulled/empty"
 for name in native-race.txt "$mode-console.txt" "$mode-run.txt" "$mode-samples.csv" "$mode-settled.csv"; do
   grep -qF "peerless/$name" <<<"$existing" || continue
   xcrun devicectl device copy to --device "$device" --domain-type appDataContainer --domain-identifier "$bundle" \
     --source "$pulled/empty" --destination "Library/Caches/peerless/$name" >/dev/null \
-    || cleanup_failed "Could not empty the last run's $name on the phone."
+    || cleanup_failed "Could not empty the last run's $name on the device."
 done
-# Copies one of the app's result files from the phone; fails quietly if it doesn't exist yet.
+# Copies one of the app's result files from the device; fails quietly if it doesn't exist yet.
 pull() {
   xcrun devicectl device copy from --device "$device" --domain-type appDataContainer --domain-identifier "$bundle" \
     --source "Library/Caches/peerless/$1" --destination "$pulled/$1" >/dev/null 2>&1
@@ -120,7 +128,7 @@ deadline=$((SECONDS + timeout_seconds))
 outcome="timeout"
 if [ "${PEERLESS_LIFECYCLE:-0}" = 1 ]; then
   # Keep collecting pending files on driver failure, just as for an app failure.
-  if ! python3 -I "$root/scripts/listener_lifecycle.py" iphone "$device" "$launch_id" "$port" \
+  if ! python3 -I "$root/scripts/listener_lifecycle.py" "$platform" "$device" "$launch_id" "$port" \
     "Library/Caches/peerless/$mode-run.txt" "$out" "$host" 2>&1 | tee "$out/lifecycle-host.txt"; then
     outcome="lifecycle-failed"
     deadline=$SECONDS
@@ -152,6 +160,10 @@ pull "$mode-console.txt" && cp "$pulled/$mode-console.txt" "$out/ios-console.txt
 [[ "$outcome" == "done" ]] || { echo "run did not finish: $outcome" >&2; exit 1; }
 if [ "$failed" = 1 ]; then exit 1; fi
 check_run_file "$out/pending/$mode-run.txt" "read back as written" "launched with -verify NO?" "$host:$port" "$launch_id"
+if [[ "$product" == iPad* ]] && [[ "$(grep '^idiom:' "$out/pending/$mode-run.txt")" != "idiom: Pad" ]]; then
+  echo "Expected native iPad presentation. Check the app's device families." >&2
+  exit 1
+fi
 mv "$out/pending/"* "$out/"
 rmdir "$out/pending"
 if [ -n "${PEERLESS_WORKLOAD:-}" ]; then

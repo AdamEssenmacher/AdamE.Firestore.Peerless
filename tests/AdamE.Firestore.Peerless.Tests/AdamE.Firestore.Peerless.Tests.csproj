@@ -15,6 +15,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../consumers/iOS/InitialWrite.cs" Link="InitialWrite.cs" />
     <Compile Include="../Compatibility/MetadataTrace.cs" Link="Compatibility/MetadataTrace.cs" />
     <Compile Include="../Compatibility/SnapshotPair.cs" Link="Compatibility/SnapshotPair.cs" />
     <Compile Include="../../benchmarks/Shared/SnapshotAssertions.cs" Link="Compatibility/SnapshotAssertions.cs" />

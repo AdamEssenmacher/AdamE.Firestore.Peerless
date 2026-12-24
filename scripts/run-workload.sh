@@ -10,7 +10,7 @@ case "$PEERLESS_WORKLOAD" in smoke|matrix|soak|backlog|backlog-reverse) ;; *) ec
 case "$platform" in
   android) runner=run-android-benchmark.sh; direct=peerless-direct; args=(--es workload "$3") ;;
   ios) runner=run-ios-benchmark.sh; direct=peerless; args=(-workload "$3") ;;
-  iphone) runner=run-ios-device-benchmark.sh; direct=peerless; args=(-workload "$3") ;;
+  iphone|ipad) export PEERLESS_APPLE_PLATFORM="$platform"; runner=run-ios-device-benchmark.sh; direct=peerless; args=(-workload "$3") ;;
   *) echo "$usage" >&2; exit 2 ;;
 esac
 case "${4:-peerless}" in

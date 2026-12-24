@@ -73,6 +73,11 @@ simctl() {
 }
 
 simctl bootstatus "$udid" -b >/dev/null
+if ! model="$(simctl getenv "$udid" SIMULATOR_MODEL_IDENTIFIER)" ||
+    [[ ! "$model" =~ ^(iPhone|iPad)[0-9]+,[0-9]+$ ]]; then
+  echo "Could not determine simulator family. Expected an iPhone or iPad model identifier." >&2
+  exit 1
+fi
 xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
 simctl install "$udid" "$app"
 
@@ -110,6 +115,10 @@ if [[ -z "$result" ]]; then
   xcrun simctl spawn "$udid" log show --last 5m --style compact \
     --predicate 'process == "AdamE.Firestore.Peerless.Tests.iOS" AND (messageType == error OR messageType == fault)' \
     2>/dev/null | tail -n 20 >&2 || true
+  exit 1
+fi
+if [[ "$model" == iPad* ]] && ! tr -d '\r' < "$log" | grep -aE '(^|[[:space:]])PEERLESS_IDIOM Pad$' >/dev/null; then
+  echo "Managed tests did not launch with native iPad presentation." >&2
   exit 1
 fi
 passed="$(sed -E 's/.*passed=([0-9]+).*/\1/' <<<"$result")"

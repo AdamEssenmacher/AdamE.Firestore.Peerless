@@ -92,3 +92,40 @@ mobile packages also supply a `buildTransitive` target that checks resolved
 compile and runtime package versions even when NU1608 stays a warning. Keep these
 assets enabled. This check covers NuGet packages and cannot detect manually
 substituted native libraries. The Apple shim still checks the linked SDK at runtime.
+
+### Signed iPhone and iPad check
+
+Use a Mac with local Apple development signing credentials and a wildcard profile
+covering the dedicated device. Use a private working directory and keep build
+logs private. Get the version, full commit and manifest digest from the trusted
+release workflow. The feed must contain the exact six packages and manifest.
+
+```sh
+export CODESIGN_KEY CODESIGN_PROVISION
+python3 -B scripts/qualify_apple_consumer.py ipad "$FEED" "$VERSION" "$COMMIT" "$DIGEST"
+```
+
+This builds the Release NativeAOT consumer for ios-arm64, checks the package
+hashes and verifies the universal app signature. It does not install anything.
+For device testing connect the unlocked iPad over USB with Developer Mode enabled
+and prepare it in Xcode. Set LAN_HOST to the Mac's private IPv4 address on a
+trusted, isolated test network reachable by the iPad. Only use synthetic data.
+The temporary Firestore emulator binds that address on TCP 8383. Anyone on the
+network can make administrative requests while it runs.
+
+```sh
+export LAN_HOST
+python3 -B scripts/qualify_apple_consumer.py ipad "$FEED" "$VERSION" "$COMMIT" "$DIGEST" \
+  --target "$UDID" --confirm-test-device
+```
+
+Allow Local Network access when prompted on each fresh install. The first
+idempotent write retries transport failures for up to 20 seconds within the
+60-second smoke budget. HTTP errors and subsequent writes fail immediately.
+The runner uses a unique application
+identifier and attempts to uninstall that app on exit. Check the device manually
+after a hard interruption. Use `iphone` for a phone or `--dependencies latest` for
+the newer binding. Preserve the final JSON summary alongside the release evidence.
+Record whether the feed is a rehearsal or the intended candidate. A signed build
+alone cannot demonstrate device execution. This smoke check does not cover a
+real application's integration or sustained listener behavior.

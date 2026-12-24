@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-from listener_evidence import report, require, validate_phases
+from listener_evidence import APPLE, report, require, validate_phases
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -19,22 +19,22 @@ def output(*cmd):
     return subprocess.run(cmd, cwd=ROOT, check=True, text=True, capture_output=True, timeout=20).stdout.strip()
 
 
-def iphone(target):
+def apple(target, family):
     devices = json.loads(output("xcrun", "devicectl", "list", "devices", "--json-output",
                                 "/dev/stdout", "--quiet"))["result"]["devices"]
-    phones = []
+    matches = []
     for device in devices:
         hw = device["hardwareProperties"]
         conn = device["connectionProperties"]
-        if (hw.get("deviceType") == "iPhone" and hw.get("reality") == "physical"
+        if (hw.get("deviceType") == family and hw.get("reality") == "physical"
                 and conn.get("transportType") == "wired" and conn.get("tunnelState") == "connected"
                 and conn.get("pairingState") == "paired" and (not target or hw["udid"] == target)):
-            phones.append(device)
-    require(len(phones) == 1, "Select a single connected, paired USB iPhone by UDID.")
-    props = phones[0]["deviceProperties"]
-    hw = phones[0]["hardwareProperties"]
+            matches.append(device)
+    require(len(matches) == 1, f"Select a single connected, paired USB {family} by UDID.")
+    props = matches[0]["deviceProperties"]
+    hw = matches[0]["hardwareProperties"]
     require(props.get("developerModeStatus") == "enabled" and props.get("ddiServicesAvailable"),
-            "Enable Developer Mode and prepare the iPhone for development in Xcode.")
+            f"Enable Developer Mode and prepare the {family} for development in Xcode.")
     return hw["udid"], hw["productType"], props["osVersionNumber"]
 
 
@@ -54,11 +54,11 @@ def android(target):
 
 
 def hardware(platform, target):
-    identity, model, version = android(target) if platform == "android" else iphone(target)
+    identity, model, version = android(target) if platform == "android" else apple(target, APPLE[platform])
     require(re.fullmatch(r"[a-zA-Z0-9._-]+", identity) and model, "Invalid hardware metadata.")
     require(re.fullmatch(r"\d+(?:\.\d+){0,2}", version), "Missing OS version.")
-    if platform == "iphone":
-        require(re.fullmatch(r"iPhone\d+,\d+", model), "Invalid iPhone hardware model.")
+    if platform in APPLE:
+        require(re.fullmatch(APPLE[platform] + r"\d+,\d+", model), "Invalid Apple hardware model.")
     else:
         require(int(version) >= 24 and "sdk_gphone" not in model.lower(), "Unsupported Android target.")
     return identity, model, version
@@ -66,12 +66,12 @@ def hardware(platform, target):
 
 def preflight(platform, target):
     identity, model, version = hardware(platform, target)
-    print(f"{platform} physical USB device detected. {'API' if platform == 'android' else 'iOS'} {version}.",
-          file=sys.stderr)
+    system = {"android": "API", "iphone": "iOS", "ipad": "iPadOS"}[platform]
+    print(f"{platform} physical USB device detected. {system} {version}.", file=sys.stderr)
     host = "127.0.0.1"
-    if platform == "iphone":
+    if platform in APPLE:
         require(os.getenv("CODESIGN_KEY") and os.getenv("CODESIGN_PROVISION"),
-                "Set CODESIGN_KEY and CODESIGN_PROVISION for the iPhone benchmark.")
+                "Set CODESIGN_KEY and CODESIGN_PROVISION for the Apple benchmark.")
         host = os.getenv("LAN_HOST") or output("ipconfig", "getifaddr", "en0")
         ip = ipaddress.IPv4Address(host)
         require(ip.is_private and not ip.is_loopback and not ip.is_unspecified and not ip.is_link_local,
@@ -111,7 +111,7 @@ def evidence_folder(root):
 def run_suite(args):
     require(args.target and args.confirm_test_device, "run requires --target and --confirm-test-device.")
     require(0 <= args.seed <= 999999999, "Seed must be between 0 and 999999999.")
-    if args.require_suspension and args.platform == "iphone":
+    if args.require_suspension and args.platform in APPLE:
         require(os.getenv("DEVELOPMENT_TEAM"), "Set DEVELOPMENT_TEAM for the signed XCTest observer.")
     require(not os.getenv("BUILD_ARGS"), "Unset BUILD_ARGS for repeatable qualification.")
     require(not output("git", "status", "--porcelain"), "Use a clean checkout for qualification.")
@@ -138,14 +138,14 @@ def run_suite(args):
         cmd = [str(ROOT / "scripts" / f"run-listener-{phase}.sh"), args.platform, identity]
         if phase == "stress":
             cmd.extend(["full", str(args.seed)])
-        print(f"Starting {phase}. Keep the phone unlocked.", file=sys.stderr, flush=True)
+        print(f"Starting {phase}. Keep the device unlocked.", file=sys.stderr, flush=True)
         with (folder / f"{phase}.log").open("w") as log:
             with subprocess.Popen(cmd, cwd=ROOT, env=env, text=True, errors="replace",
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
                 for line in child.stdout:
                     log.write(line)
                     log.flush()
-                    if line.startswith(("Press Home on the test iPhone", "Reopen the running benchmark")):
+                    if line.startswith(("Press Home on the test", "Reopen the running benchmark")):
                         print(line.strip(), file=sys.stderr, flush=True)
                 require(child.wait() == 0, f"{phase} failed. Inspect the private log.")
     require(output("git", "rev-parse", "HEAD") == commit and not output("git", "status", "--porcelain"),
@@ -172,14 +172,14 @@ def main():
     modes = parser.add_subparsers(required=True, dest="mode")
     for action in ("preflight", "run"):
         command = modes.add_parser(action)
-        command.add_argument("platform", choices=("android", "iphone"))
-        command.add_argument("--target", help="Exact Android serial or iPhone UDID")
+        command.add_argument("platform", choices=("android", *APPLE))
+        command.add_argument("--target", help="Exact Android serial or Apple device UDID")
         if action == "run":
             command.add_argument("--confirm-test-device", action="store_true",
-                                 help="Install benchmark, reset demo data and exercise this dedicated phone")
+                                 help="Install benchmark, reset demo data and exercise this dedicated device")
             command.add_argument("--require-suspension", action="store_true",
                                  help="Require OS observations around each background write. Installs and removes "
-                                      "a separate signed XCTest runner on iPhone.")
+                                      "a separate signed XCTest runner on iPhone or iPad.")
             command.add_argument("--evidence-root", type=Path,
                                  help="Parent of new private run directory (default ~/.peerless/qualification)")
             command.add_argument("--seed", type=int, default=7501)

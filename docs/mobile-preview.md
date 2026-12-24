@@ -48,7 +48,7 @@ done
 
 Review [the package matrix and smoke instructions](../tests/consumers/README.md).
 The workflow checks the package contents, native shims, core tests and isolated builds.
-Runtime testing of the exact staged packages on phones and in the real app remains a release gate.
+Runtime testing of the exact staged packages on physical devices and in the real app remains a release gate.
 
 ## Record qualification evidence
 
@@ -66,9 +66,11 @@ record for every build. Never carry a passing result over from a different manif
 
 For the first preview (#88) qualify the Pixel 9 Pro XL, iPhone SE and a newer iPad mini.
 State the single-device limit on Android. The older iPad is optional. Record the actual iPadOS
-version and app presentation mode. The current qualification driver accepts iPhones only and
-the test apps declare the phone family. Verify tablet deployment, selection and lifecycle support
-before counting the iPad row. Never relabel an iPhone trace as iPad evidence.
+version, deployment and app presentation mode. Use the dedicated [tablet selector](listener-stress.md)
+and retain the physical model and native `Pad` presentation from both phases. Verify the package
+consumer and lifecycle results independently. An iPad simulator rehearsal cannot qualify the tablet row.
+Use the [signed Apple consumer](../tests/consumers/README.md#signed-iphone-and-ipad-check)
+to exercise verified package bytes on a dedicated iPhone or iPad.
 
 Record model, OS, runtime,
 workloads and Firebase versions. Restore the exact packages into empty caches, compare the restored

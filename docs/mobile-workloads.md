@@ -13,18 +13,20 @@ power mode, display settings, host load and network conditions alongside each ph
 
 From the repository root, start the dedicated emulator with
 `firebase emulators:start --only firestore --project demo-peerless`. The normal hub and Firestore ports are
-4501 and 8181. For iPhones use the LAN setup and signing variables in `scripts/run-ios-device-benchmark.sh`.
+4501 and 8181. For iPhones and iPads use the LAN setup and signing variables in `scripts/run-ios-device-benchmark.sh`.
 The benchmark launchers share their usual prerequisites and safety checks.
 
 ```bash
 scripts/run-workload.sh android emulator-5656 smoke both
 scripts/run-workload.sh ios "$SIMULATOR_UDID" smoke both
 
-# Run only on the selected dedicated phones, one invocation at a time.
+# Run only on the selected dedicated devices, one invocation at a time.
 ALLOW_DEVICE=1 scripts/run-workload.sh android "$ANDROID_SERIAL" matrix both
 scripts/run-workload.sh iphone "$IPHONE_UDID" matrix both
+scripts/run-workload.sh ipad "$IPAD_UDID" matrix both
 ALLOW_DEVICE=1 scripts/run-workload.sh android "$ANDROID_SERIAL" soak peerless
 scripts/run-workload.sh iphone "$IPHONE_UDID" soak peerless
+scripts/run-workload.sh ipad "$IPAD_UDID" soak peerless
 ```
 
 The final argument selects `peerless` (default, direct buffer on Android), `peered` (ordinary binding),

@@ -15,9 +15,13 @@ from listener_evidence import report
 def fixture(root, platform):
     android = platform == "android"
     model, version = ("Pixel Test", "37") if android else ("iPhone12,8", "27.2.1")
+    if platform == "ipad":
+        model = "iPad16,1"
     host = "127.0.0.1" if android else "192.168.10.44"
     mode = "peerless-direct" if android else "peerless"
     runtime_device = "Pixel Test API 37 arm64-v8a" if android else "iPhone iOS 27.2.1 Arm64 simulator=False model=device"
+    if platform == "ipad":
+        runtime_device = "iPad iPadOS 27.2.1 Arm64 simulator=False model=device"
     manifest = dict(platform=platform, seed=7501, host=host, port="8282", model=model, os=version, commit="c"*40)
     (root / "manifest.json").write_text(json.dumps(manifest))
     for phase, token in (("stress", "a"*32), ("lifecycle", "b"*32)):
@@ -31,6 +35,8 @@ def fixture(root, platform):
                  "disposeRace: ok (test)", "verify: identical (test)" if android else "verify: read back as written (test)"]
         if not android:
             lines.append("verifyPeerless: identical (test)")
+        if platform == "ipad":
+            lines.append("idiom: Pad")
         csv = ["phase,size,point,gref,wgref,surfaced_peers,peers,peers_alive"]
         if phase == "stress":
             for i in range(1001):
@@ -75,11 +81,66 @@ class PhysicalQualification(unittest.TestCase):
                  "deviceProperties": {"developerModeStatus": "enabled", "ddiServicesAvailable": True, "osVersionNumber": "27.2"}}
         with patch.object(runner, "output", side_effect=lambda *_: json.dumps({"result": {"devices": [phone]}})):
             with self.assertRaises(AssertionError):
-                runner.iphone(None)
+                runner.hardware("iphone", None)
             phone["hardwareProperties"]["reality"] = "physical"
             with self.assertRaises(AssertionError):
-                runner.iphone("not-ABC")
-            self.assertEqual(runner.iphone("ABC")[1:], ("iPhone12,8", "27.2"))
+                runner.hardware("iphone", "not-ABC")
+            self.assertEqual(runner.hardware("iphone", "ABC")[1:], ("iPhone12,8", "27.2"))
+
+    def test_selects_only_requested_wired_tablet(self):
+        tablet = {"hardwareProperties": {"deviceType": "iPad", "reality": "physical", "udid": "PAD",
+                                         "productType": "iPad16,1"},
+                  "connectionProperties": {"transportType": "wired", "tunnelState": "connected", "pairingState": "paired"},
+                  "deviceProperties": {"developerModeStatus": "enabled", "ddiServicesAvailable": True, "osVersionNumber": "27.2"}}
+        devices = [tablet, dict(tablet, hardwareProperties=dict(tablet["hardwareProperties"], udid="SECOND"))]
+        with patch.object(runner, "output", side_effect=lambda *_: json.dumps({"result": {"devices": devices}})):
+            self.assertEqual(runner.hardware("ipad", "PAD"), ("PAD", "iPad16,1", "27.2"))
+            with self.assertRaises(AssertionError):
+                runner.hardware("ipad", None)
+            with self.assertRaises(AssertionError):
+                runner.hardware("iphone", "PAD")
+            for section, name, value in (("hardwareProperties", "reality", "simulated"),
+                                         ("hardwareProperties", "productType", "iPhone12,8"),
+                                         ("connectionProperties", "transportType", "localNetwork"),
+                                         ("deviceProperties", "ddiServicesAvailable", False)):
+                with patch.dict(tablet[section], {name: value}), self.assertRaises(AssertionError):
+                    runner.hardware("ipad", "PAD")
+
+    def test_tablet_requires_native_presentation_and_matching_physical_hardware(self):
+        for pattern, old, new in [
+            ("stress/*/*-run.txt", "idiom: Pad", "idiom: Phone"),
+            ("lifecycle/*/*-run.txt", "idiom: Pad", ""),
+            ("lifecycle/*/*-run.txt", "simulator=False", "simulator=True"),
+            ("stress/*/host.txt", "iPad16,1", "iPhone12,8"),
+            ("manifest.json", "iPad16,1", "iPhone12,8"),
+        ]:
+            with self.subTest(pattern=pattern, old=old), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                fixture(root, "ipad")
+                result = report(root)
+                self.assertEqual((result["model"], result["presentation"]), ("iPad16,1", "Pad"))
+                path = next(root.glob(pattern))
+                self.assertIn(old, path.read_text())
+                path.write_text(path.read_text().replace(old, new))
+                with self.assertRaises(AssertionError):
+                    report(root)
+
+    def test_tablet_replay_matches_complete_os_version_with_optional_build(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root, "ipad")
+            for path in root.rglob("*"):
+                if path.is_file():
+                    path.write_text(path.read_text().replace("27.2.1", "27.2"))
+            host = next(root.glob("lifecycle/*/host.txt"))
+            original = host.read_text()
+            for version in ("27.2", "27.2 (24B8117)"):
+                host.write_text(original.replace("27.2", version))
+                self.assertEqual(report(root)["os_api"], "27.2")
+            for version in ("27.2.1", "27.20", "27.2.1 (24B8117)", "27.2 extra"):
+                with self.subTest(version=version), self.assertRaises(AssertionError):
+                    host.write_text(original.replace("27.2", version))
+                    report(root)
 
     def test_run_requires_explicit_consent_before_any_device_call(self):
         args = SimpleNamespace(target="selected", confirm_test_device=False)
@@ -187,7 +248,7 @@ class PhysicalQualification(unittest.TestCase):
             self.assertFalse((root / "manifest.json").exists())
 
     def test_both_reports_are_allowlisted(self):
-        for platform in ("android", "iphone"):
+        for platform in ("android", "iphone", "ipad"):
             with tempfile.TemporaryDirectory() as directory:
                 fixture(Path(directory), platform)
                 result = report(Path(directory))
@@ -197,7 +258,7 @@ class PhysicalQualification(unittest.TestCase):
                     self.assertNotIn(private, json.dumps(result))
 
     def test_suspension_requires_launch_specific_observations_bracketing_each_write(self):
-        for platform, method in (("android", "freezer"), ("iphone", "xctest")):
+        for platform, method in (("android", "freezer"), ("iphone", "xctest"), ("ipad", "xctest")):
             with self.subTest(platform=platform), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 fixture(root, platform)

@@ -24,7 +24,9 @@ BINDINGS = {
 }
 
 
-def build(platform, out, work, emulator, dependencies, candidate=None):
+def build(platform, out, work, emulator, dependencies, candidate=None, *, signed_bundle=None):
+    if signed_bundle and (platform != "iOS" or not candidate):
+        raise ValueError("Signed Apple checks require a verified candidate feed")
     binding, minimum, latest = BINDINGS[platform]
     expected = {binding: latest if dependencies == "latest" else minimum}
     if platform == "Android":
@@ -76,6 +78,8 @@ def build(platform, out, work, emulator, dependencies, candidate=None):
     rids = ["android-arm64"] if platform == "Android" else ["iossimulator-arm64", "ios-arm64"]
     if platform == "Android" and emulator == "x64":
         rids.append("android-x64")
+    if signed_bundle:
+        rids = ["ios-arm64"]
     out.mkdir(parents=True, exist_ok=True)
     for rid in rids:
         simulator = rid == "iossimulator-arm64"
@@ -84,7 +88,13 @@ def build(platform, out, work, emulator, dependencies, candidate=None):
         if dependencies == "latest":
             args.append(f"-p:ConsumerFirestoreVersion={latest}")
         if rid == "ios-arm64":
-            args.extend(["-p:EnableCodeSigning=false", "-p:BuildIpa=false", "-p:ArchiveOnBuild=false"])
+            args.extend(["-p:BuildIpa=false", "-p:ArchiveOnBuild=false"])
+            if signed_bundle:
+                args.extend([f"-p:ApplicationId={signed_bundle}", "-p:EnableCodeSigning=true",
+                             "-p:CodesignKey=" + os.environ["CODESIGN_KEY"],
+                             "-p:CodesignProvision=" + os.environ["CODESIGN_PROVISION"]])
+            else:
+                args.append("-p:EnableCodeSigning=false")
         subprocess.run(args, cwd=app / platform, env=env, check=True)
         for name in (CORE, package):
             file = f"{name}.{version}.nupkg"

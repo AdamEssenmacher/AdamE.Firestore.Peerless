@@ -10,10 +10,10 @@ Use a clean checkout with .NET 11 and the appropriate mobile workloads. Run on o
 test device at a time. The read-only preflight checks device identity and readiness, signing inputs on
 iOS and the Firebase emulator hub. It does not verify that a signing key or profile can sign the build.
 
-Start a dedicated demo Firestore emulator as described below. For iPhone, use the LAN configuration
+Start a dedicated demo Firestore emulator as described below. For iPhone or iPad, use the LAN configuration
 on a trusted test network, allow Local Network for Peerless Bench, set CODESIGN_KEY and
-CODESIGN_PROVISION, and set LAN_HOST if the phone reaches this Mac on another interface. Keep the
-phone unlocked. In the default mode, follow the Home and reopen prompts three times. Select a wired, paired iPhone by
+CODESIGN_PROVISION, and set LAN_HOST if the device reaches this Mac on another interface. Keep the
+device unlocked. In the default mode, follow the Home and reopen prompts three times. Select a wired, paired iPhone or iPad by
 UDID. For Android connect only one USB phone, approve adb and select its exact serial.
 
 **The run command installs over the benchmark app, clears the demo database twice and controls the
@@ -30,7 +30,18 @@ python3 -B scripts/qualify_listeners.py run android --target "$TEST_PHONE_SERIAL
 python3 -B scripts/qualify_listeners.py preflight iphone --target "$TEST_PHONE_UDID"
 python3 -B scripts/qualify_listeners.py run iphone --target "$TEST_PHONE_UDID" \
   --confirm-test-device --seed 7501 --output "$HOME/peerless-iphone.json"
+
+# Select the dedicated tablet and verify its signed deployment separately.
+python3 -B scripts/qualify_listeners.py preflight ipad --target "$TEST_IPAD_UDID"
+python3 -B scripts/qualify_listeners.py run ipad --target "$TEST_IPAD_UDID" \
+  --confirm-test-device --seed 7501 --output "$HOME/peerless-ipad.json"
 ~~~
+
+The Apple selectors match the requested device family, USB transport, pairing and developer readiness.
+For `ipad`, replay checks the physical model and OS against the host and the app in both phases.
+Each phase must report UIKit's native `Pad` idiom. A missing marker, phone compatibility mode or a simulator
+is rejected. The tablet selector supports older tablets too. Record the model and confirm which required
+hardware profile it satisfies before copying results to the release record.
 
 After the full stress run, the host validates the launch, all 1,000 cycles and the settled measurements.
 A failed command or invalid evidence stops the run before a second preflight, install or database reset.
@@ -57,10 +68,10 @@ cryptographically or establish the duration of OS process suspension.
 
 ### Require OS suspension observations
 
-Pass `--require-suspension` to either `run` command above for the additional checks in #76. For iPhone
+Pass `--require-suspension` to any `run` command above for the additional checks in #76. For iPhone or iPad
 also set `DEVELOPMENT_TEAM` to the Apple team ID with a locally installed Xcode-managed wildcard
-development profile for the test phone. Check **Settings → Developer → Enable UI Automation** on the
-test iPhone and keep it unlocked. The benchmark itself still uses the signing settings above.
+development profile for the test device. Check **Settings → Developer → Enable UI Automation** on the
+test device and keep it unlocked. The benchmark itself still uses the signing settings above.
 The equivalent option for individual lifecycle runs is `PEERLESS_REQUIRE_SUSPENSION=1`.
 
 * On Android, use a recent test OS with `am freeze`, `am unfreeze` and `dumpsys activity processes`
@@ -68,13 +79,13 @@ The equivalent option for individual lifecycle runs is `PEERLESS_REQUIRE_SUSPENS
   `isFrozen=true` in the benchmark process record for the original PID before and after the external
   write, then requests an unfreeze even if the check or write failed. This exercises a directed freeze.
   The OS can otherwise keep its previous foreground app runnable for the entire test.
-* On iPhone, Xcode builds a separate temporary XCTest runner with a unique bundle ID. Its first
+* On iPhone and iPad, Xcode builds a separate temporary XCTest runner with a unique bundle ID. Its first
   marker timeout starts only after the benchmark build, install and launch. XCTest presses Home,
   waits for `XCUIApplicationStateRunningBackgroundSuspended`, and checks the same state again when
   the host confirms the write. File markers in the runner's own container coordinate activation with
   the host. Keep the screen unlocked and let XCTest perform all three rounds. The host disables test
   diagnostics, requests no screen captures, discards test attachments and removes the runner on exit.
-  If the phone disconnects during cleanup, remove the temporary ListenerProbe-Runner from the phone.
+  If the device disconnects during cleanup, remove the temporary ListenerProbe-Runner from the device.
   A simulator can exercise this flow without signing.
 
 The host transcript must tie all six observations to the correct launch, platform and write order.
@@ -97,14 +108,15 @@ scripts/run-listener-stress.sh ios "$SIMULATOR_UDID" short 7501
 ~~~
 
 The short run uses 12 cycles. For physical-device qualification in #75, use 1,000 cycles on
-each platform. The Android phone needs adb reverse. The iPhone needs the signed build and
-LAN emulator described in [the iPhone runner](../scripts/run-ios-device-benchmark.sh).
+each platform. The Android phone needs adb reverse. The iPhone or iPad needs the signed build and
+LAN emulator described in [the Apple device runner](../scripts/run-ios-device-benchmark.sh).
 Set CODESIGN_KEY and CODESIGN_PROVISION before running that command.
 
 ~~~sh
 ALLOW_DEVICE=1 scripts/run-listener-stress.sh android "$TEST_PHONE_SERIAL" full 7501
 # After switching to the LAN emulator for the iPhone
 scripts/run-listener-stress.sh iphone "$TEST_PHONE_UDID" full 7501
+scripts/run-listener-stress.sh ipad "$TEST_IPAD_UDID" full 7501
 ~~~
 
 Each cycle registers two Peerless listeners on the same query. A new version sent via emulator REST
@@ -141,9 +153,10 @@ scripts/run-listener-lifecycle.sh android emulator-5684
 scripts/run-listener-lifecycle.sh ios "$SIMULATOR_UDID"
 ALLOW_DEVICE=1 scripts/run-listener-lifecycle.sh android "$TEST_PHONE_SERIAL"
 scripts/run-listener-lifecycle.sh iphone "$TEST_PHONE_UDID"
+scripts/run-listener-lifecycle.sh ipad "$TEST_IPAD_UDID"
 ~~~
 
-The host backgrounds Android with Home and opens Settings on the simulator. On a signed test iPhone
+The host backgrounds Android with Home and opens Settings on the simulator. On a signed test iPhone or iPad
 follow the console prompts to leave and reopen the running app. Keep the screen unlocked. The benchmark
 models page navigation by disposing the visible page listener before leaving and creating a new generation
 on each return. One overlapping listener stays active for all three rounds.

@@ -43,7 +43,9 @@ internal static class Smoke
         db.UseEmulator(host, Port);
         var denied = db.Collection("denied").Document("one");
 #else
-        const string host = "127.0.0.1";
+        string host = ObjCRuntime.Runtime.Arch == ObjCRuntime.Arch.SIMULATOR
+            ? "127.0.0.1"
+            : Environment.GetEnvironmentVariable("CONSUMER_HOST") ?? throw new InvalidOperationException("Missing emulator host");
         App.Configure(new Options("1:000000000000:ios:0000000000000000", "000000000000")
         {
             ApiKey = "demo-key-not-used-by-the-emulator", ProjectId = Project
@@ -57,17 +59,32 @@ internal static class Smoke
         var denied = db.GetDocument("denied/one");
 #endif
         using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false });
-        async Task Write(string marker)
+        async Task Write(string marker, CancellationToken token = default)
         {
             using var content = new StringContent(
                 """{"fields":{"marker":{"stringValue":"VALUE"}}}""".Replace("VALUE", marker),
                 Encoding.UTF8, "application/json");
             using var response = await client.PatchAsync(
-                $"http://{host}:{Port}/v1/projects/{Project}/databases/(default)/documents/items/one", content);
+                $"http://{host}:{Port}/v1/projects/{Project}/databases/(default)/documents/items/one", content, token);
             response.EnsureSuccessStatusCode();
         }
 
-        await Write("initial");
+#if IOS
+        if (ObjCRuntime.Runtime.Arch != ObjCRuntime.Arch.SIMULATOR)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            try
+            {
+                await InitialWrite.RunAsync(token => Write("initial", token), timeout.Token);
+            }
+            catch (OperationCanceledException error) when (timeout.IsCancellationRequested)
+            {
+                throw new TimeoutException("Initial write timed out. Allow Local Network access and check the emulator address.", error);
+            }
+        }
+        else
+#endif
+            await Write("initial");
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var updated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var failed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

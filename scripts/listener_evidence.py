@@ -7,6 +7,8 @@ from contextlib import contextmanager
 
 from listener_lifecycle import check_transitions
 
+APPLE = {"iphone": "iPhone", "ipad": "iPad"}
+
 
 def require(condition, message):
     if not condition:
@@ -138,7 +140,7 @@ def validate_phases(folder, meta, phases):
         model, version = meta["model"], meta["os"]
         strict = meta.get("require_suspension", False)
         require(type(strict) is bool, "Invalid suspension requirement.")
-        require(platform in ("android", "iphone") and re.fullmatch("[0-9a-f]{40}", commit)
+        require(platform in ("android", *APPLE) and re.fullmatch("[0-9a-f]{40}", commit)
                 and type(seed) is int and 0 <= seed < 10**9 and re.fullmatch(r"\d+(\.\d+){0,2}", version),
                 "Invalid physical run manifest.")
         android = platform == "android"
@@ -146,7 +148,7 @@ def validate_phases(folder, meta, phases):
             require(model and "sdk_gphone" not in model.lower() and meta["host"] == "127.0.0.1",
                     "Expected USB Android with a reversed endpoint.")
         else:
-            require(re.fullmatch(r"iPhone\d+,\d+", model), "Expected physical iPhone.")
+            require(re.fullmatch(APPLE[platform] + r"\d+,\d+", model), "Expected matching Apple hardware.")
     result = dict(platform=platform, commit=commit, seed=seed, os_api=version)
     mode = "peerless-direct" if android else "peerless"
     launches = set()
@@ -172,7 +174,7 @@ def validate_phases(folder, meta, phases):
                     and one(lines, "verify" if android else "verifyPeerless").startswith("identical ("),
                     "Rejected build, endpoint, outcome or verification.")
             if not android:
-                require(one(lines, "verify").startswith("read back as written ("), "Failed iPhone read-back.")
+                require(one(lines, "verify").startswith("read back as written ("), "Failed Apple device read-back.")
             runtime = one(lines, "runtime")
             require(re.fullmatch(r"\.NET 11\.\d+\.\d+", runtime) and result.get("runtime", runtime) == runtime,
                     "Inconsistent or unsupported runtime.")
@@ -181,8 +183,18 @@ def validate_phases(folder, meta, phases):
             if android:
                 require(device == f"{model} API {version} arm64-v8a", "Android hardware mismatch.")
             else:
-                require(device == f"iPhone iOS {version} Arm64 simulator=False model=device" and
-                        f"({model}), iOS {version}" in one(host, "device"), "iPhone hardware mismatch.")
+                systems = ("iOS", "iPadOS") if platform == "ipad" else ("iOS",)
+                require(device in {f"{APPLE[platform]} {system} {version} Arm64 simulator=False model=device"
+                                   for system in systems} and
+                        re.fullmatch(r".+ " + re.escape(f"({model}), iOS {version}") + r"(?: \([A-Za-z0-9]+\))?",
+                                     one(host, "device")),
+                        "Apple hardware mismatch.")
+                # Archived iPhone runs predate the idiom marker. Always require it for tablets.
+                if platform == "ipad" or any(line.startswith("idiom:") for line in lines):
+                    idiom = "Pad" if platform == "ipad" else "Phone"
+                    require(one(lines, "idiom") == idiom, "Unexpected device presentation.")
+                    result["presentation"] = idiom
+                result["model"] = model
             metrics = ("gref", "wgref", "surfaced_peers") if android else ("peers", "peers_alive")
             with (run / f"{mode}-settled.csv").open() as source:
                 reader = csv.DictReader(source)

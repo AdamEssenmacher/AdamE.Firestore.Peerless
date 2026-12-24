@@ -151,7 +151,7 @@ def run(platform, target, launch, port, path, out, host):
         elif platform == "ios":
             command("xcrun", "simctl", "launch", target, "com.apple.Preferences")
         else:
-            print("Press Home on the test iPhone now.", flush=True)
+            print("Press Home on the test device now.", flush=True)
 
     def foreground():
         if probe:
@@ -164,7 +164,7 @@ def run(platform, target, launch, port, path, out, host):
         elif platform == "ios":
             command("xcrun", "simctl", "launch", target, BUNDLE)
         else:
-            print("Reopen the running benchmark on the test iPhone now.", flush=True)
+            print("Reopen the running benchmark on the test device now.", flush=True)
 
     def write(version):
         # Use the same checked emulator as the runner. Never follow redirects or consult a system proxy.
