@@ -247,6 +247,7 @@ scenario() {
   if [[ "$name" == workload* ]]; then launch+=(--es workload smoke); fi
   if [[ "$name" == listener-stress* ]]; then launch+=(--ei stressCycles 12); fi
   if [ "$name" = listener-lifecycle ]; then launch+=(--ez lifecycle true); fi
+  if [[ "$name" == listener-memory-* ]]; then launch+=(--es memoryStudy "${name#listener-memory-}"); fi
   if [ "$name" = extras ]; then launch+=(--es sizes 10 --es label "two words"); fi
   env PATH="$bin:$PATH" FAKE_STATE="$state" FAKE_RUN="$sample_run" RESULTS_DIR="$state/results" "$@" \
     "${launch[@]}" > "$state/stdout" 2> "$state/stderr" || status=$?
@@ -342,6 +343,22 @@ contains "device: launched at the reversed address" "--es host 127.0.0.1 --ei po
 contains "device: launch clears the task" "am start -W --activity-clear-task" "$calls"
 contains "device: port forward removed" "reverse --remove tcp:8181" "$calls"
 lacks "device: logcat complete" "logcat may be incomplete" "$host"
+
+# A baseline completion is insufficient for a memory launch. Keep rejected measurements pending.
+for profile in trace hour; do
+  expected_status=1 scenario "listener-memory-$profile" SERIAL3 262144 262144 262144 "" ALLOW_DEVICE=1 FAKE_QEMU=0
+  contains "memory study verification" "inconsistent memoryStudy" "$err"
+  contains "memory file polling" "shell tail -n 3" "$calls"
+  contains "memory releases port" "reverse --remove tcp:8181" "$calls"
+  lacks "memory settings" "settings " "$calls"
+  lacks "memory logcat" "logcat" "$calls"
+  [ -s "$(echo "$state"/results/*/pending/peerless-direct-run.txt)" ] || fail "memory: missing pending run"
+  if [ "$profile" = trace ]; then
+    contains "trace build isolated" "/obj/memory-trace/" "$calls"
+  else
+    lacks "hour build unprofiled" "/obj/memory-trace/" "$calls"
+  fi
+done
 
 # Listener qualification must leave global settings and log buffers alone even on launch failure.
 expected_status=1 scenario listener-lifecycle SERIAL3 262144 262144 262144 "" ALLOW_DEVICE=1 FAKE_QEMU=0 PEERLESS_LIFECYCLE=1 FAKE_START_FAILURE=1

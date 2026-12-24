@@ -4,7 +4,7 @@ namespace AdamE.Firestore.Peerless.Benchmarks;
 internal readonly record struct AndroidResultPolicy(bool FilePolling)
 {
     public static AndroidResultPolicy From(Func<string, bool> hasExtra) =>
-        new(hasExtra("workload") || hasExtra("stressCycles") || hasExtra("lifecycle"));
+        new(hasExtra("memoryStudy") || hasExtra("workload") || hasExtra("stressCycles") || hasExtra("lifecycle"));
 
     public string ResultsDirectory(string? external, Func<string?> privateDirectory) =>
         external ?? (FilePolling ? null : privateDirectory())

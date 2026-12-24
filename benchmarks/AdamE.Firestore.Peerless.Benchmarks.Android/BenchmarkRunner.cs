@@ -19,7 +19,8 @@ internal enum ListenMode
 
 /// <summary>Where the run reaches the Firestore emulator, how it listens, and how much it does.</summary>
 internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, BenchmarkPlan Plan, bool Verify,
-    string LaunchId, bool TraceRace, bool FailRace, int StressCycles, int StressSeed, bool Lifecycle, string? Workload)
+    string LaunchId, bool TraceRace, bool FailRace, int StressCycles, int StressSeed, bool Lifecycle, string? Workload,
+    string? MemoryStudy)
 {
     public bool FailRace { get; } = FailRace && (!TraceRace || !Verify)
         ? throw new ArgumentException("failRace requires traceRace and verification enabled.")
@@ -54,7 +55,8 @@ internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, 
         intent?.GetIntExtra("stressCycles", 0) ?? 0,
         intent?.GetIntExtra("stressSeed", 7501) ?? 7501,
         intent?.GetBooleanExtra("lifecycle", false) ?? false,
-        intent?.GetStringExtra("workload"));
+        intent?.GetStringExtra("workload"),
+        intent?.GetStringExtra("memoryStudy"));
 }
 
 /// <summary>
@@ -174,7 +176,14 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
                 if (failed.Length != 0)
                     throw new BenchmarkCheckException($"verification failed: {string.Join("; ", failed)}");
             }
-            if (options.Workload is { } profile)
+            if (options.MemoryStudy is { } study)
+            {
+                if (!options.Verify || options.Lifecycle || options.StressCycles != 0 || options.Workload is not null ||
+                    options.Mode != ListenMode.PeerlessDirect || !Guid.TryParseExact(options.LaunchId, "N", out _))
+                    throw new ArgumentException("Memory studies require a verified, dedicated direct launch.");
+                await RunMemoryStudy(study, writer).ConfigureAwait(false);
+            }
+            else if (options.Workload is { } profile)
             {
                 if (!options.Verify || options.Lifecycle || options.StressCycles != 0 ||
                     !Guid.TryParseExact(options.LaunchId, "N", out _))

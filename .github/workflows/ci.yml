@@ -57,6 +57,7 @@ jobs:
         run: python3 -B scripts/test-consumer-runner.py
       - name: Benchmark runner script tests (fake adb, no device)
         run: |
+          python3 -B scripts/test-android-memory.py
           scripts/test-benchmark-scripts.sh
           python3 -B scripts/test-workload.py
 
