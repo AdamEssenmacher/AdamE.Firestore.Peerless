@@ -58,6 +58,7 @@ def validate(directory, profile):
         stride = 10 if profile == "smoke" else 300
         attach = list(range(1, writes + 1, stride)) if phase == "replace" else [1]
         groups = defaultdict(list)
+        previous_secondary = None
         for row in samples:
             if row["phase"] != phase:
                 continue
@@ -66,7 +67,16 @@ def validate(directory, profile):
                     and row["documents"] == ("5" if kind in ("attach", "secondary") else "100")
                     and row["main_thread"] == "1" and row["from_cache"] == "0"
                     and int(row["frame_bytes"]) > 0, f"bad {phase} snapshot")
-            groups[kind].append(int(row["seq"]))
+            version = int(row["seq"])
+            if kind in ("attach", "secondary"):
+                # Keep the limited listener's CSV order even when primary callbacks interleave.
+                if kind == "attach":
+                    expected_previous = None if version == 1 else ("secondary", version)
+                    require(previous_secondary == expected_previous, f"{phase} attachment order")
+                else:
+                    require(previous_secondary is not None, f"{phase} delivery before attachment")
+                previous_secondary = kind, version
+            groups[kind].append(version)
         if active:
             require(groups["initial"] == [1] and groups["attach"] == attach, f"{phase} attachments")
             for kind in ("update", "secondary"):
@@ -119,8 +129,8 @@ def validate(directory, profile):
         width = max(1, len(warmed) // 3)
         drift = median(warmed[-width:]) - median(warmed[:width])
         report.append(f"| {phase} | {duration:.2f} | {writes} | {len(groups['update'])} | {len(groups['secondary'])} | "
-                      f"{replacements} | {int(intervals)} | {int(missed)} | {native[0]} | {drift:g} | "
-                      f"{median(native[-3:]) - native[0]:g} |")
+                      f"{replacements} | {int(intervals)} | {int(missed)} | {native[0]} | {drift:.0f} | "
+                      f"{median(native[-3:]) - native[0]:.0f} |")
     require(len(resources) == len(run["resource"]) and len(markers) == len(settled) == len(run["bootNs"])
             and len(run["block"]) == 3 * blocks and len(run["frames"]) == 3, "extra records")
     return resources, report, markers

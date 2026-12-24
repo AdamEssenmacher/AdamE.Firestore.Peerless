@@ -87,6 +87,26 @@ class MemoryEvidence(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     memory.validate(self.folder, "smoke")
 
+    def test_reject_replay_before_boundary_or_after_delivery_resumes(self):
+        lines = self.samples.read_text().splitlines()
+        replay = next(line for line in lines if line.startswith("replace,100,11,attach,"))
+        lines.remove(replay)
+        for index in (next(i for i, line in enumerate(lines) if line.startswith("replace,100,11,secondary,")),
+                      len(lines)):
+            with self.subTest(index=index):
+                self.samples.write_text("\n".join(lines[:index] + [replay] + lines[index:]))
+                with self.assertRaisesRegex(ValueError, "attachment order"):
+                    memory.validate(self.folder, "smoke")
+
+    def test_large_heap_deltas_keep_every_byte(self):
+        lines = self.run.read_text().splitlines()
+        for index, line in enumerate(lines):
+            if line.startswith(("resource: fixed,100,block-2,", "resource: fixed,100,removed-")):
+                lines[index] = line.replace(",640,", ",12346310,")
+        self.run.write_text("\n".join(lines))
+        _, report, _ = memory.validate(self.folder, "smoke")
+        self.assertTrue(report[1].endswith("| 12345670 | 12345670 |"), report[1])
+
     def test_reject_retained_registration_and_missing_samples(self):
         self.write("hour")
         original = self.run.read_text()
