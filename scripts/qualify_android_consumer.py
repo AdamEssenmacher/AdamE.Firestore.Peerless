@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import secrets
 import signal
+import subprocess
+import sys
 import tempfile
 
 import preview
@@ -27,10 +29,20 @@ def launch(identity, bundle, apk, token):
         finally:
             consumer.uninstall([*adb, "uninstall", bundle])
     finally:
+        release_mapping(adb, port)
+
+
+def release_mapping(adb, port):
+    active_failure = sys.exc_info()[0] is not None
+    try:
         mappings = consumer.run([*adb, "reverse", "--list"], cleanup=True)
         require(any(line.split()[1:] == [port, port] for line in mappings.splitlines()),
                 "USB mapping changed. Inspect it manually before retrying.")
         consumer.run([*adb, "reverse", "--remove", port], cleanup=True)
+    except (OSError, subprocess.SubprocessError, AssertionError) as error:
+        if not active_failure and not consumer.compat.cancelled:
+            raise
+        print(f"USB mapping cleanup also failed: {error}", file=sys.stderr)
 
 
 def qualify(args, work):
@@ -44,7 +56,7 @@ def qualify(args, work):
     builder.build("Android", artifacts, work, "arm64", args.dependencies, candidate, usb_bundle=bundle)
     verify_restore(args, artifacts, "Android")
     apk = artifacts / "android-arm64.apk"
-    actual = consumer.run(["apkanalyzer", "manifest", "application-id", apk]).strip()
+    actual = consumer.run(["apkanalyzer", "manifest", "application-id", apk], stderr=None).strip()
     require(actual == bundle, "Expected the unique application ID in the APK.")
     if not args.target:
         print("USB consumer build verified. No device selected or installed.")

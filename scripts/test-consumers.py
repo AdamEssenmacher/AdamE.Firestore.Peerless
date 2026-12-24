@@ -20,10 +20,10 @@ PORT = 8383
 BUNDLE = "com.adame.firestore.peerless.consumer"
 
 
-def run(command, *, cleanup=False, **kwargs):
+def run(command, *, cleanup=False, stderr=subprocess.STDOUT, **kwargs):
     # Capture to disk so a verbose logcat or inherited stdout cannot block polling.
     with tempfile.TemporaryFile() as output, compat.process_group(
-        command, cleanup=cleanup, grace=0.25, stdout=output, stderr=subprocess.STDOUT, **kwargs
+        command, cleanup=cleanup, grace=0.25, stdout=output, stderr=stderr, **kwargs
     ) as child:
         start = time.monotonic()
         deadline = start + (15 if cleanup else 100)

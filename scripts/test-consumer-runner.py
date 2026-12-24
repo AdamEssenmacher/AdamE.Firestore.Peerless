@@ -1,5 +1,6 @@
 """Exercise cancellation without touching an emulator, a real device or the Firebase cache."""
 import importlib.util
+import io
 import os
 from pathlib import Path
 import plistlib
@@ -66,6 +67,7 @@ class ConsumerTests(unittest.TestCase):
                 if fault in ("ok", "build-only"):
                     android.qualify(args, work)
                     self.assertEqual(build.call_args.kwargs["usb_bundle"], name)
+                    self.assertIsNone(run.call_args.kwargs["stderr"])
                     self.assertEqual(verify.call_count, 2)
                 else:
                     with self.assertRaises(AssertionError):
@@ -113,6 +115,28 @@ class ConsumerTests(unittest.TestCase):
                 if fault == "component":
                     self.assertFalse(any("start" in call for call in calls))
 
+
+    def test_usb_cleanup_preserves_primary_failure_and_cancellation(self):
+        for cleanup in ("list", "mapping", "remove"):
+            for primary in (SystemExit(130), subprocess.CalledProcessError(1, "install", output="unplugged")):
+                with self.subTest(cleanup=cleanup, primary=primary), patch.object(android.consumer, "run") as run, \
+                        patch("sys.stderr", new_callable=io.StringIO) as log:
+                    failure = subprocess.CalledProcessError(1, "reverse")
+                    mappings = "usb tcp:8383 tcp:8383"
+                    run.side_effect = ["", "", primary, "", failure if cleanup == "list" else
+                                       "" if cleanup == "mapping" else mappings, failure]
+                    with self.assertRaises(type(primary)) as error:
+                        android.launch("phone", "example.probe", Path("file.apk"), "token")
+                    self.assertIs(error.exception, primary)
+                    self.assertIn("USB mapping cleanup also failed", log.getvalue())
+
+    def test_manifest_parser_can_keep_jvm_diagnostics_out_of_stdout(self):
+        code = "import sys; print('Picked up JAVA_TOOL_OPTIONS', file=sys.stderr); print('example.probe')"
+        with tempfile.TemporaryFile() as errors:
+            actual = android.consumer.run([sys.executable, "-c", code], stderr=errors)
+            self.assertEqual(actual.strip(), "example.probe")
+            errors.seek(0)
+            self.assertIn(b"JAVA_TOOL_OPTIONS", errors.read())
 
     def test_signed_consumer_requires_explicit_install_consent_and_approved_bytes(self):
         for target, consent in (("tablet", False), (None, True)):
