@@ -36,6 +36,8 @@ build settings. Simulator smoke runs do not qualify a release or substitute for 
 |---|---|
 | smoke | Five cache/server cycles for 10 documents, short normal, text and blob runs, then 30 writes with two listener replacements |
 | matrix | Five cache/server cycles each at 10, 100, 500 and 1,000 documents. Thirty seconds each at 1, 5 and 10 writes/s for all four sizes plus a single 512 KiB text payload and ten 64 KiB blobs |
+| backlog | 30 seconds per query at 10 writes/s for 10, 100, 500 and 1,000 documents, then 1,000 at 5 writes/s |
+| backlog-reverse | Same five cases in reverse order, starting with 1,000 at 5 writes/s |
 | soak | At least 3,600 seconds, 18,000 writes targeting 5/s across a 100-document query and a concurrent limit-five query. Replace the latter every 300 writes, 59 times |
 
 The limited secondary query requests metadata changes. Each attachment waits for a server-confirmed snapshot
@@ -79,6 +81,22 @@ The normal runner validates the emulator, launch ID, verification and NativeAOT 
 - Delivery rows contain phase, size, writes, elapsed seconds, final primary version, replacements, UI intervals,
   estimated missed intervals and maximum gap ms. The report checks expected cases, metadata transitions, final
   versions, duration, replacements and settle points. Any unexpected error or nonconvergence fails the run.
+
+## Identifying a growing backlog
+
+Use separate launches on the same dedicated target. For Android run
+`ALLOW_DEVICE=1 scripts/run-workload.sh android "$ANDROID_SERIAL" backlog peerless` and then
+repeat with `backlog-reverse`. Pause competing builds, monitor host load during the run and repeat
+on a quiet host if the emulator stalls. See the [Pixel diagnosis](../results/mobile-workloads/20261224-backlog/README.md).
+
+The writer records elapsed seconds immediately after every 50th serialized REST update returns,
+then drains queued observations and records the latest version seen. Subtract that version from
+the number of writes plus one (the seed) for the outstanding version distance. This measures
+progress through versions, not queue length. The listener can coalesce changes or finish a callback
+during the drain. Separate timestamps record the last conversion relative to the same start.
+The delivery table includes the final pacing interval and convergence checks. The last conversion
+can finish before the corresponding REST response. Inspect the version distance, observed callback
+count and latency for each 50-write block together.
 
 ## Exploratory measurements
 

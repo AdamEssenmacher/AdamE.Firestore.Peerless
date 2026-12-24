@@ -61,6 +61,17 @@ public sealed class WorkloadPlanTests
     }
 
     [Fact]
+    public void Backlog_reverses_the_same_paced_cases_and_records_writer_progress()
+    {
+        var forward = WorkloadPlan.Cases("backlog").ToList();
+        Assert.Equal(new[] { (10, 10), (100, 10), (500, 10), (1000, 10), (1000, 5) },
+            forward.Select(p => (p.Size, p.Rate)));
+        Assert.All(forward, p => Assert.True(p.TrackWriter && p.Seconds == 30 && p.ReplaceSeconds == 0));
+        Assert.Equal(forward.AsEnumerable().Reverse(), WorkloadPlan.Cases("backlog-reverse"));
+        Assert.All(WorkloadPlan.Cases("matrix"), p => Assert.False(p.TrackWriter));
+    }
+
+    [Fact]
     public void Soak_requires_an_hour_of_writes_and_regular_replacement()
     {
         var soak = Assert.Single(WorkloadPlan.Cases("soak"));
