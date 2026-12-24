@@ -6,17 +6,24 @@ import re
 import preview
 
 
-def record(feed, version, commit, digest, run, artifact):
+def record(feed, version, commit, digest, run, artifact, *, archive_sha=None):
     preview.check(re.fullmatch("[0-9a-f]{40}", commit), "Expected a full commit SHA")
     preview.check(run > 0 and artifact > 0, "Expected positive run and artifact IDs")
     manifest = preview.verify(feed, version, commit, digest)
     rows = "\n".join(f"| `{name}` | `{manifest['sha256'][name]}` |"
                      for name in preview.package_files(version))
     repo = "https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless"
+    if archive_sha is None:
+        status = ("Only the local package bytes have been verified. Confirm the run and artifact\n"
+                  "links against GitHub.")
+    else:
+        preview.check(re.fullmatch("[0-9a-f]{64}", archive_sha), "Expected an archive SHA-256")
+        status = ("Verified the manual main dispatch, candidate job, artifact identity, archive digest,\n"
+                  "manifest and six files. Staging, tag and qualification remain pending.\n"
+                  f"Archive SHA-256 `{archive_sha}`.")
     return f"""# Mobile qualification for {version}
 
-**Pending.** Only the local package bytes have been verified. Confirm the run and artifact
-links against GitHub. A rehearsal cannot qualify a release.
+**Pending.** {status} A rehearsal cannot qualify a release.
 
 - [Source commit]({repo}/commit/{commit}) `{commit}`
 - [Workflow run {run}]({repo}/actions/runs/{run}) and [artifact {artifact}]({repo}/actions/runs/{run}/artifacts/{artifact})
@@ -29,18 +36,21 @@ links against GitHub. A rehearsal cannot qualify a release.
 
 ## Physical devices (#88)
 
-| Profile | Model and OS | .NET runtime, workloads, Firebase | Correctness | Lifecycle (#76) | Resources (#85) | Workload (#65, #86) | Evidence |
-|---|---|---|---|---|---|---|---|
-| Android · Pixel 9 Pro XL | — | — | Pending | Pending | Pending | Pending | — |
-| iOS · iPhone SE | — | — | Pending | Pending | Pending | Pending | — |
-| iPadOS · newer iPad mini | — | — | Pending | Pending | Pending | Pending | — |
+| Profile | Model and OS | .NET runtime, workloads, Firebase | Release NativeAOT consumer | Correctness | Lifecycle (#76) | Resources (#85) | Workload (#65, #86) | Evidence |
+|---|---|---|---|---|---|---|---|---|
+| Android · Pixel 9 Pro XL | — | — | Pending | Pending | Pending | Pending | Pending | — |
+| iOS · iPhone SE | — | — | Pending | Pending | Pending | Pending | Pending | — |
+| iPadOS · newer iPad mini | — | — | Pending | Pending | Pending | Pending | Pending | — |
 
 ## Real application (#87)
 
-| Platform | Clean restore and NativeAOT startup | Auth and account switch | Navigation and listener disposal | Offline writes and resume | Server convergence | Rollback | Evidence |
+Use the same packages as the physical consumers above. Record Android ReadyToRun app
+startup separately from the required Android NativeAOT consumer test.
+
+| Platform | Clean restore and Release startup | Auth and account switch | Navigation and listener disposal | Offline writes and resume | Server convergence | Rollback | Evidence |
 |---|---|---|---|---|---|---|---|
-| Android | Pending | Pending | Pending | Pending | Pending | Pending | — |
-| iOS | Pending | Pending | Pending | Pending | Pending | Pending | — |
+| Android · ReadyToRun | Pending | Pending | Pending | Pending | Pending | Pending | — |
+| iOS · NativeAOT | Pending | Pending | Pending | Pending | Pending | Pending | — |
 
 ## Release review (#93)
 

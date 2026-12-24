@@ -51,8 +51,7 @@ def fetch(parent, version, commit, digest, run, artifact):
             for name in names:
                 with bundle.open(name) as src, (feed / name).open("xb") as dst:
                     shutil.copyfileobj(src, dst)
-        report = record(feed, version, commit, digest, run, artifact)
-        report += f"\nManual main run and artifact verified. Archive SHA-256 `{checksum}`.\n"
+        report = record(feed, version, commit, digest, run, artifact, archive_sha=checksum)
         (root / "qualification.md").write_text(report, encoding="utf-8")
         archive.unlink()
         destination = Path(tempfile.mkdtemp(prefix="peerless-candidate-", dir=parent))
