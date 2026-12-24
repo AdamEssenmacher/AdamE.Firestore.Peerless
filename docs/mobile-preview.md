@@ -100,6 +100,32 @@ on Android and Release NativeAOT on iOS, matching the pilot’s deployment modes
 For #88 demonstrate Release NativeAOT independently through the physical package
 consumers on Android and Apple devices. Use the same staged bytes for both gates.
 
+Before each pilot build, export the same application revision with all required
+build inputs into a new directory and use an empty, dedicated NuGet cache.
+Set the desired package version before the first restore. Record the SDK,
+workloads, bindings, build options and shrinker settings. Keep signing and
+backend settings private. After building, check the app project's restore
+against the trusted feed and its separately supplied digest.
+
+```bash
+python3 -B scripts/pilot_restore.py "$FEED" "$VERSION" "$COMMIT" "$MANIFEST_SHA256" \
+  "$APP_ASSETS_JSON" "$NUGET_PACKAGES" android-arm64
+```
+
+Use the app's `obj/project.assets.json` for the relevant Release build and
+`ios-arm64` for Apple hardware. The `iossimulator-arm64` option covers rehearsal
+only. The check verifies the core and platform archives, selected assemblies,
+extracted native files and transitive build targets. Compare
+`other_packages_sha256` across builds for the same runtime identifier to detect
+other NuGet package changes without printing private dependency names.
+Review the final binary, app sources, native dependency graph, signing and
+runtime mode separately. Keep the receipt private until reviewed.
+
+For an unexpected difference, compare the candidate and fallback on clean
+targets in both installation orders. Keep fixtures, host load and device
+settings comparable. On gesture-enabled Android, check preview movement,
+cancellation and committed Back separately from button navigation.
+
 1. Cold-start the Release app and sign into account A. Open a live list and
    compare expected IDs and values with a server read. Navigate away and back.
 2. Take the client offline. Issue an edit, check pending state, background and

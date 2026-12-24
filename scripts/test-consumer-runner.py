@@ -1,5 +1,8 @@
-"""Exercise cancellation without touching an emulator, a real device or the Firebase cache."""
+"""Exercise restore checks and cancellation without touching an emulator, a real device or the Firebase cache."""
+import base64
+import hashlib
 import importlib.util
+import json
 import io
 import os
 from pathlib import Path
@@ -12,14 +15,103 @@ import sys
 import tempfile
 import time
 import unittest
+import zipfile
 from unittest.mock import patch
 
+import pilot_restore as pilot
 import qualify_apple_consumer as apple
 import qualify_android_consumer as android
 
 spec = importlib.util.spec_from_file_location("consumer", Path(__file__).with_name("test-consumers.py"))
 consumer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(consumer)
+
+
+class PilotRestoreTests(unittest.TestCase):
+    def prepare(self, rid="android-arm64"):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        feed, self.cache, self.lock = root / "feed", root / "cache", root / "private-lock.json"
+        feed.mkdir()
+        version, commit = "0.1.0-preview.1", "a" * 40
+        platform = pilot.PLATFORMS[rid]
+        self.target = {"Private.App/1": {"type": "project"}, "Private.Binding/1": {"type": "package"}}
+        libraries = {"Private.Binding/1": {"sha512": "digest"}}
+        self.data = {"targets": {"net11.0-" + platform.lower() + "/" + rid: self.target},
+                     "libraries": libraries, "packageFolders": {str(self.cache): {}}}
+        for filename in pilot.preview.package_files(version):
+            (feed / filename).touch()
+        for package in (pilot.CORE, pilot.CORE + "." + platform):
+            self.key = f"{package}/{version}"
+            name = f"{package}.{version}.nupkg"
+            self.folder = self.cache / self.key.lower()
+            self.folder.mkdir(parents=True)
+            dll = f"lib/net11.0/{package}.dll"
+            self.native = "lib/net11.0/" + ("peerless-shim-release.aar" if platform == "Android"
+                                             else package + ".resources.zip")
+            with zipfile.ZipFile(feed / name, "w") as z:
+                z.writestr(dll, b"managed")
+                if package != pilot.CORE:
+                    z.writestr(self.native, b"native")
+                    z.writestr("buildTransitive/" + package + ".targets", b"targets")
+                z.extractall(self.folder)
+            self.archive = self.folder / name.lower()
+            self.archive.write_bytes((feed / name).read_bytes())
+            sha512 = base64.b64encode(hashlib.sha512(self.archive.read_bytes()).digest()).decode()
+            libraries[self.key] = {"path": self.key.lower(), "type": "package", "sha512": sha512}
+            self.target[self.key] = {"type": "package", "compile": {dll: {}}, "runtime": {dll: {}}}
+        manifest = feed / "manifest.json"
+        hashes = {p.name: pilot.preview.sha(p) for p in feed.iterdir()}
+        manifest.write_text(json.dumps({"commit": commit, "version": version, "sha256": hashes}))
+        self.args = dict(feed=feed, version=version, commit=commit, digest=pilot.preview.sha(manifest),
+                         lock=self.lock, cache=self.cache, rid=rid)
+
+    def report(self):
+        self.lock.write_text(json.dumps(self.data))
+        return pilot.report(**self.args)
+
+    def test_restore_fingerprint_omits_private_dependencies_and_paths(self):
+        for rid in pilot.PLATFORMS:
+            with self.subTest(rid=rid):
+                self.prepare(rid)
+                result = self.report()
+                self.assertEqual(len(result["verified_archives"]), 2)
+                self.assertNotIn("Private", json.dumps(result))
+                self.assertNotIn(str(self.cache.parent), json.dumps(result))
+                self.data["libraries"]["Private.Binding/1"]["sha512"] = "changed"
+                self.assertNotEqual(result["other_packages_sha256"], self.report()["other_packages_sha256"])
+
+    def test_mismatched_restore_is_rejected(self):
+        for fault in ("commit", "digest", "cache", "rid", "sha512", "project", "version",
+                      "platform", "dll", "archive", "native", "targets"):
+            with self.subTest(fault=fault), self.assertRaises(ValueError):
+                self.prepare()
+                if fault == "commit":
+                    self.args["commit"] = "b" * 40
+                elif fault == "digest":
+                    self.args["digest"] = "0" * 64
+                elif fault == "cache":
+                    self.args["cache"] = self.cache.parent
+                elif fault == "rid":
+                    self.args["rid"] = "ios-arm64"
+                elif fault == "sha512":
+                    self.data["libraries"][self.key]["sha512"] = "wrong"
+                elif fault == "project":
+                    self.target[self.key]["type"] = "project"
+                elif fault == "version":
+                    self.target[pilot.CORE + "/0.1.0-preview.2"] = {}
+                elif fault == "platform":
+                    self.target[pilot.CORE + ".iOS/0.1.0-preview.1"] = {}
+                elif fault == "dll":
+                    self.target[self.key]["runtime"] = {}
+                elif fault == "archive":
+                    self.archive.write_bytes(b"wrong")
+                elif fault == "native":
+                    (self.folder / self.native).write_bytes(b"wrong")
+                elif fault == "targets":
+                    next((self.folder / "buildTransitive").glob("*.targets")).write_bytes(b"wrong")
+                self.report()
 
 
 class ConsumerTests(unittest.TestCase):
@@ -285,7 +377,10 @@ elif 'getprop' in sys.argv:
         for name in ("adb", "ditto", "xcrun"):
             (work / name).symlink_to(stub)
         bootstrap = """
-import importlib.util, sys
+import base64
+import hashlib
+import importlib.util
+import json, sys
 spec = importlib.util.spec_from_file_location("consumer", sys.argv.pop(1))
 consumer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(consumer)
