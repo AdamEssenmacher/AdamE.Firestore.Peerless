@@ -13,6 +13,10 @@ def plan(profile):
     if profile == "smoke":
         return {("metadata", 10): None, ("normal-5", 10): (10, 2, 0),
                 ("text-1", 1): (2, 2, 0), ("blob-1", 10): (2, 2, 0), ("soak-5", 10): (30, 6, 2)}
+    if profile in ("backlog", "backlog-reverse"):
+        cases = {("normal-10", n): (300, 30, 0) for n in (10, 100, 500, 1000)}
+        cases["normal-5", 1000] = (150, 30, 0)
+        return cases if profile == "backlog" else dict(reversed(list(cases.items())))
     if profile != "matrix":
         raise ValueError("unknown profile")
     sizes = (10, 100, 500, 1000)
@@ -60,6 +64,46 @@ def soak_delivery(grouped, writes):
             values = [latency_ms(r) for r in grouped[kind] if start < int(r["seq"]) - 1 <= stop]
             stats = f"{percentiles(values)} | {max(values):.2f}" if values else "— | —"
             lines.append(f"| {start + 1}–{stop} | {kind} | {len(values)} | {stats} |")
+    return lines
+
+
+def backlog_delivery(cases, run, deliveries, samples):
+    """Separate writer progress, conversion time, and end-to-end lag without assuming one callback per write."""
+    require(list(deliveries) == list(cases), "unexpected case order")
+    progress = defaultdict(list)
+    for row in run["writer"]:
+        phase, size, sent, seconds, version = row.split(",")
+        progress[phase, int(size)].append((int(sent), nonnegative(seconds), int(version)))
+    completed = {}
+    for row in run["converted"]:
+        phase, size, seconds = row.split(",")
+        key = phase, int(size)
+        require(key not in completed, f"{key} duplicate completion")
+        completed[key] = nonnegative(seconds)
+    require(set(progress) == set(completed) == set(cases), "missing or unexpected writer timing")
+    lines = ["", "## Writer and callback progress", "",
+             "Elapsed times start with the paced loop. Behind counts versions still outstanding after draining "
+             "queued observations just after each REST response. Latency and callback medians cover only observed "
+             "versions in each 50-write block. The final conversion can precede the final REST response.", "",
+             "| Case | Docs | Writes | Response s | Behind | Updates | Median latency ms | Median callback ms | Final conversion s |",
+             "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    for key, (count, _, _) in cases.items():
+        phase, size = key
+        elapsed = deliveries[key][1]
+        require(0 < completed[key] <= elapsed, f"{key} invalid completion time")
+        updates = {int(r["seq"]): r for r in samples[key] if r["kind"] == "update"}
+        require([p[0] for p in progress[key]] == list(range(50, count + 1, 50)), f"{key} writer checkpoints")
+        previous, last = 0, 1
+        for sent, seconds, version in progress[key]:
+            require(previous < seconds <= elapsed and last <= version <= sent + 1 and
+                    (version == 1 or version in updates), f"{key} invalid writer progress")
+            previous, last = seconds, version
+            block = [r for v, r in updates.items() if sent - 50 < v - 1 <= sent]
+            timing = (f"{median(map(latency_ms, block)):.2f} | "
+                      f"{median(float(r['wall_us']) for r in block) / 1000:.2f}") if block else "— | —"
+            final = f"{completed[key]:.3f}" if sent == count else "—"
+            lines.append(f"| {phase} | {size} | {sent} | {seconds:.3f} | {sent + 1 - version} | "
+                         f"{len(block)} | {timing} | {final} |")
     return lines
 
 
@@ -190,6 +234,8 @@ def summarize(directory, profile, mode):
               "the harness. Reference counts are Android JNI globals or Apple peer table entries.", "",
               "| Case | Docs | MiB/s | Gen 0/1/2 | GC pause ms | Heap B | Native B | References |",
               "|---|---:|---:|---:|---:|---:|---:|---:|", *resource_lines]
+    if profile in ("backlog", "backlog-reverse"):
+        lines.extend(backlog_delivery(cases, run, deliveries, samples))
     lines.extend(blocks)
     if trends:
         lines += ["", "## Warmed medians", "", "Each block covers 3,000 writes after discarding the first "
@@ -202,7 +248,7 @@ def summarize(directory, profile, mode):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("profile", choices=("smoke", "matrix", "soak"))
+    parser.add_argument("profile", choices=("smoke", "matrix", "soak", "backlog", "backlog-reverse"))
     parser.add_argument("mode", choices=("peered", "peerless", "peerless-direct"))
     args = parser.parse_args()
     summary = summarize(args.directory, args.profile, args.mode)

@@ -53,6 +53,10 @@ class Workloads(unittest.TestCase):
                     active = 2 if swaps else 1
                     resource("active", active)
                     record(writes + 1, "update")  # Updates may coalesce, but the final version is mandatory.
+                    if profile in ("backlog", "backlog-reverse"):
+                        for sent in range(50, writes + 1, 50):
+                            run.append(f"writer: {phase},{size},{sent},{sent * seconds / writes},1")
+                        run.append(f"converted: {phase},{size},{seconds}")
                     if swaps:
                         stride = writes // (swaps + 1)
                         for v in range(1, writes + 1, stride):
@@ -134,6 +138,32 @@ class Workloads(unittest.TestCase):
         self.assertIn("| Native bytes | 10000001.0 | 10000002.0 | 10000003.0 | 10000004.0 | 10000005.0 | "
                       "Investigate monotonic growth |", summary)
         self.assertIn("| soak-5 | 100 | 3600.00 | 5.00 |", summary)
+
+    def test_backlog_tracks_acknowledged_but_undelivered_versions_and_accepts_empty_blocks(self):
+        for profile in ("backlog", "backlog-reverse"):
+            self.fixture(profile)
+            summary = report.summarize(self.out, profile, "peerless")
+            self.assertIn("| normal-10 | 10 | 50 | 5.000 | 50 | 0 | — | — | — |", summary)
+            self.assertIn("| normal-10 | 10 | 300 | 30.000 | 300 | 1 | 4.10 | 0.30 | 30.000 |", summary)
+            self.assertEqual(profile == "backlog", summary.index("normal-10") < summary.index("normal-5"))
+
+    def test_backlog_rejects_invalid_progress_or_completion(self):
+        self.fixture("backlog")
+        path = self.out / "peerless-run.txt"
+        text = path.read_text()
+        for before, after in [
+            ("writer: normal-10,10,50,5.0,1", ""),
+            ("writer: normal-10,10,50,5.0,1", "writer: normal-10,10,50,5.0,52"),
+            ("writer: normal-10,10,100,10.0,1", "writer: normal-10,10,100,4.0,1"),
+            ("converted: normal-5,1000,30", ""),
+            ("converted: normal-5,1000,30", "converted: normal-5,1000,31"),
+            ("converted: normal-5,1000,30", "converted: normal-5,1000,nan"),
+        ]:
+            with self.subTest(after=after):
+                self.assertIn(before, text)
+                path.write_text(text.replace(before, after))
+                with self.assertRaises(ValueError):
+                    report.summarize(self.out, "backlog", "peerless")
 
     def test_matrix_requires_every_resource_sample(self):
         self.fixture("matrix")

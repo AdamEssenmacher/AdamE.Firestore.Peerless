@@ -92,9 +92,17 @@ internal sealed partial class BenchmarkRunner
                 starts[version] = Stopwatch.GetTimestamp();
                 next = starts[version] + period;
                 await update();
+                long acknowledged = plan.TrackWriter ? Stopwatch.GetTimestamp() : 0;
                 primary.Drain();
                 secondary?.Drain();
                 int sent = version - 1;
+                if (plan.TrackWriter && sent % 50 == 0)
+                {
+                    // The observed version is sampled after draining the queue. Conversion can race the response.
+                    double seconds = Stopwatch.GetElapsedTime(begin, acknowledged).TotalSeconds;
+                    writer.Note("writer", FormattableString.Invariant(
+                        $"{plan.Phase},{plan.Size},{sent},{seconds:F6},{primary.Last}"));
+                }
                 if (secondary is not null && sent % (plan.Rate * plan.ReplaceSeconds) == 0 && sent < plan.Writes)
                 {
                     await secondary.Converge(version);
@@ -111,6 +119,9 @@ internal sealed partial class BenchmarkRunner
             if (secondary is not null)
                 await secondary.Converge(plan.Writes + 1);
             double elapsed = Stopwatch.GetElapsedTime(begin).TotalSeconds;
+            if (plan.TrackWriter)
+                writer.Note("converted", FormattableString.Invariant(
+                    $"{plan.Phase},{plan.Size},{Stopwatch.GetElapsedTime(begin, primary.LastTimestamp).TotalSeconds:F6}"));
             // A timed-out UI post can still run later. Never schedule disposal twice.
             var completed = display;
             display = null;
@@ -153,6 +164,7 @@ internal sealed partial class BenchmarkRunner
             }
         }
         public int Last { get; private set; }
+        public long LastTimestamp { get; private set; }
 
         public void Capture(Sample metric, object? latest)
         {
@@ -212,6 +224,7 @@ internal sealed partial class BenchmarkRunner
                 version >= starts.Length || starts[version] == 0 || starts[version] > item.Metric.DoneTimestamp)
                 throw new BenchmarkCheckException($"Invalid workload delivery v{version} after v{Last}.");
             Last = version;
+            LastTimestamp = item.Metric.DoneTimestamp;
             owner.Record(plan.Phase, plan.Size, version, secondary ? "secondary" : "update", item.Metric,
                 Stopwatch.GetElapsedTime(starts[version], item.Metric.DoneTimestamp).TotalMilliseconds);
         }
