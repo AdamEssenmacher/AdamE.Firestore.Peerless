@@ -115,8 +115,11 @@ also rose during the 100-document soak. Track these findings in
 [#85](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/85).
 Repeat with the intended package candidate and app workload before making release claims.
 
+## Backlog diagnostics (format 2)
 
-### Backlog diagnostics (format 2)
+The [paired Pixel sweeps](../results/mobile-workloads/20261224-pages/README.md)
+show the effect of limiting the live query and why a 1,000-document listener at
+ten writes/s is outside the demonstrated operating range.
 
 The page control seeds the same 1,000-document shape but subscribes with limit five.
 Every write targets the first document. Compare this with the full 1,000-document case
