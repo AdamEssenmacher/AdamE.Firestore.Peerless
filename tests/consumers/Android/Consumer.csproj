@@ -5,6 +5,7 @@
     <ApplicationId>com.adame.firestore.peerless.consumer</ApplicationId>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
     <OutputType>Exe</OutputType>
+    <DefineConstants Condition="'$(PeerlessUsbConsumer)' == 'true'">$(DefineConstants);PEERLESS_USB</DefineConstants>
     <PublishAot>true</PublishAot>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

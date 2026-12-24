@@ -20,10 +20,10 @@ PORT = 8383
 BUNDLE = "com.adame.firestore.peerless.consumer"
 
 
-def run(command, *, cleanup=False, **kwargs):
+def run(command, *, cleanup=False, stderr=subprocess.STDOUT, **kwargs):
     # Capture to disk so a verbose logcat or inherited stdout cannot block polling.
     with tempfile.TemporaryFile() as output, compat.process_group(
-        command, cleanup=cleanup, grace=0.25, stdout=output, stderr=subprocess.STDOUT, **kwargs
+        command, cleanup=cleanup, grace=0.25, stdout=output, stderr=stderr, **kwargs
     ) as child:
         start = time.monotonic()
         deadline = start + (15 if cleanup else 100)
@@ -62,20 +62,27 @@ def android(device, artifacts, token):
     rid = {"arm64-v8a": "android-arm64", "x86_64": "android-x64"}[abi]
     try:
         run([*adb, "install", "-r", artifacts / f"{rid}.apk"])
-        activity = run([*adb, "shell", "cmd", "package", "resolve-activity", "--brief", BUNDLE])
-        run([*adb, "shell", "am", "start", "-S", "-n", activity.splitlines()[-1], "--es", "run", token])
-        deadline = time.monotonic() + 90
-        while time.monotonic() < deadline:
-            compat.check_cancelled()
-            output = run([*adb, "logcat", "-d", "-v", "raw", "-s", "PeerlessConsumer:I"])
-            if token in output:
-                return output
-            for _ in range(10):
-                compat.check_cancelled()
-                time.sleep(0.1)
-        raise TimeoutError("No Android consumer result")
+        return launch_android(adb, BUNDLE, token)
     finally:
         uninstall([*adb, "uninstall", BUNDLE])
+
+
+def launch_android(adb, bundle, token):
+    activity = run([*adb, "shell", "cmd", "package", "resolve-activity", "--brief", bundle])
+    component = activity.strip().splitlines()[-1]
+    if not re.fullmatch(re.escape(bundle) + r"/[A-Za-z0-9_.]+", component):
+        raise RuntimeError("Expected the consumer launcher in the installed package")
+    run([*adb, "shell", "am", "start", "-S", "-n", component, "--es", "run", token])
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        compat.check_cancelled()
+        output = run([*adb, "logcat", "-d", "-v", "raw", "-s", "PeerlessConsumer:I"])
+        if token in output:
+            return output
+        for _ in range(10):
+            compat.check_cancelled()
+            time.sleep(0.1)
+    raise TimeoutError("No Android consumer result")
 
 
 def ios(device, artifacts, token, work):

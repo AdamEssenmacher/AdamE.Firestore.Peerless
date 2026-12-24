@@ -33,7 +33,11 @@ internal static class Smoke
     private static async Task Exercise()
     {
 #if ANDROID
+#if PEERLESS_USB
+        const string host = "127.0.0.1";
+#else
         const string host = "10.0.2.2";
+#endif
         var options = new FirebaseOptions.Builder().SetProjectId(Project)
             .SetApplicationId("1:000000000000:android:0000000000000000")
             .SetApiKey("demo-key-not-used-by-the-emulator").Build();
