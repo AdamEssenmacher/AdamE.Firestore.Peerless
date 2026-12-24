@@ -87,15 +87,45 @@ class MemoryEvidence(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     memory.validate(self.folder, "smoke")
 
+    def test_both_initial_snapshots_must_precede_updates_in_each_phase(self):
+        original = self.samples.read_text().splitlines()
+        for phase in ("fixed", "replace"):
+            for kind in ("initial", "attach"):
+                with self.subTest(phase=phase, kind=kind):
+                    lines = original.copy()
+                    row = next(line for line in lines if line.startswith(f"{phase},100,1,{kind},"))
+                    lines.remove(row)
+                    end = max(i for i, line in enumerate(lines) if line.startswith(phase + ","))
+                    lines.insert(end + 1, row)
+                    self.samples.write_text("\n".join(lines))
+                    with self.assertRaisesRegex(ValueError, "initial snapshot order"):
+                        memory.validate(self.folder, "smoke")
+
+    def test_streams_can_interleave_only_inside_the_same_block_and_phase(self):
+        lines = self.samples.read_text().splitlines()
+        i = next(i for i, line in enumerate(lines) if line.startswith("fixed,100,11,update,"))
+        lines[i], lines[i + 1] = lines[i + 1], lines[i]
+        self.samples.write_text("\n".join(lines))
+        memory.validate(self.folder, "smoke")
+        lines[i + 1], lines[i + 3] = lines[i + 3], lines[i + 1]
+        self.samples.write_text("\n".join(lines))
+        with self.assertRaisesRegex(ValueError, "before block convergence"):
+            memory.validate(self.folder, "smoke")
+        lines[i + 1], lines[i + 3] = lines[i + 3], lines[i + 1]
+        lines.append(lines.pop(i))
+        self.samples.write_text("\n".join(lines))
+        with self.assertRaisesRegex(ValueError, "phase order"):
+            memory.validate(self.folder, "smoke")
+
     def test_reject_replay_before_boundary_or_after_delivery_resumes(self):
         lines = self.samples.read_text().splitlines()
         replay = next(line for line in lines if line.startswith("replace,100,11,attach,"))
         lines.remove(replay)
-        for index in (next(i for i, line in enumerate(lines) if line.startswith("replace,100,11,secondary,")),
-                      len(lines)):
+        boundary = next(i for i, line in enumerate(lines) if line.startswith("replace,100,11,secondary,"))
+        for index, reason in ((boundary, "attachment order"), (len(lines), "before block convergence")):
             with self.subTest(index=index):
                 self.samples.write_text("\n".join(lines[:index] + [replay] + lines[index:]))
-                with self.assertRaisesRegex(ValueError, "attachment order"):
+                with self.assertRaisesRegex(ValueError, reason):
                     memory.validate(self.folder, "smoke")
 
     def test_large_heap_deltas_keep_every_byte(self):

@@ -2,6 +2,7 @@
 import argparse
 from collections import defaultdict
 import csv
+from itertools import groupby
 import math
 from pathlib import Path
 import re
@@ -47,7 +48,9 @@ def validate(directory, profile):
 
     samples = table("samples")
     settled = table("settled")
-    require(all(row["phase"] in PHASES[1:] for row in samples), "unexpected listener")
+    # The writer has no callbacks. The fixed pair is disposed before replacement starts.
+    require(tuple(key for key, _ in groupby(samples, key=lambda row: row["phase"])) == PHASES[1:],
+            "unexpected listener phase order")
     markers = []
     resources = []
     report = []
@@ -59,15 +62,27 @@ def validate(directory, profile):
         attach = list(range(1, writes + 1, stride)) if phase == "replace" else [1]
         groups = defaultdict(list)
         previous_secondary = None
-        for row in samples:
-            if row["phase"] != phase:
-                continue
+        phase_samples = [row for row in samples if row["phase"] == phase]
+        # Both initial server snapshots are awaited in sequence before the first write.
+        if active:
+            require([(row["kind"], int(row["seq"])) for row in phase_samples[:2]] ==
+                    [("initial", 1), ("attach", 1)], f"{phase} initial snapshot order")
+        block = 0
+        for row in phase_samples:
             kind = row["kind"]
             require(kind in ("initial", "update", "attach", "secondary") and row["size"] == "100"
                     and row["documents"] == ("5" if kind in ("attach", "secondary") else "100")
                     and row["main_thread"] == "1" and row["from_cache"] == "0"
                     and int(row["frame_bytes"]) > 0, f"bad {phase} snapshot")
             version = int(row["seq"])
+            if kind in ("update", "secondary") and version > (block + 1) * step + 1:
+                # Either stream may arrive first inside one block. The writer waits for
+                # both boundary deliveries and any replacement before the next block.
+                boundary = (block + 1) * step + 1
+                require(groups["update"][-1:] == groups["secondary"][-1:] == [boundary]
+                        and (boundary not in attach or groups["attach"][-1:] == [boundary]),
+                        f"{phase} delivery before block convergence")
+                block += 1
             if kind in ("attach", "secondary"):
                 # Keep the limited listener's CSV order even when primary callbacks interleave.
                 if kind == "attach":
