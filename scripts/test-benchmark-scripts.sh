@@ -345,7 +345,7 @@ contains "device: port forward removed" "reverse --remove tcp:8181" "$calls"
 lacks "device: logcat complete" "logcat may be incomplete" "$host"
 
 # A baseline completion is insufficient for a memory launch. Keep rejected measurements pending.
-for profile in trace hour; do
+for profile in trace hour short-reverse short-deferred hour-reverse hour-deferred; do
   expected_status=1 scenario "listener-memory-$profile" SERIAL3 262144 262144 262144 "" ALLOW_DEVICE=1 FAKE_QEMU=0
   contains "memory study verification" "inconsistent memoryStudy" "$err"
   contains "memory file polling" "shell tail -n 3" "$calls"

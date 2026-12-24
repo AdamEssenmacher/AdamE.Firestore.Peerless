@@ -9,6 +9,9 @@ import re
 from statistics import median
 
 PROFILES = {"smoke": (2, 2), "trace": (4, 30), "hour": (20, 60), "extended": (60, 60)}
+for duration, dimensions in (("short", (4, 30)), ("hour", (20, 60))):
+    for variant in ("reverse", "deferred"):
+        PROFILES[f"{duration}-{variant}"] = dimensions
 PHASES = ("writer", "fixed", "replace")
 MODE = "peerless-direct"
 
@@ -48,15 +51,19 @@ def validate(directory, profile):
 
     samples = table("samples")
     settled = table("settled")
-    # The writer has no callbacks. The fixed pair is disposed before replacement starts.
-    require(tuple(key for key, _ in groupby(samples, key=lambda row: row["phase"])) == PHASES[1:],
+    # Both reversed variants include a post-disposal idle interval before forced collection.
+    reverse = profile.endswith(("-reverse", "-deferred"))
+    deferred = profile.endswith("-deferred")
+    phases = PHASES[::-1] if reverse else PHASES
+    listeners = tuple(p for p in phases if p != "writer")
+    require(tuple(key for key, _ in groupby(samples, key=lambda row: row["phase"])) == listeners,
             "unexpected listener phase order")
     markers = []
     resources = []
     report = []
     previous = None
     last_ns = 0
-    for i, phase in enumerate(PHASES):
+    for i, phase in enumerate(phases):
         active = 0 if phase == "writer" else 2
         stride = 10 if profile == "smoke" else 300
         attach = list(range(1, writes + 1, stride)) if phase == "replace" else [1]
@@ -114,6 +121,8 @@ def validate(directory, profile):
             duration += float(elapsed)
             points += [(f"sample-{n}", active) for n in range(end - step + 50, end + 1, 50)]
             points.append((f"block-{b}", active))
+        if reverse:
+            points += [(f"idle-{n}", 0) for n in range(4)]
         points += [(f"removed-{n}", 0) for n in range(1, 4)]
         native = []
         for point, expected in points:
@@ -124,9 +133,13 @@ def validate(directory, profile):
                     and values[4] > 0, f"{phase} {point} invalid counter")
             if previous:
                 require(all(values[n] >= previous[n] for n in (0, 3, 5, 6, 7, 8)), f"{phase} {point} counter regression")
+            if point in ("idle-1", "idle-2", "idle-3"):
+                require(values[0] - previous[0] >= 9900, f"{phase} {point} idle interval")
             previous = values
             extra = ["", ""]
-            if not point.startswith("sample-"):
+            if not point.startswith(("sample-", "idle-")):
+                native.append(values[4])
+            if point == "before" or point.startswith("removed-") or (point.startswith("block-") and not deferred):
                 row = settled[len(markers)]
                 tag, where, ns = run["bootNs"][len(markers)].split(",")
                 require((tag, where) == (phase, point) and int(ns) > last_ns and
@@ -136,7 +149,6 @@ def validate(directory, profile):
                 markers.append((phase, point, last_ns))
                 extra = [int(row[k]) for k in ("wgref", "surfaced_peers")]
                 require(min(*extra, int(row["gref"])) >= 0, f"{phase} invalid peers")
-                native.append(values[4])
             if not resources:
                 origin = values[0]
             resources.append([phase, point, values[0] - origin, *values[1:], *extra])
@@ -164,11 +176,12 @@ def main():
         data = csv.writer(stream, lineterminator="\n")
         data.writerow("phase,point,elapsed_ms,active,heap_bytes,allocated_bytes,native_bytes,gc0,gc1,gc2,pause_ms,gref,wgref,surfaced".split(","))
         data.writerows(rows)
+    blocks = "unforced" if args.profile.endswith("-deferred") else "settled"
     (args.directory / "summary.md").write_text("\n".join([
         f"# Android memory study ({args.profile})", "",
         "| Phase | Active s | Writes | Primary updates | Secondary updates | Swaps | Display intervals | Missed | Baseline B | Warm change B | Removed change B |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|", *report, "",
-        "Native heap changes are process-wide. Warm change compares the last and first third of active settled "
+        f"Native heap changes are process-wide. Warm change compares the last and first third of active {blocks} "
         "blocks after dropping the first quarter (round down, minimum one observation per median). Removed change "
         "is the median of three post-disposal samples minus the phase baseline. Short runs exercise the harness only.", ""]))
 

@@ -5,14 +5,15 @@ namespace AdamE.Firestore.Peerless.Benchmarks;
 internal sealed partial class BenchmarkRunner
 {
     // Reuse the soak's writer, display probe, subscriptions, delivery checks and process
-    // counters. Force collections only between equal-write blocks, outside their clocks.
+    // counters. The deferred variant leaves GC to the runtime throughout the active phase.
     private async Task RunMemoryStudy(string profile, ResultWriter writer)
     {
         (int blocks, int seconds) = profile switch
         {
             "smoke" => (2, 2),
             "trace" => (4, 30),
-            "hour" => (20, 60),
+            "short-reverse" or "short-deferred" => (4, 30),
+            "hour" or "hour-reverse" or "hour-deferred" => (20, 60),
             "extended" => (60, 60),
             _ => throw new ArgumentException("Unknown Android memory study."),
         };
@@ -20,7 +21,10 @@ internal sealed partial class BenchmarkRunner
         writer.Note("nativeMemory", NativeMemoryMetric);
         if (profile == "trace")
             await Task.Delay(15000); // Allow the operator to attach a PID-scoped profiler before the first baseline.
-        foreach (string phase in new[] { "writer", "fixed", "replace" })
+        bool deferred = profile.EndsWith("-deferred", StringComparison.Ordinal);
+        bool reversed = deferred || profile.EndsWith("-reverse", StringComparison.Ordinal);
+        string[] phases = reversed ? ["replace", "fixed", "writer"] : ["writer", "fixed", "replace"];
+        foreach (string phase in phases)
         {
             var plan = new WorkloadPlan(phase, 100, 5, blocks * seconds,
                 phase == "replace" ? (profile == "smoke" ? 2 : 60) : 0);
@@ -28,7 +32,17 @@ internal sealed partial class BenchmarkRunner
             Report($"Memory study: {phase}");
             await BenchmarkPhases.SeedAsync(this, collection, plan.Size);
             await MemorySettle(plan, "before", 0, writer);
-            await MemoryBlocks(plan, collection, blocks, writer);
+            await MemoryBlocks(plan, collection, blocks, writer, deferred);
+            if (reversed)
+            {
+                // Sample disposal before a forced settle can resize the GC bridge tables.
+                Resource(writer, plan, "idle-0", 0);
+                for (int i = 1; i <= 3; i++)
+                {
+                    await Task.Delay(10000);
+                    Resource(writer, plan, $"idle-{i}", 0);
+                }
+            }
             for (int i = 1; i <= 3; i++)
             {
                 await Task.Delay(1000);
@@ -49,7 +63,7 @@ internal sealed partial class BenchmarkRunner
             $"{plan.Phase},{point},{(global::Android.OS.SystemClock.ElapsedRealtimeNanos())}"));
     }
 
-    private async Task MemoryBlocks(WorkloadPlan plan, string collection, int blocks, ResultWriter writer)
+    private async Task MemoryBlocks(WorkloadPlan plan, string collection, int blocks, ResultWriter writer, bool deferred)
     {
         bool listen = plan.Phase != "writer";
         int active = listen ? 2 : 0;
@@ -116,7 +130,10 @@ internal sealed partial class BenchmarkRunner
                 double elapsed = Stopwatch.GetElapsedTime(begin).TotalSeconds;
                 writer.Note("block", FormattableString.Invariant(
                     $"{plan.Phase},{block},{end},{elapsed:F6},{primary.Last},{secondary?.Last ?? 0},{swaps}"));
-                await MemorySettle(plan, $"block-{block}", active, writer);
+                if (deferred)
+                    Resource(writer, plan, $"block-{block}", active);
+                else
+                    await MemorySettle(plan, $"block-{block}", active, writer);
             }
             var completed = display;
             display = null;
