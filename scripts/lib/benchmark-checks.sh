@@ -17,7 +17,7 @@ check_workload_launch() {
       done
       return 0
       ;;
-    smoke|matrix|soak|backlog|backlog-reverse)
+    smoke|matrix|soak|repeat|backlog|backlog-reverse)
       if [[ "$platform" == android ]]; then
         [[ $# == 3 && "$1" == --es && "$2" == workload && "$3" == "$profile" ]] && return 0
       else
@@ -53,7 +53,7 @@ benchmark_timeout_seconds() {
     "") ;;
     smoke) base=$((base + 900)) ;;
     matrix|backlog|backlog-reverse) base=$((base + 5400)) ;;
-    soak) base=$((base + 7200)) ;;
+    soak|repeat) base=$((base + 7200)) ;;
     *) echo "Unknown workload profile" >&2; exit 2 ;;
   esac
   case "$expected" in

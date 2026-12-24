@@ -44,6 +44,15 @@ public sealed class WorkloadPlanTests
     }
 
     [Fact]
+    public void Repeat_uses_six_independent_equal_listener_cycles()
+    {
+        var plans = WorkloadPlan.Cases("repeat").ToArray();
+        Assert.Equal(Enumerable.Range(1, 6).Select(i => $"repeat-{i}"), plans.Select(p => p.Phase));
+        Assert.All(plans, p => Assert.Equal((100, 5, 600, 60), (p.Size, p.Rate, p.Seconds, p.ReplaceSeconds)));
+        Assert.Equal(18000, plans.Sum(p => p.Writes));
+    }
+
+    [Fact]
     public void Matrix_includes_each_size_rate_and_payload_once()
     {
         var plans = WorkloadPlan.Cases("matrix").ToDictionary(p => (p.Phase, p.Size));

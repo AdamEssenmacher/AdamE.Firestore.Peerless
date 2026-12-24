@@ -21,6 +21,8 @@
 
   <ItemGroup>
     <PackageReference Include="Xamarin.Firebase.Firestore" />
-    <ProjectReference Include="../../src/AdamE.Firestore.Peerless.Android/AdamE.Firestore.Peerless.Android.csproj" />
+    <PackageReference Condition="'$(BenchmarkPeerlessVersion)' != ''" Include="AdamE.Firestore.Peerless.Android"
+                      VersionOverride="[$(BenchmarkPeerlessVersion)]" />
+    <ProjectReference Condition="'$(BenchmarkPeerlessVersion)' == ''" Include="../../src/AdamE.Firestore.Peerless.Android/AdamE.Firestore.Peerless.Android.csproj" />
   </ItemGroup>
 </Project>

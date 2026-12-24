@@ -8,6 +8,8 @@ from statistics import median
 
 
 def plan(profile, page=False):
+    if profile == "repeat":
+        return {(f"repeat-{cycle}", 100): (3000, 600, 9) for cycle in range(1, 7)}
     if profile == "soak":
         return {("soak-5", 100): (18000, 3600, 59)}
     if profile == "smoke":
@@ -220,17 +222,25 @@ def summarize(directory, profile, mode):
         deliveries[key] = (int(writes), nonnegative(elapsed), int(last), int(swaps),
                            int(frames), int(missed), nonnegative(worst))
     require(set(deliveries) == {k for k in cases if cases[k]}, "missing or unexpected delivery case")
+    if profile == "repeat":
+        require(list(deliveries) == list(cases), "repeat cycle order")
     resources = defaultdict(list)
     for line in run["resource"]:
         phase, size, point, *values = line.split(",")
         require(len(values) == 10, "resource row width")
-        resources[phase, int(size)].append((point, *map(nonnegative, values)))
+        key = phase, int(size)
+        if profile == "repeat":
+            require(key not in resources or key == next(reversed(resources)), "mixed resource cycles")
+        resources[key].append((point, *map(nonnegative, values)))
 
     def rows(suffix):
         groups = defaultdict(list)
         with (directory / f"{mode}-{suffix}.csv").open(newline="") as stream:
             for row in csv.DictReader(stream):
-                groups[row["phase"], int(row["size"])].append(row)
+                key = row["phase"], int(row["size"])
+                if profile == "repeat":
+                    require(key not in groups or key == next(reversed(groups)), f"mixed {suffix} cycles")
+                groups[key].append(row)
         return groups
 
     samples, settled = rows("samples"), rows("settled")
@@ -244,16 +254,36 @@ def summarize(directory, profile, mode):
              "| Case | Docs | Callback | N | Wall ms | Latency ms | Median allocated B | Median frame B |",
              "|---|---:|---|---:|---|---|---:|---:|"]
     delivery_lines, resource_lines, trends, blocks = [], [], [], []
+    def trend(name, levels):
+        rising = all(a < b for a, b in zip(levels, levels[1:]))
+        trends.append(f"| {name} | " + " | ".join(f"{v:.1f}" for v in levels) +
+                      (" | Investigate monotonic growth |" if rising else " | Review raw series |"))
+
+    repeat_lines = []
+    previous = None
+    if profile == "repeat":
+        require(all(list(group) == list(cases) for group in (resources, samples, settled)), "repeat cycle order")
     for key, expected in cases.items():
         phase, size = key
         case = samples[key]
         require([s["point"] for s in settled[key]] == ["before-listen", "after-remove"], f"{key} settle points")
         points = resources[key]
+        if profile == "repeat":
+            require([p[0] for p in points[-4:]] == ["end", "disposed", "idle", "settled"] and
+                    all(p[2] == 0 for p in points[-3:]) and points[-2][1] - points[-3][1] >= 29900,
+                    f"{key} disposal or idle interval")
+            if previous:
+                require(all(points[0][i] >= previous[i] for i in (1, 4, 6, 7, 8, 9)), f"{key} cycle reset")
+            previous = points[-1]
+            repeat_lines.append(f"| {phase} | " + " | ".join(str(int(p[5])) for p in points[-4:]) + " |")
         require(points[0][0] == "before" and points[-1][0] == "settled" and
                 points[0][2] == points[-1][2] == 0, f"{key} missing before/settled resources")
         # Time, active counts, heap, cumulative allocation, native, GC0/1/2, pause ms and peers.
         for a, b in zip(points, points[1:]):
             require(all(b[i] >= a[i] for i in (1, 4, 6, 7, 8, 9)), f"{key} counter regression at {b[0]}")
+        # Report allocation rates over active time only. Keep idle samples for process peaks.
+        if profile == "repeat":
+            points = points[:-3] + points[-1:]
         require(case[0]["kind"] == "initial" and int(case[0]["seq"]) == 1, f"{key} initial")
         grouped = defaultdict(list)
         for row in case:
@@ -295,6 +325,19 @@ def summarize(directory, profile, mode):
                         f"{key} secondary convergence")
             else:
                 require(not grouped["attach"] and not grouped["secondary"], f"{key} unexpected secondary")
+            if profile == "repeat":
+                require(case[1]["kind"] == "attach", f"{key} late initial attachment")
+                require(points[-2][1] - points[1][1] >= elapsed * 1000 - 1, f"{key} truncated active interval")
+                limited = [(r["kind"], int(r["seq"])) for r in case if r["kind"] in ("attach", "secondary")]
+                for i, (kind, version) in enumerate(limited[1:], 1):
+                    if kind == "attach":
+                        require(limited[i - 1] == ("secondary", version), f"{key} replay order")
+                expected_points = ["before", "active"]
+                for n in range(1, 61):
+                    if n % 6 == 0 and n < 60:
+                        expected_points.append("replace")
+                    expected_points.append("sample")
+                require([p[0] for p in points] == expected_points + ["end", "settled"], f"{key} sample order")
             if profile == "soak":
                 blocks = soak_delivery(grouped, writes)
                 # Trim the first ten minutes of target writes. Equal-write blocks remain
@@ -302,9 +345,7 @@ def summarize(directory, profile, mode):
                 series = [p for p in points if p[0] == "sample"][60:]
                 for name, index in [("Heap bytes", 3), ("Native bytes", 5), ("References", 10)]:
                     levels = [median(p[index] for p in series[start:start+60]) for start in range(0, 300, 60)]
-                    rising = all(a < b for a, b in zip(levels, levels[1:]))
-                    trends.append(f"| {name} | " + " | ".join(f"{v:.1f}" for v in levels) +
-                                  (" | Investigate monotonic growth |" if rising else " | Review raw series |"))
+                    trend(name, levels)
             report_kinds = ["update"] + (["secondary"] if replacements else [])
             delivery_lines.append(f"| {phase} | {size} | {elapsed:.2f} | {writes / elapsed:.2f} | {len(versions)}/{writes} | "
                                   f"{last} | {swaps} | {frames} | {missed} | {worst:.2f} |")
@@ -314,7 +355,7 @@ def summarize(directory, profile, mode):
             resource_lines.append(f"| {phase} | {size} | {(end[4] - start[4]) / duration / 1048576:.2f} | "
                                   f"{int(end[6]-start[6])}/{int(end[7]-start[7])}/{int(end[8]-start[8])} | "
                                   f"{end[9]-start[9]:.1f} | " + " | ".join(
-                                      f"{int(points[0][i])} / {int(max(p[i] for p in points))} / {int(points[-1][i])}"
+                                      f"{int(points[0][i])} / {int(max(p[i] for p in resources[key]))} / {int(points[-1][i])}"
                                       for i in (3, 5, 10)) + " |")
         for kind in report_kinds:
             group = grouped[kind]
@@ -333,6 +374,14 @@ def summarize(directory, profile, mode):
         lines.extend(backlog_delivery(cases, run, deliveries, samples))
         if run["backlogVersion"]:
             lines.extend(stages(cases, run, samples, mode))
+    if repeat_lines:
+        for name, index in [("Heap bytes", 3), ("Native bytes", 5), ("References", 10)]:
+            levels = [median(row[index] for row in group if row[0] == "sample")
+                      for group in list(resources.values())[1:]]
+            trend(name, levels)
+        lines += ["", "## Native heap through disposal (bytes)", "",
+                  "| Cycle | Last active | Disposed | After 30 s idle | Forced settle |",
+                  "|---|---:|---:|---:|---:|", *repeat_lines]
     lines.extend(blocks)
     if trends:
         lines += ["", "## Warmed medians", "", "Each block covers 3,000 writes after discarding the first "
@@ -345,7 +394,7 @@ def summarize(directory, profile, mode):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("profile", choices=("smoke", "matrix", "soak", "backlog", "backlog-reverse"))
+    parser.add_argument("profile", choices=("smoke", "matrix", "soak", "repeat", "backlog", "backlog-reverse"))
     parser.add_argument("mode", choices=("peered", "peerless", "peerless-direct"))
     parser.add_argument("--partial", action="store_true", help="write only pending/partial.md for a failed sweep")
     args = parser.parse_args()
