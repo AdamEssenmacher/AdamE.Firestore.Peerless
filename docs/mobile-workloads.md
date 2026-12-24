@@ -38,8 +38,8 @@ build settings. Simulator smoke runs do not qualify a release or substitute for 
 |---|---|
 | smoke | Five cache/server cycles for 10 documents, short normal, text and blob runs, then 30 writes with two listener replacements |
 | matrix | Five cache/server cycles each at 10, 100, 500 and 1,000 documents. Thirty seconds each at 1, 5 and 10 writes/s for all four sizes plus a single 512 KiB text payload and ten 64 KiB blobs |
-| backlog | 30 seconds per query at 10 writes/s for 10, 100, 500 and 1,000 documents, then 1,000 at 5 writes/s |
-| backlog-reverse | Same five cases in reverse order, starting with 1,000 at 5 writes/s |
+| backlog | 30 seconds per query. First watch the first five of 1,000 documents at 10 writes/s, then full collections of 10, 100, 500 and 1,000 at 10 writes/s, then 1,000 at 5 writes/s |
+| backlog-reverse | Same six cases in reverse order, starting with 1,000 at 5 writes/s |
 | soak | At least 3,600 seconds, 18,000 writes targeting 5/s across a 100-document query and a concurrent limit-five query. Replace the latter every 300 writes, 59 times |
 
 The limited secondary query requests metadata changes. Each attachment waits for a server-confirmed snapshot
@@ -114,3 +114,27 @@ also rose during the 100-document soak. Track these findings in
 [#126](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/126) and
 [#85](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/85).
 Repeat with the intended package candidate and app workload before making release claims.
+
+
+### Backlog diagnostics (format 2)
+
+The page control seeds the same 1,000-document shape but subscribes with limit five.
+Every write targets the first document. Compare this with the full 1,000-document case
+before choosing a page size. A limited listener does less work and also returns less data.
+
+Each completed case stores a REST duration for every write. Pair each observed version
+with its own response even when callbacks coalesce. Subtract measured callback wall time
+from send-to-conversion latency to estimate the time before callback entry. The remaining
+gap relative to the response includes scheduling, SDK and transport effects. REST and
+listener delivery race, so a negative gap is possible. Android direct runs also split wall
+time across Java encoding, the rest of the path to managed entry and managed decoding.
+This cannot separate individual causes inside the Firestore SDK.
+
+If final backlog convergence exceeds 60 seconds, record the last version at the deadline,
+dispose the listener and display probe, settle and continue the sweep. Initialization,
+callback and cleanup failures still interrupt the run. **Any timeout fails the run.**
+The launcher leaves matching failed run diagnostics in `pending/partial.md` when at
+least one 50-write checkpoint exists. It never promotes them into a successful summary.
+Regenerate a diagnostic for a failed app run with matching host and app identity using
+`python3 scripts/summarize-workload.py "$RUN_DIR" backlog-reverse peerless-direct --partial`.
+Earlier five-case runs remain readable without a deadline marker or the new stage data.

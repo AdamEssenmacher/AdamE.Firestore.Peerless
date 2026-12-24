@@ -3,6 +3,8 @@ namespace AdamE.Firestore.Peerless.Benchmarks;
 /// <summary>Rates are target writes per second. Every case uses a new collection.</summary>
 internal sealed record WorkloadPlan(string Phase, int Size, int Rate, int Seconds, int ReplaceSeconds = 0, bool TrackWriter = false)
 {
+    public bool IsPage => Phase == "page-10";
+    public int SeedSize => IsPage ? 1000 : Size;
     public int Writes => checked(Rate * Seconds);
 
     public static IEnumerable<WorkloadPlan> Cases(string profile)
@@ -19,6 +21,7 @@ internal sealed record WorkloadPlan(string Phase, int Size, int Rate, int Second
             case "backlog":
             case "backlog-reverse":
                 WorkloadPlan[] focused = [
+                    new("page-10", 5, 10, 30, TrackWriter: true),
                     new("normal-10", 10, 10, 30, TrackWriter: true),
                     new("normal-10", 100, 10, 30, TrackWriter: true),
                     new("normal-10", 500, 10, 30, TrackWriter: true),
@@ -47,6 +50,27 @@ internal sealed record WorkloadPlan(string Phase, int Size, int Rate, int Second
             default:
                 throw new ArgumentException($"Unknown workload profile '{profile}'.");
         }
+    }
+}
+
+// Only the final backlog convergence deadline is recoverable. Cleanup, initialization
+// and SDK failures must still interrupt the sweep. The run as a whole still fails.
+internal sealed class ConvergenceTimeout(string message, Exception cause) : TimeoutException(message, cause);
+
+internal sealed class BacklogFailures
+{
+    private readonly List<ConvergenceTimeout> failures = [];
+
+    public async Task RunAsync(WorkloadPlan plan, Func<Task> run)
+    {
+        try { await run(); }
+        catch (ConvergenceTimeout error) when (plan.TrackWriter) { failures.Add(error); }
+    }
+
+    public void ThrowIfFailed()
+    {
+        if (failures.Count > 0)
+            throw new AggregateException("Backlog convergence failed.", failures);
     }
 }
 

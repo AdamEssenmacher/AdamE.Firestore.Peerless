@@ -7,14 +7,15 @@ from pathlib import Path
 from statistics import median
 
 
-def plan(profile):
+def plan(profile, page=False):
     if profile == "soak":
         return {("soak-5", 100): (18000, 3600, 59)}
     if profile == "smoke":
         return {("metadata", 10): None, ("normal-5", 10): (10, 2, 0),
                 ("text-1", 1): (2, 2, 0), ("blob-1", 10): (2, 2, 0), ("soak-5", 10): (30, 6, 2)}
     if profile in ("backlog", "backlog-reverse"):
-        cases = {("normal-10", n): (300, 30, 0) for n in (10, 100, 500, 1000)}
+        cases = {("page-10", 5): (300, 30, 0)} if page else {}
+        cases.update({("normal-10", n): (300, 30, 0) for n in (10, 100, 500, 1000)})
         cases["normal-5", 1000] = (150, 30, 0)
         return cases if profile == "backlog" else dict(reversed(list(cases.items())))
     if profile != "matrix":
@@ -107,12 +108,106 @@ def backlog_delivery(cases, run, deliveries, samples):
     return lines
 
 
-def summarize(directory, profile, mode):
-    cases = plan(profile)
+def read_run(directory, mode):
     run = defaultdict(list)
     for line in (directory / f"{mode}-run.txt").read_text().splitlines():
         key, _, value = line.partition(": ")
         run[key].append(value)
+    require(run["backlogVersion"] in ([], ["2"]), "unknown backlog format")
+    return run
+
+
+def partial(directory, profile, mode):
+    """Only failed app launches with matching host/run identity may yield diagnostics."""
+    require(profile in ("backlog", "backlog-reverse"), "not a backlog run")
+    run = read_run(directory / "pending", mode)
+    host = (directory / "host.txt").read_text().splitlines()
+    for key in ("launchId", "mode", "emulator"):
+        matches = [line.partition(": ")[2] for line in host if line.startswith(key + ": ")]
+        require(len(matches) == 1 and matches[0] and matches == run[key], f"{key} mismatch")
+    for key, value in dict(mode=mode, workload=profile, outcome="failed",
+                           nativeAot="True", project="demo-peerless").items():
+        require(run[key] == [value], f"missing or inconsistent {key}")
+    require(not run["workloadPassed"] and len(run["failure"]) == 1, "conflicting outcome")
+    cases = plan(profile, bool(run["backlogVersion"]))
+    progress = defaultdict(list)
+    for row in run["writer"]:
+        phase, size, sent, seconds, version = row.split(",")
+        key = phase, int(size)
+        require(key in cases, "unexpected writer case")
+        sent, seconds, version = int(sent), nonnegative(seconds), int(version)
+        last_sent, last_time, last_version = progress[key][-1] if progress[key] else (0, 0, 1)
+        require(sent == last_sent + 50 and sent <= cases[key][0] and seconds > last_time
+                and last_version <= version <= sent + 1, "invalid writer checkpoint")
+        progress[key].append((sent, seconds, version))
+    require(progress and list(progress) == list(cases)[:len(progress)], "missing or unexpected progress")
+    deadlines = {}
+    for row in run["deadline"]:
+        phase, size, version, seconds = row.split(",")
+        key = phase, int(size)
+        require(key in progress and key not in deadlines, "unexpected deadline")
+        sent, previous, observed = progress[key][-1]
+        require(sent == cases[key][0] and observed <= int(version) <= sent and
+                nonnegative(seconds) >= previous, "invalid deadline")
+        deadlines[key] = f"Timed out at v{int(version)} after {float(seconds):.3f} s"
+    lines = [f"# FAILED — {profile} / {mode}", "",
+             "Partial diagnostics only. No qualification or successful delivery is implied. "
+             "Behind counts outstanding versions at each writer checkpoint. A missing deadline "
+             "marker does not establish convergence.", "",
+             "| Case | Docs | Writes | Response s | Observed version | Behind | Deadline |",
+             "|---|---:|---:|---:|---:|---:|---|"]
+    for key in cases:
+        phase, size = key
+        if key not in progress:
+            lines.append(f"| {phase} | {size} | — | — | — | — | No checkpoint |")
+        for sent, seconds, version in progress[key]:
+            status = deadlines.get(key, "—") if sent == cases[key][0] else "—"
+            lines.append(f"| {phase} | {size} | {sent} | {seconds:.3f} | {version} | "
+                         f"{sent + 1 - version} | {status} |")
+    return "\n".join(lines) + "\n"
+
+
+def stages(cases, run, samples, mode):
+    rest = {}
+    for line in run["restMs"]:
+        phase, size, *durations = line.split(",")
+        key = phase, int(size)
+        require(key in cases and key not in rest and len(durations) == cases[key][0], "invalid response series")
+        rest[key] = list(map(nonnegative, durations))
+    require(set(rest) == set(cases), "missing response series")
+    lines = ["", "## Delivery boundaries", "",
+             "Nearest-rank p50 / p95 / p99 milliseconds. REST covers all requests. Other columns "
+             "pair each observed update with its own request. Before callback is inferred from "
+             "write-to-done minus callback wall time. The signed gap from REST response to callback "
+             "entry can be negative because the two paths race. It includes scheduling and SDK work. "
+             "Android Peerless starts at Java entry and the ordinary binding at managed entry.", "",
+             "| Case | Docs | REST | Before callback | Response to entry | Callback wall |",
+             "|---|---:|---|---|---|---|"]
+    for key in cases:
+        rows = [row for row in samples[key] if row["kind"] == "update"]
+        wall = [nonnegative(r["wall_us"]) / 1000 for r in rows]
+        before = [latency_ms(r) - duration for r, duration in zip(rows, wall)]
+        gap = sorted(ms - rest[key][int(r["seq"]) - 2] for ms, r in zip(before, rows))
+        signed = " / ".join(f"{gap[math.ceil(len(gap) * p) - 1]:.2f}" for p in (.50, .95, .99))
+        lines.append(f"| {key[0]} | {key[1]} | {percentiles(rest[key])} | "
+                     f"{percentiles(before)} | {signed} | {percentiles(wall)} |")
+    if mode == "peerless-direct":
+        lines.extend(["", "Android stage totals in seconds for observed updates. The bridge interval covers "
+                      "everything between encoding and managed entry, including the copy and JNI boundary.", "",
+                      "| Case | Docs | Java encode | Bridge | Managed decode |",
+                      "|---|---:|---:|---:|---:|"])
+        for key in cases:
+            rows = [row for row in samples[key] if row["kind"] == "update"]
+            encode, arrival, decode = (sum(nonnegative(r[column]) for r in rows) / 1e6
+                                       for column in ("java_encode_us", "java_to_dotnet_us", "dotnet_us"))
+            lines.append(f"| {key[0]} | {key[1]} | {encode:.4f} | {arrival-encode:.4f} | {decode:.4f} |")
+    return lines
+
+
+def summarize(directory, profile, mode):
+    run = read_run(directory, mode)
+    cases = plan(profile, bool(run["backlogVersion"]))
+    require(not run["deadline"] and not run["failure"], "failed workload")
     for key, value in dict(workload=profile, workloadPassed=profile, mode=mode, outcome="completed",
                            nativeAot="True", project="demo-peerless").items():
         require(run[key] == [value], f"missing or inconsistent {key}")
@@ -236,6 +331,8 @@ def summarize(directory, profile, mode):
               "|---|---:|---:|---:|---:|---:|---:|---:|", *resource_lines]
     if profile in ("backlog", "backlog-reverse"):
         lines.extend(backlog_delivery(cases, run, deliveries, samples))
+        if run["backlogVersion"]:
+            lines.extend(stages(cases, run, samples, mode))
     lines.extend(blocks)
     if trends:
         lines += ["", "## Warmed medians", "", "Each block covers 3,000 writes after discarding the first "
@@ -250,7 +347,13 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("profile", choices=("smoke", "matrix", "soak", "backlog", "backlog-reverse"))
     parser.add_argument("mode", choices=("peered", "peerless", "peerless-direct"))
+    parser.add_argument("--partial", action="store_true", help="write only pending/partial.md for a failed sweep")
     args = parser.parse_args()
+    if args.partial:
+        target = args.directory / "pending" / "partial.md"
+        target.write_text(partial(args.directory, args.profile, args.mode))
+        print(target)
+        raise SystemExit(0)
     summary = summarize(args.directory, args.profile, args.mode)
     (args.directory / "summary.md").write_text(summary)
     print(args.directory / "summary.md")

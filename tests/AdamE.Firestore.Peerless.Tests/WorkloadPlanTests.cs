@@ -64,11 +64,32 @@ public sealed class WorkloadPlanTests
     public void Backlog_reverses_the_same_paced_cases_and_records_writer_progress()
     {
         var forward = WorkloadPlan.Cases("backlog").ToList();
-        Assert.Equal(new[] { (10, 10), (100, 10), (500, 10), (1000, 10), (1000, 5) },
+        Assert.Equal(new[] { (5, 10), (10, 10), (100, 10), (500, 10), (1000, 10), (1000, 5) },
             forward.Select(p => (p.Size, p.Rate)));
+        Assert.Equal(1000, forward[0].SeedSize);
+        Assert.All(forward.Skip(1), p => Assert.Equal(p.Size, p.SeedSize));
         Assert.All(forward, p => Assert.True(p.TrackWriter && p.Seconds == 30 && p.ReplaceSeconds == 0));
         Assert.Equal(forward.AsEnumerable().Reverse(), WorkloadPlan.Cases("backlog-reverse"));
         Assert.All(WorkloadPlan.Cases("matrix"), p => Assert.False(p.TrackWriter));
+    }
+
+    [Fact]
+    public async Task Backlog_keeps_running_but_preserves_final_convergence_failures()
+    {
+        var failures = new BacklogFailures();
+        var plan = WorkloadPlan.Cases("backlog").First();
+        var timeout = new ConvergenceTimeout("v2", new OperationCanceledException());
+        int attempts = 0;
+        await failures.RunAsync(plan, () => Task.FromException(timeout));
+        await failures.RunAsync(plan, () => { attempts++; return Task.CompletedTask; });
+        Assert.Equal(1, attempts);
+        Assert.Same(timeout, Assert.Single(Assert.Throws<AggregateException>(failures.ThrowIfFailed).InnerExceptions));
+        await Assert.ThrowsAsync<ConvergenceTimeout>(() => failures.RunAsync(
+            plan with { TrackWriter = false }, () => Task.FromException(timeout)));
+        await Assert.ThrowsAsync<TimeoutException>(() => failures.RunAsync(
+            plan, () => Task.FromException(new TimeoutException("startup"))));
+        await Assert.ThrowsAsync<AggregateException>(() => failures.RunAsync(
+            plan, () => Task.FromException(new AggregateException(timeout, new Exception("cleanup")))));
     }
 
     [Fact]

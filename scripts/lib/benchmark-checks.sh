@@ -173,3 +173,15 @@ launch_ios() {
     exit 1
   fi
 }
+
+# Diagnostics stay under pending and never affect the launcher's failure status.
+report_backlog_failure() {
+  local root_dir="$1" directory="$2" run_mode="$3" profile="${PEERLESS_WORKLOAD:-}"
+  case "$profile" in
+    backlog|backlog-reverse)
+      if grep -qx 'outcome: failed' "$directory/pending/$run_mode-run.txt" 2>/dev/null; then
+        python3 -I "$root_dir/scripts/summarize-workload.py" "$directory" "$profile" "$run_mode" --partial ||
+          echo 'No validated partial writer checkpoints available.' >&2
+      fi ;;
+  esac
+}

@@ -306,6 +306,7 @@ if [ -z "$app_files_only" ]; then adb -s "$serial" logcat -d > "$out/logcat.txt"
 } | tee -a "$out/host.txt"
 
 # The run only counts if it finished, as NativeAOT, with its own checks (verify, dispose race) passed.
+report_backlog_failure "$root" "$out" "$mode"
 if [[ "$outcome" != "done" ]]; then
   echo "run did not finish: $outcome" >&2
   # A failed run (a self-check, or a startup failure) names its reason in the run file.
