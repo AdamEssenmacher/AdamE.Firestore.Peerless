@@ -11,6 +11,9 @@ internal sealed partial class BenchmarkRunner
     {
         writer.Note("workload", profile);
         writer.Note("nativeMemory", NativeMemoryMetric);
+        var failures = new BacklogFailures();
+        if (profile is "backlog" or "backlog-reverse")
+            writer.Note("backlogVersion", "2");
         foreach (WorkloadPlan plan in WorkloadPlan.Cases(profile))
         {
             string collection = $"load-{options.LaunchId}-{plan.Phase}-{plan.Size}";
@@ -19,12 +22,13 @@ internal sealed partial class BenchmarkRunner
             if (blob || plan.Phase.StartsWith("text-", StringComparison.Ordinal))
                 await Emulator.SeedPayloadAsync(collection, plan.Size, blob);
             else
-                await BenchmarkPhases.SeedAsync(this, collection, plan.Size);
+                await BenchmarkPhases.SeedAsync(this, collection, plan.SeedSize);
             await SettleAsync(plan.Phase, plan.Size, "before-listen");
-            await RunCase(plan, collection, writer);
+            await failures.RunAsync(plan, () => RunCase(plan, collection, writer));
             await SettleAsync(plan.Phase, plan.Size, "after-remove");
             Resource(writer, plan, "settled", 0);
         }
+        failures.ThrowIfFailed();
         writer.Note("workloadPassed", profile);
     }
 
@@ -53,7 +57,7 @@ internal sealed partial class BenchmarkRunner
         Exception? failure = null;
         try
         {
-            primary.Registration = SubscribeLoad(collection, false, plan.Rate == 0, primary.Capture);
+            primary.Registration = SubscribeLoad(collection, plan.IsPage, plan.Rate == 0, primary.Capture);
             await primary.Initial(1);
             if (plan.Rate == 0)
             {
@@ -79,6 +83,7 @@ internal sealed partial class BenchmarkRunner
                 secondary = await SubscribeSecondary(1);
             Resource(writer, plan, "active", secondary is null ? 1 : 2);
             display = await WatchDisplay(ticks);
+            long[]? responses = plan.TrackWriter ? new long[plan.Writes] : null;
             long begin = Stopwatch.GetTimestamp();
             long next = begin;
             long period = Stopwatch.Frequency / plan.Rate;
@@ -93,6 +98,8 @@ internal sealed partial class BenchmarkRunner
                 next = starts[version] + period;
                 await update();
                 long acknowledged = plan.TrackWriter ? Stopwatch.GetTimestamp() : 0;
+                if (responses is not null)
+                    responses[version - 2] = acknowledged;
                 primary.Drain();
                 secondary?.Drain();
                 int sent = version - 1;
@@ -115,7 +122,16 @@ internal sealed partial class BenchmarkRunner
                     Resource(writer, plan, "sample", secondary is null ? 1 : 2);
             }
             await DelayUntil(next);
-            await primary.Converge(plan.Writes + 1);
+            try
+            {
+                await primary.Converge(plan.Writes + 1);
+            }
+            catch (ConvergenceTimeout) when (plan.TrackWriter)
+            {
+                writer.Note("deadline", FormattableString.Invariant(
+                    $"{plan.Phase},{plan.Size},{primary.Last},{Stopwatch.GetElapsedTime(begin).TotalSeconds:F6}"));
+                throw;
+            }
             if (secondary is not null)
                 await secondary.Converge(plan.Writes + 1);
             double elapsed = Stopwatch.GetElapsedTime(begin).TotalSeconds;
@@ -127,6 +143,13 @@ internal sealed partial class BenchmarkRunner
             display = null;
             await completed.StopAsync();
             Resource(writer, plan, "end", secondary is null ? 1 : 2);
+            if (responses is not null)
+            {
+                // Serialize after the measured interval, once per case. Version 2 is the first write.
+                var durations = responses.Select((end, i) => Stopwatch.GetElapsedTime(starts[i + 2], end)
+                    .TotalMilliseconds.ToString("F3", System.Globalization.CultureInfo.InvariantCulture));
+                writer.Note("restMs", FormattableString.Invariant($"{plan.Phase},{plan.Size},{string.Join(',', durations)}"));
+            }
             writer.Note("delivery", FormattableString.Invariant(
                 $"{plan.Phase},{plan.Size},{plan.Writes},{elapsed:F6},{primary.Last},{replacements},{ticks.Intervals},{ticks.Missed},{ticks.WorstMilliseconds:F3}"));
         }
@@ -250,7 +273,7 @@ internal sealed partial class BenchmarkRunner
             }
             catch (OperationCanceledException error) when (timeout.IsCancellationRequested)
             {
-                throw new TimeoutException(
+                throw new ConvergenceTimeout(
                     $"{plan.Phase} size={plan.Size} secondary={secondary}: expected v{version} within 60s, last v{Last}.", error);
             }
         }

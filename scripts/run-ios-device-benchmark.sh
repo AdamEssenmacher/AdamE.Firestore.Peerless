@@ -157,6 +157,7 @@ pull "$mode-console.txt" && cp "$pulled/$mode-console.txt" "$out/ios-console.txt
 { echo "outcome: $outcome";
   echo "build args: ${BUILD_ARGS:-none}"; echo "host load before: $load_before"; echo "host load after: $(uptime)"; } | tee -a "$out/host.txt"
 
+report_backlog_failure "$root" "$out" "$mode"
 [[ "$outcome" == "done" ]] || { echo "run did not finish: $outcome" >&2; exit 1; }
 if [ "$failed" = 1 ]; then exit 1; fi
 check_run_file "$out/pending/$mode-run.txt" "read back as written" "launched with -verify NO?" "$host:$port" "$launch_id"

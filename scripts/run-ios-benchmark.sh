@@ -113,6 +113,7 @@ xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
   echo "build args: ${BUILD_ARGS:-none}"; echo "host load before: $load_before"; echo "host load after: $(uptime)"; } | tee -a "$out/host.txt"
 
 # The run only counts if it finished, as NativeAOT, with its own checks (calibration, verify) passed.
+report_backlog_failure "$root" "$out" "$mode"
 [[ "$outcome" == "done" ]] || { echo "run did not finish: $outcome" >&2; exit 1; }
 # Completed, NativeAOT, against the emulator this script checked and cleared, verify passed (unless ALLOW_NO_VERIFY=1):
 # scripts/lib/benchmark-checks.sh, shared with Android.

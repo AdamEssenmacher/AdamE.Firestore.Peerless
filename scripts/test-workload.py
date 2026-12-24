@@ -23,15 +23,17 @@ class Workloads(unittest.TestCase):
         self.out = Path(temp.name)
         (self.out / "host.txt").write_text("host load before: test\nhost load after: test\n")
 
-    def fixture(self, profile="smoke", mode="peerless"):
+    def fixture(self, profile="smoke", mode="peerless", page=False):
         run = [f"mode: {mode}", "device: synthetic", "project: demo-peerless", "nativeAot: True",
                f"workload: {profile}", f"workloadPassed: {profile}", "nativeMemory: test", "outcome: completed"]
+        if page:
+            run.append("backlogVersion: 2")
         with (self.out / f"{mode}-settled.csv").open("w") as settle, (self.out / f"{mode}-samples.csv").open("w") as data:
             settled, samples = csv.writer(settle), csv.writer(data)
             settled.writerow(["phase", "size", "point"])
             samples.writerow(["phase", "size", "seq", "kind", "main_thread", "from_cache", "documents",
                               "wall_us", "alloc_bytes", "frame_bytes", "write_to_done_ms"])
-            for (phase, size), case in report.plan(profile).items():
+            for (phase, size), case in report.plan(profile, page).items():
                 def record(version, kind):
                     samples.writerow([phase, size, version, kind, 1, int(kind == "cache"),
                                       5 if kind in ("attach", "secondary") else size, 300, 2000,
@@ -54,6 +56,8 @@ class Workloads(unittest.TestCase):
                     resource("active", active)
                     record(writes + 1, "update")  # Updates may coalesce, but the final version is mandatory.
                     if profile in ("backlog", "backlog-reverse"):
+                        if page:
+                            run.append(f"restMs: {phase},{size}," + "10," * (writes - 1) + "5")
                         for sent in range(50, writes + 1, 50):
                             run.append(f"writer: {phase},{size},{sent},{sent * seconds / writes},1")
                         run.append(f"converted: {phase},{size},{seconds}")
@@ -146,6 +150,62 @@ class Workloads(unittest.TestCase):
             self.assertIn("| normal-10 | 10 | 50 | 5.000 | 50 | 0 | — | — | — |", summary)
             self.assertIn("| normal-10 | 10 | 300 | 30.000 | 300 | 1 | 4.10 | 0.30 | 30.000 |", summary)
             self.assertEqual(profile == "backlog", summary.index("normal-10") < summary.index("normal-5"))
+
+    def failed_backlog(self):
+        self.fixture("backlog", page=True)
+        pending = self.out / "pending"
+        pending.mkdir()
+        path = pending / "peerless-run.txt"
+        data = (self.out / path.name).read_text().replace("workloadPassed: backlog", "failure: deadline")
+        data = data.replace("outcome: completed", "outcome: failed")
+        data = data.replace("converted: page-10,5,30", "deadline: page-10,5,214,90")
+        data = data.replace("delivery: page-10,5,300,30,301,0,60,0,17", "")
+        identity = "launchId: token\nemulator: localhost:8181\n"
+        (self.out / "host.txt").write_text(identity + "mode: peerless\n")
+        path.write_text(identity + data)
+        return path
+
+    def test_failed_backlog_records_deadline_and_later_checkpoints_but_no_pass(self):
+        path = self.failed_backlog()
+        subprocess.run(["python3", SCRIPTS / "summarize-workload.py", self.out, "backlog", "peerless",
+                        "--partial"], check=True, capture_output=True)
+        text = (path.parent / "partial.md").read_text()
+        self.assertIn("# FAILED", text)
+        self.assertIn("Timed out at v214 after 90.000 s", text)
+        self.assertIn("| normal-5 | 1000 | 150 | 30.000 | 1 | 150 |", text)
+        self.assertFalse((self.out / "summary.md").exists())
+        with self.assertRaises(ValueError):
+            report.summarize(path.parent, "backlog", "peerless")
+        path.write_text(path.read_text().split("writer: normal-10,10,50")[0])
+        self.assertIn("No checkpoint", report.partial(self.out, "backlog", "peerless"))
+
+    def test_partial_rejects_stale_launch_wrong_outcome_and_invalid_checkpoints(self):
+        path = self.failed_backlog()
+        text = path.read_text()
+        for before, after in [("launchId: token", "launchId: stale"), ("outcome: failed", "outcome: completed"),
+                              ("50,5.0,1", "50,5.0,55"), ("5,214,90", "5,301,90")]:
+            with self.subTest(before=before):
+                self.assertIn(before, text)
+                path.write_text(text.replace(before, after))
+                with self.assertRaises(ValueError):
+                    report.partial(self.out, "backlog", "peerless")
+
+    def test_backlog_stage_latency_pairs_coalesced_versions_to_their_own_response(self):
+        self.fixture("backlog", page=True)
+        summary = report.summarize(self.out, "backlog", "peerless")
+        self.assertIn("page-10 | 5 | 10.00 / 10.00 / 10.00 | 3.80 / 3.80 / 3.80 | -1.20 / -1.20 / -1.20", summary)
+        path = self.out / "peerless-run.txt"
+        path.write_text(path.read_text().replace("restMs: page-10,5,10,", "restMs: page-10,5,"))
+        with self.assertRaisesRegex(ValueError, "response series"):
+            report.summarize(self.out, "backlog", "peerless")
+
+    def test_android_conversion_breakdown_keeps_encode_out_of_bridge(self):
+        rows = {("normal-10", 10): [
+            dict(seq="2", kind="update", write_to_done_ms="12", wall_us="5000",
+                 java_encode_us="2000", java_to_dotnet_us="3000", dotnet_us="2000")]}
+        lines = report.stages({("normal-10", 10): (1, 1, 0)}, {"restMs": ["normal-10,10,4"]},
+                              rows, "peerless-direct")
+        self.assertIn("| normal-10 | 10 | 0.0020 | 0.0010 | 0.0020 |", lines)
 
     def test_backlog_rejects_invalid_progress_or_completion(self):
         self.fixture("backlog")
