@@ -25,12 +25,15 @@ class MemoryEvidence(unittest.TestCase):
                "nativeMemory: Android native heap allocated bytes", "disposeRace: ok (done)", "refusedListen: ok (done)"]
         samples = ["phase,size,seq,kind,documents,main_thread,from_cache,frame_bytes"]
         settled = ["phase,size,point,gref,wgref,surfaced_peers"]
-        for phase in ("writer", "fixed", "replace"):
+        deferred = profile.endswith("-deferred")
+        reverse = deferred or profile.endswith("-reverse")
+        phases = ("replace", "fixed", "writer") if reverse else ("writer", "fixed", "replace")
+        for phase in phases:
             active = 0 if phase == "writer" else 2
 
             def resource(point, expected):
-                run.append(f"resource: {phase},100,{point},{len(run)*1000},{expected},500,900,640,2,1,1,10,20")
-                if not point.startswith("sample"):
+                run.append(f"resource: {phase},100,{point},{len(run)*10000},{expected},500,900,640,2,1,1,10,20")
+                if not point.startswith(("sample", "idle")) and not (deferred and point.startswith("block")):
                     run.append(f"bootNs: {phase},{point},{len(run)*1000000000}")
                     settled.append(f"{phase},100,{point},20,0,30")
 
@@ -51,6 +54,9 @@ class MemoryEvidence(unittest.TestCase):
                 run.append(f"block: {phase},{b},{end},{seconds},{last},{last},{swaps}")
                 resource(f"block-{b}", active)
             run.append(f"frames: {phase},120,0")
+            if reverse:
+                for n in range(4):
+                    resource(f"idle-{n}", 0)
             for n in range(1, 4):
                 resource(f"removed-{n}", 0)
         self.run.write_text("\n".join(run))
@@ -58,13 +64,40 @@ class MemoryEvidence(unittest.TestCase):
         self.settled.write_text("\n".join(settled))
 
     def test_all_profiles_allow_coalescing_with_convergence(self):
-        for profile in ("smoke", "trace", "hour", "extended"):
+        for profile in memory.PROFILES:
             with self.subTest(profile=profile):
                 self.write(profile)
                 resources, report, markers = memory.validate(self.folder, profile)
                 self.assertEqual(3, len(report))
-                self.assertEqual(3 * (memory.PROFILES[profile][0] + 4), len(markers))
+                block_settles = 0 if profile.endswith("-deferred") else memory.PROFILES[profile][0]
+                self.assertEqual(3 * (block_settles + 4), len(markers))
                 self.assertEqual(0, resources[-1][3])
+
+    def test_reverse_variants_distinguish_block_probes_and_disposal(self):
+        for profile in ("hour-deferred", "short-reverse"):
+            with self.subTest(profile=profile):
+                self.write(profile)
+                rows, report, _ = memory.validate(self.folder, profile)
+                self.assertEqual(["replace", "fixed", "writer"], [r.split()[1] for r in report])
+                self.assertEqual(12, sum(r[1].startswith("idle-") for r in rows))
+                for row in rows:
+                    if row[1].startswith("block-"):
+                        self.assertEqual("" if profile == "hour-deferred" else 30, row[-1])
+                lines = self.run.read_text().splitlines()
+                i = next(i for i, line in enumerate(lines) if line.startswith("resource: replace,100,idle-1,"))
+                lines[i] = lines[i-1].replace("idle-0", "idle-1")
+                self.run.write_text("\n".join(lines))
+                with self.assertRaisesRegex(ValueError, "idle interval"):
+                    memory.validate(self.folder, profile)
+
+    def test_reverse_runs_cannot_be_relabelled(self):
+        for source, target in [("hour", "hour-reverse"), ("hour-reverse", "hour-deferred"),
+                               ("hour-deferred", "hour-reverse")]:
+            with self.subTest(source=source):
+                self.write(source)
+                self.run.write_text(self.run.read_text().replace(source, target))
+                with self.assertRaises(ValueError):
+                    memory.validate(self.folder, target)
 
     def test_reject_incomplete_or_unrelated_evidence(self):
         for path, old, new in [

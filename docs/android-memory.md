@@ -40,7 +40,7 @@ scripts/run-android-benchmark.sh "$ANDROID_SERIAL" peerless-direct --es memorySt
 Use `smoke` for a wiring check, `trace` for a short profiler run, `hour` for
 20 active minutes per phase or `extended` for 60 per phase. The trace profile uses
 a separate build tree and a 15-second attachment window. It does not enable profiling
-or collect a trace on its own. No mode changes global settings or clears logcat.
+or collect a trace on its own. No study mode changes global settings or clears logcat.
 The app holds the screen awake only while it is visible and running the study.
 The runner requires an unused reverse port and removes its own forwarding rule.
 Stop the dedicated emulator after testing.
@@ -59,10 +59,10 @@ throughout each phase. There is no catch-up burst after a slow commit.
 3. **Replace** also detaches and reattaches the limited query after each 300 writes
    except the final boundary. Smoke uses ten writes per replacement.
 
-Every block checks both listeners' convergence at its last version. A replacement
+Every block with listeners checks both listeners' convergence at its last version. A replacement
 also waits for server confirmation. Missing intermediate versions can reflect
 coalescing, so compare the delivered and written counts. The clock for each block
-excludes the scheduled full collections between blocks. There are six ordinary
+excludes any scheduled full collections between blocks. There are six ordinary
 samples per 300 writes and one forced settle per minute of target writes in the
 hour and extended profiles. The trace profile settles every 150 writes and smoke
 every ten. After each phase the app releases both registrations and the display
@@ -70,9 +70,38 @@ callback and takes three more settles with a one-second pause before each.
 The active registration count covers the harness. It cannot detect a native
 registration retained after a successful disposal call.
 
-The fixed phase always follows the writer, and replacement follows fixed. Caches
-and allocator state can carry over. A slope difference alone cannot establish causality. The repeated collections also perturb the unforced
-one-hour soak. Look at process-wide allocated bytes, settled and active native
+## Separate startup and GC effects
+
+The original profiles run writer, fixed, then replace. Use the pairs below to put
+replacement first, followed by fixed and writer, in a new process for each launch.
+Use the same signed Release build and emulator setup throughout. Avoid concurrent
+builds or device tests and record host load during each run.
+
+| Profile | Blocks per phase | Forced collections during active blocks |
+|---|---|---|
+| `short-reverse` | 4 × 30 seconds | At every block end |
+| `short-deferred` | 4 × 30 seconds | None |
+| `hour-reverse` | 20 × 60 seconds | At every block end |
+| `hour-deferred` | 20 × 60 seconds | None |
+
+For example, replace `hour` in the command above with `hour-deferred`. Use the
+short pair to check the effect of forced GC under the same phase order. Use
+the hour pair for a sustained comparison. A short run alone cannot establish a
+plateau. The runtime may collect naturally in every profile.
+
+Each reversed phase begins with a forced baseline. After the final block and
+disposal, take ordinary readings immediately and at ten-second intervals through
+30 seconds (`idle-0` through `idle-3`). Then take the original three forced
+settles (`removed-1` through `removed-3`). Compare the last block, the idle
+interval and the first forced reading separately. Deferred block readings and
+all idle readings omit settled weak and surfaced peer counts. The CSV still
+reports current global references at each reading. A rise first seen during
+forced collection may reflect the runtime's GC bridge, as seen in the
+[earlier native trace](../results/mobile-workloads/20261224-android-memory/README.md).
+
+Caches and allocator state can carry over across phases. A slope difference
+alone cannot establish causality. The repeated collections also perturb the
+unforced one-hour soak. Look at process-wide allocated bytes, settled and active native
 heap medians, final post-removal levels, Gen 2 collection counts and JNI counts
 together. Do not classify a single unreplicated run as a leak or as a release pass.
 

@@ -47,11 +47,11 @@ for arg in "$@"; do
   if [ "$arg" = memoryStudy ]; then
     if [[ $# != 3 || "$1" != --es || "$2" != memoryStudy || "$mode" != peerless-direct ||
           -n "${PEERLESS_EXPECT_STRESS:-}" || "${PEERLESS_LIFECYCLE:-0}" != 0 ]]; then
-      echo "Use peerless-direct --es memoryStudy smoke|trace|hour|extended alone." >&2
+      echo "Use peerless-direct --es memoryStudy smoke|trace|hour|extended|short-reverse|short-deferred|hour-reverse|hour-deferred alone." >&2
       exit 2
     fi
     case "$3" in
-      smoke|trace|hour|extended) memory="$3" ;;
+      smoke|trace|hour|extended|short-reverse|short-deferred|hour-reverse|hour-deferred) memory="$3" ;;
       *) echo "Unknown memoryStudy profile." >&2; exit 2 ;;
     esac
   fi
@@ -260,7 +260,7 @@ cat "$out/launch.txt"
 echo "Waiting for the run to finish…"
 timeout_seconds="$(benchmark_timeout_seconds 1800)"
 case "$memory" in
-  hour) timeout_seconds=5400 ;;
+  hour|hour-reverse|hour-deferred) timeout_seconds=5400 ;;
   extended) timeout_seconds=14400 ;;
 esac
 deadline=$((SECONDS + timeout_seconds))
