@@ -47,9 +47,10 @@ internal sealed partial class BenchmarkRunner
 
     private static async Task<DisplayWatch> WatchDisplay(DisplayIntervals ticks)
     {
-        DisplayWatch? watch = null;
-        await Probes.OnMainQueueAsync(() => watch = new DisplayWatch(ticks)).WaitAsync(TimeSpan.FromSeconds(60));
-        return watch!;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        return await DisplayStartup.StartAsync(
+            action => CoreFoundation.DispatchQueue.MainQueue.DispatchAsync(action),
+            () => new DisplayWatch(ticks), static watch => watch.StopOnUi(), timeout.Token);
     }
 
     private sealed class DisplayWatch
@@ -64,10 +65,12 @@ internal sealed partial class BenchmarkRunner
         }
 
         private void Tick() => ticks.Tick(link.Timestamp, link.TargetTimestamp - link.Timestamp);
-        public Task StopAsync() => Probes.OnMainQueueAsync(() =>
+        public Task StopAsync() => Probes.OnMainQueueAsync(StopOnUi).WaitAsync(TimeSpan.FromSeconds(60));
+
+        public void StopOnUi()
         {
             link.Invalidate();
             link.Dispose();
-        }).WaitAsync(TimeSpan.FromSeconds(60));
+        }
     }
 }
