@@ -46,17 +46,53 @@ version was 90 of 301 at the last checkpoint and 233 at the 60-second convergenc
 The run failed and stopped before smaller cases. This timeout cannot establish permanent loss.
 The failed case has no valid delivery summary or settled counters.
 
-### Conditions and reproduction
+[Issue #133](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/133) tracks
+reporting partial checkpoints when convergence times out. The 60-second deadline was unchanged
+for every launch in this investigation.
+
+## Paired repeats after load subsided
+
+Both the [forward](repeat-forward.md) and [reverse](repeat-reverse.md) repeats delivered all
+1,350 updates per run. Each case returned to zero active harness registrations after disposal.
+The host's one-minute load average had fallen to 25.48 at the first launch. It rose to 120.94
+by the end of that run and from 142.41 to 262.84 during the reverse run. CPU idle samples
+dropped as low as zero. These runs reproduce the backlog in both orders under contention.
+A quiet-host baseline is still missing.
+
+| Documents | Target writes/s | Versions behind at final response, forward / reverse | Response to final conversion s, forward / reverse | p95 callback ms, forward / reverse |
+|---|---:|---:|---:|---:|
+| 10 | 10 | 1 / 1 | 0.008 / 0.002 | 3.00 / 2.57 |
+| 100 | 10 | 1 / 1 | 0.078 / 0.046 | 18.07 / 17.19 |
+| 500 | 10 | 2 / 2 | 0.196 / 0.103 | 33.25 / 34.30 |
+| 1,000 | 10 | 151 / 138 | 37.249 / 25.428 | 55.94 / 55.00 |
+| 1,000 | 5 | 2 / 2 | 0.349 / 0.367 | 55.39 / 54.76 |
+
+The time differences above use the displayed checkpoint timestamps. At 1,000 documents and
+ten writes/s, median latency rose from 2.15 to 35.48 seconds across the first and last
+50 writes in the forward sweep, and from 2.61 to 23.48 seconds in reverse. Total measured
+callback wall time for all 300 writes was 13.34 and 12.91 seconds respectively. This again
+leaves substantial delay outside conversion. Estimated missed display intervals were 738 and
+708. Even at five writes/s the same result size missed an estimated 414 and 397 intervals.
+
+At 500 documents the reverse sweep briefly fell 16 versions behind before ending two behind.
+At ten documents the reverse sweep achieved only 8.94 writes/s through convergence. The writer
+itself took 33.46 seconds for 300 responses. Small final version distances alone cannot establish
+throughput. For an interactive view, use the small page as a starting point, check end-to-end
+latency and UI scheduling together, and keep 500–1,000 document results off frequently updated
+screens until validated in the actual app.
+
+## Conditions and reproduction
 
 Follow the [workload instructions](../../../docs/mobile-workloads.md) at harness commit
 [0fb671a](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/commit/0fb671ac344a500727658305e63e866873ec7875).
-Both runs used signed Release NativeAOT project references with direct buffers on a Pixel 9 Pro XL,
+The repeats used [223b65a](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/commit/223b65ad9966d42ed5c8fa8022ccdd5c48bbad12)
+with identical benchmark and timing code. All four runs used signed Release NativeAOT project references with direct buffers on a Pixel 9 Pro XL,
 Android API 37, and a dedicated demo Firestore emulator on the Mac via USB reverse forwarding.
 The loopback Firestore and hub ports were 8484 and 4504. The benchmark's verification passed on
-both launches. Private evidence includes the failed run under `pending`.
+all four launches. Private evidence includes the failed run under `pending`.
 
 The 18-logical-CPU host's one-minute load average rose from 17.90 to 469.15 during the first run
-and reached 996.60 in the ten-second samples across both launches and builds. A spot check reported
-0.1% CPU idle. The phone reported nominal thermal status and battery saver off before both starts.
+and reached 996.60 in periodic samples across the original pair of launches and builds. A spot check reported
+0.1% CPU idle. The phone reported nominal thermal status and battery saver off before each start.
 The high load and fixed order of the first sweep confound query size with host contention.
 Repeat both orders on an idle host before assigning a cause or making throughput claims.
