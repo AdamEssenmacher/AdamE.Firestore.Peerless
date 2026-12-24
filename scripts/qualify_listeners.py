@@ -19,7 +19,7 @@ def output(*cmd):
     return subprocess.run(cmd, cwd=ROOT, check=True, text=True, capture_output=True, timeout=20).stdout.strip()
 
 
-def apple(target, family):
+def apple(target, family, *, refresh=True):
     devices = json.loads(output("xcrun", "devicectl", "list", "devices", "--json-output",
                                 "/dev/stdout", "--quiet"))["result"]["devices"]
     matches = []
@@ -27,9 +27,16 @@ def apple(target, family):
         hw = device["hardwareProperties"]
         conn = device["connectionProperties"]
         if (hw.get("deviceType") == family and hw.get("reality") == "physical"
-                and conn.get("transportType") == "wired" and conn.get("tunnelState") == "connected"
-                and conn.get("pairingState") == "paired" and (not target or hw["udid"] == target)):
-            matches.append(device)
+                and conn.get("transportType") == "wired" and conn.get("pairingState") == "paired"
+                and (not target or hw["udid"] == target)):
+            if conn.get("tunnelState") == "connected":
+                matches.append(device)
+            elif (refresh and target and conn.get("tunnelState") == "disconnected"
+                  and device["deviceProperties"].get("developerModeStatus") == "enabled"):
+                # Signing a build can outlast the Xcode tunnel. Only query the explicitly
+                # chosen, wired device once. Revalidate all metadata from a fresh listing.
+                output("xcrun", "devicectl", "device", "info", "details", "--device", target, "--quiet")
+                return apple(target, family, refresh=False)
     require(len(matches) == 1, f"Select a single connected, paired USB {family} by UDID.")
     props = matches[0]["deviceProperties"]
     hw = matches[0]["hardwareProperties"]

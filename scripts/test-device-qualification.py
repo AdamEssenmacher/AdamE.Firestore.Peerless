@@ -87,6 +87,32 @@ class PhysicalQualification(unittest.TestCase):
                 runner.hardware("iphone", "not-ABC")
             self.assertEqual(runner.hardware("iphone", "ABC")[1:], ("iPhone12,8", "27.2"))
 
+    def test_development_tunnel_refresh_is_bounded_and_rechecks_the_selected_device(self):
+        def listing(tunnel, *, udid="ABC", wired=True, paired=True, developer=True):
+            return json.dumps({"result": {"devices": [{
+                "hardwareProperties": {"deviceType": "iPad", "reality": "physical", "udid": udid,
+                                       "productType": "iPad16,1"},
+                "connectionProperties": {"transportType": "wired" if wired else "localNetwork",
+                                         "tunnelState": tunnel, "pairingState": "paired" if paired else "unpaired"},
+                "deviceProperties": {"developerModeStatus": "enabled" if developer else "disabled",
+                                     "ddiServicesAvailable": tunnel == "connected", "osVersionNumber": "27.2"}
+            }]}})
+        idle = listing("disconnected")
+        with patch.object(runner, "output", side_effect=[idle, "", listing("connected")]) as output:
+            self.assertEqual(runner.hardware("ipad", "ABC"), ("ABC", "iPad16,1", "27.2"))
+            self.assertEqual(output.call_args_list[1].args, (
+                "xcrun", "devicectl", "device", "info", "details", "--device", "ABC", "--quiet"))
+        for after in (idle, listing("connected", udid="SECOND"), listing("connected", wired=False),
+                      listing("connected", paired=False), listing("connected", developer=False)):
+            with patch.object(runner, "output", side_effect=[idle, "", after]), self.assertRaises(AssertionError):
+                runner.hardware("ipad", "ABC")
+        for before, target in ((idle, None), (idle, "OTHER"), (listing("unavailable"), "ABC"),
+                               (listing("disconnected", wired=False), "ABC"),
+                               (listing("disconnected", paired=False), "ABC"),
+                               (listing("disconnected", developer=False), "ABC")):
+            with patch.object(runner, "output", side_effect=[before]), self.assertRaises(AssertionError):
+                runner.hardware("ipad", target)
+
     def test_selects_only_requested_wired_tablet(self):
         tablet = {"hardwareProperties": {"deviceType": "iPad", "reality": "physical", "udid": "PAD",
                                          "productType": "iPad16,1"},
