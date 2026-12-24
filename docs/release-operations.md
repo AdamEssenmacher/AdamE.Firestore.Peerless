@@ -26,63 +26,21 @@ without affecting signatures.
 | Native boundary | Review callback ownership, thread use, JNI descriptors, exported symbols and layout. Change matching native and managed ABI versions together for incompatible changes. Exercise mismatch and cleanup paths. |
 | Wire format | Follow [the wire specification](wire-format.md). Reserve major changes for incompatibilities. Demonstrate forward skipping for new optional sections. Update fixtures and run both native writers, managed decoding, malformed-input and size-boundary tests. |
 
-## Mac mini audit
+## Hosted CI
 
-Run `python3 -B scripts/release_preflight.py` from a trusted checkout using an administrator's authenticated
-GitHub CLI. The script reads the upstream repository. Exit 1 means a prerequisite failed and 2 means
-the audit was incomplete. Fix the reported configuration or investigate access before staging.
-A passing automated result covers only the listed GitHub settings.
+Use hosted runners for all CI and preview jobs. Keep self-hosted runners disconnected from
+this repository. A pull request can change its own workflow, so workflow conditions alone
+cannot enforce which machines accept jobs.
 
-- [ ] In Actions settings verify **Require approval for all external contributors**. Never approve a fork
-  workflow that targets the mini. Review workflow files, local actions, scripts and build targets before
-  approving any untrusted code. An approval to run CI is separate from an approval to publish.
-- [ ] Verify the runner's repository scope, group restrictions and labels in Actions settings. A label
-  selects a runner and is not an access control. The normal [CI workflow](../.github/workflows/ci.yml)
-  sends forks to hosted runners. A PR can also edit that workflow.
-- [ ] On the Mac, identify the service account and inspect the installed job-start hook and its file
-  permissions. Verify it runs before checkout, is protected from modification by untrusted jobs, and
-  rejects missing or inconsistent metadata. Inspect its handling of source repository, trusted workflow,
-  event, ref, owner, triggering actor and expected Apple job. Confirm environment approval cannot be
-  bypassed by a different job requesting the label. Use synthetic metadata locally to test denied
-  cases without scheduling any fork code on the runner. Record the hook digest and sanitized decisions.
-- [ ] If isolation cannot be established, take the runner offline until enforced. Setting
-  `PEERLESS_MINI_PRS=false` routes normal PRs to hosted runners but cannot constrain an edited
-  workflow. Keep [#104](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/104)
-  open until host controls are verified. See [GitHub's runner security guidance](https://docs.github.com/en/actions/reference/security/secure-use).
+Run `python3 -B scripts/release_preflight.py` from a trusted checkout using an administrator's
+authenticated GitHub CLI. Exit 1 indicates a failed prerequisite and 2 an incomplete check.
+The script requires zero repository runners, including offline registrations. Check Actions
+settings for any additional shared runner access and verify the actual runner assignments
+in the source CI run. Stop if any job used a private machine. Recheck after a repository transfer.
 
-### Inspect the installed hook on the Mac mini
-
-In Terminal on the mini, as the account used by the runner service, run this read-only check.
-It reads the hook logged by the Apple jobs. It never runs the hook or prints its contents.
-
-```sh
-python3 -I - <<'PYTHON'
-from pathlib import Path
-import hashlib, os, stat
-
-hook = Path.home() / "Library/PeerlessRunner/guard.sh"
-if not hook.is_file() or hook.resolve() != hook:
-    raise SystemExit("Check the service account and installed hook path manually")
-print("SHA-256", hashlib.sha256(hook.read_bytes()).hexdigest())
-for level, path in enumerate((hook, *hook.parents)):
-    info = path.stat()
-    print("level", level, "mode", stat.filemode(info.st_mode),
-          "owned by runner", info.st_uid == os.geteuid(),
-          "writable by runner", os.access(path, os.W_OK))
-PYTHON
-```
-
-Level zero is the script. Higher levels are its parent directories. A service account that owns
-the script can change its permissions. Write access to a parent may allow replacement even when
-the script is read-only. Inspect ACLs, the service configuration and any programs the hook invokes
-locally. Confirm that the configured job-start hook matches this path and that no untrusted job
-can replace the script or override its inputs. A digest alone does not verify isolation.
-
-For the denial checks above, inspect the actual hook before testing. Use a disposable offline
-copy and synthetic event fixtures. Confirm missing metadata, an external head repository, a
-different workflow, a renamed job and an unexpected triggering actor each fail before checkout.
-A trusted control must reach the intended approval check. Keep #104 open until the installed
-policy and the review results are linked. Do not submit a test fork to the live runner.
+Keep **Require approval for all external contributors** enabled. Review workflow files, local
+actions, scripts and build targets before approving external contributions. Only the protected
+preview environment authorizes promotion after the release decision.
 
 ## Verify the repository rules and publisher
 
@@ -118,7 +76,7 @@ that the account may publish. Publication still requires the independent #93 app
    Replace the unreleased heading with the intended version in the release PR, document known limitations,
    and test instructions from clean consumer projects. Verify README, license, repository and package metadata.
    Include the planned version, previous good version and rollback owner in the release issue.
-2. **Secure.** Complete the runner audit. Inspect effective protection for main and version tags, including
+2. **Secure.** Confirm hosted CI. Inspect effective protection for main and version tags, including
    exceptions and force updates. A protected-branch flag alone cannot prove the rules are sufficient.
    Verify the environment and [trusted publishing policy](mobile-preview.md#configure-once-before-staging)
    for the correct account, repository, workflow and environment. Run offline checks with
@@ -128,7 +86,8 @@ that the account may publish. Publication still requires the independent #93 app
    [staging procedure](mobile-preview.md#stage-qualify-approve). Record the commit, tag, run URL, artifact
    ID, manifest digest and six hashes. Never promote a PR rehearsal. Rebuilding invalidates qualification.
 4. **Qualify.** Test the extracted artifacts from empty caches. Attach [device evidence](listener-stress.md),
-   [resource and workload results](mobile-workloads.md), two physical profiles per OS and a real application
+   [resource and workload results](mobile-workloads.md), the Pixel 9 Pro XL, iPhone SE and newer iPad mini,
+   and a real application
    rollback rehearsal. Distinguish source benchmarks from tests of the actual packages. Record unresolved
    limitations and stop for data loss, incorrect state, crashes, stalls, sustained resource growth or a missing
    gate. Require explicit owner approval on the release issue and the protected deployment.

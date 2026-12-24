@@ -91,25 +91,11 @@ diagnostics and reproduction. To fail restore on NU1608, add the following to yo
 `AdamE.Firestore.Peerless.NoApple.slnf` is the solution without its iOS projects, for machines without the `ios`
 workload (for example Linux CI): `dotnet build AdamE.Firestore.Peerless.NoApple.slnf`.
 
-Set the repository Actions variable `PEERLESS_MINI_PRS` to `true` to send iOS and macOS checks for
-owner-authored, owner-triggered PRs from this repository to the Mac mini. Review the PR changes and approve
-the `peerless-mini` deployment on the run. Both checks report directly on the PR and run serially on the Mac.
-If approval is rejected, fails or is cancelled, both Apple checks fail before checkout on hosted Linux.
-Core and Android stay on GitHub. The workflow routes forks, other contributors' PRs and pushes to main
-to hosted runners.
-
-A PR can change its own workflow. In **Settings → Actions → General**, keep fork workflow approval set to
-**Require approval for all external contributors**. Review workflow and build changes before approving a run.
-The Mac's job-start hook must independently reject forks before checkout. Verify the installed policy using
-the [runner audit checklist](docs/release-operations.md#mac-mini-audit) before relying on it.
-These controls still depend on careful review of code that can run with the Mac user's permissions.
-
-If the Mac is offline, set the variable to `false` or remove it before starting a new PR run. This does not
-move jobs already in the queue. For a trusted branch, the owner can also choose **Actions → CI → Run workflow
-→ Run Apple jobs on the Mac mini**. Manual runs default to hosted runners.
-
-The Mac checks the workload set in `~/Library/PeerlessRunner/dotnet` against `WORKLOAD_VERSION` and reserves
-the simulator name `peerless-ci` for automatic cleanup.
+CI uses hosted runners for all pull requests, pushes to main and manual runs.
+Keep the repository free of self-hosted runners. A pull request can change its own workflow.
+In **Settings → Actions → General**, require approval for all external contributors and
+review workflow and build changes before approving a run. See the
+[release checks](docs/release-operations.md#hosted-ci) before staging.
 
 ```bash
 dotnet test --project tests/AdamE.Firestore.Peerless.Tests        # decoder, properties, golden frames

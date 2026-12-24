@@ -50,7 +50,10 @@ def protections(read):
 def checks(read=get):
     forks = read("actions/permissions/fork-pr-contributor-approval")
     yield "Fork approvals for all external contributors", forks["approval_policy"] == "all_external_contributors"
-    yield "Mac mini requires owner review without admin bypass", owner_gate(read("environments/peerless-mini"))
+    inventory = read("actions/runners?per_page=1")
+    yield "No repository self-hosted runners", (
+        type(inventory["total_count"]) is int and inventory["total_count"] == 0
+        and inventory["runners"] == [])
     preview = read(ENV)
     yield "Preview requires owner review without admin bypass", owner_gate(preview)
     custom = preview.get("deployment_branch_policy")
@@ -87,7 +90,7 @@ def main():
     except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError, AttributeError):
         print("Cannot verify GitHub settings. Check gh access and the release runbook.", file=sys.stderr)
         return 2
-    print("Manually verify the runner hook, effective rules, NuGet policy and #93 evidence.")
+    print("Manually verify hosted CI history, effective rules, NuGet policy and #93 evidence.")
     return 0 if ok else 1
 
 

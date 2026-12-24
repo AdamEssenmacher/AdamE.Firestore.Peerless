@@ -7,14 +7,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      mac_mini:
-        description: Run Apple jobs on the Mac mini (requires approval)
-        type: boolean
-        default: false
 
 concurrency:
-  group: ci-${{ inputs.mac_mini && 'mini-' || '' }}${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -23,10 +18,8 @@ permissions:
 env:
   DOTNET_NOLOGO: "1"
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
-  # Update the workload pin, both Xcode paths and the mini's private SDK together.
   WORKLOAD_VERSION: "11.0.100.1"
   HOSTED_XCODE: /Applications/Xcode_27.2.app
-  MINI_XCODE: /Applications/Xcode-27.2.0.app
 
 jobs:
   core:
@@ -178,78 +171,20 @@ jobs:
             python3 scripts/test-consumers.py emulator-5554 "$RUNNER_TEMP/consumer/latest"
 
   # Fail explicitly instead of reporting success with both Apple jobs skipped.
-  reject-mini:
-    if: >-
-      inputs.mac_mini && (github.actor != github.repository_owner ||
-      github.triggering_actor != github.repository_owner || github.ref_type != 'branch')
-    runs-on: ubuntu-latest
-    steps:
-      - run: |
-          echo "::error::Only the repository owner can request Mac mini CI on a branch."
-          exit 1
-
-  # One approval covers both Apple jobs. No runner on the Mac is allocated while waiting.
-  approve-mini:
-    if: >-
-      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
-      ((github.event_name == 'workflow_dispatch' && inputs.mac_mini && github.ref_type == 'branch') ||
-       (github.event_name == 'pull_request' && vars.PEERLESS_MINI_PRS == 'true' &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        github.event.pull_request.user.login == github.repository_owner))
-    environment: peerless-mini
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "Approved Apple jobs for $GITHUB_SHA"
-
   ios:
     name: iOS shim, library and benchmark
-    # A skipped gate is the hosted path. A denied or cancelled gate must fail both
-    # required checks. A retry can reuse an earlier approval, so recheck the requester.
-    needs: approve-mini
-    if: &apple-enabled >-
-      ${{ !cancelled() || needs.approve-mini.result == 'cancelled' }}
-    runs-on: &apple-runner >-
-      ${{ needs.approve-mini.result == 'skipped' && !inputs.mac_mini && 'xcode-27' ||
-          needs.approve-mini.result == 'success' && github.triggering_actor == github.repository_owner &&
-          'peerless-mini' || 'ubuntu-latest' }}
-    timeout-minutes: ${{ needs.approve-mini.result == 'success' && 60 || 360 }}
+    runs-on: xcode-27
+    timeout-minutes: 360
     steps:
-      # Linux is only used to report a failed check, before checkout or Apple setup.
-      - &check-mini-access
-        name: Fail if Mac mini approval or owner authorization is missing
-        if: always() && runner.os == 'Linux'
-        run: |
-          echo "::error::Apple tests did not run. Mac mini approval and an owner-triggered run are required."
-          exit 1
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - &mini-toolchain
-        name: Use preinstalled Mac mini toolchain
-        if: runner.environment == 'self-hosted'
-        run: |
-          export DEVELOPER_DIR="$MINI_XCODE/Contents/Developer"
-          export DOTNET_ROOT="$HOME/Library/PeerlessRunner/dotnet"
-          actual="$("$DOTNET_ROOT/dotnet" workload --version)"
-          if [[ "$actual" != "$WORKLOAD_VERSION" ]]; then
-            echo "::error::Expected workload set $WORKLOAD_VERSION, found $actual. Update the mini's private SDK."
-            exit 1
-          fi
-          echo "$DOTNET_ROOT" >> "$GITHUB_PATH"
-          echo "DOTNET_ROOT=$DOTNET_ROOT" >> "$GITHUB_ENV"
-          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
-          xcodebuild -version
-          "$DOTNET_ROOT/dotnet" --version
-          "$DOTNET_ROOT/dotnet" workload list
       - name: Select hosted Xcode
-        if: runner.environment == 'github-hosted'
         run: sudo xcode-select -s "$HOSTED_XCODE" && xcodebuild -version
       - uses: actions/setup-dotnet@v4
-        if: runner.environment == 'github-hosted'
         with:
           global-json-file: global.json
       - name: Install the iOS workload
-        if: runner.environment == 'github-hosted'
         run: dotnet workload install ios --version "$WORKLOAD_VERSION"
       - name: Build and check the iOS public API
         run: dotnet build src/AdamE.Firestore.Peerless.iOS -c Release
@@ -268,18 +203,6 @@ jobs:
           path: ${{ runner.temp }}/consumer/
           if-no-files-found: error
           retention-days: 7
-      # This single-job runner reserves the exact name peerless-ci. A crash can bypass the final cleanup.
-      - name: Remove abandoned CI simulators
-        if: runner.environment == 'self-hosted'
-        run: |
-          xcrun simctl list devices --json | python3 -c '
-          import json, subprocess, sys
-          for devices in json.load(sys.stdin)["devices"].values():
-              for device in devices:
-                  if device["name"] == "peerless-ci":
-                      if device["state"] != "Shutdown":
-                          subprocess.run(["xcrun", "simctl", "shutdown", device["udid"]], check=False)
-                      subprocess.run(["xcrun", "simctl", "delete", device["udid"]], check=True)'
       - name: Boot a simulator
         id: simulator
         run: |
@@ -323,25 +246,18 @@ jobs:
 
   macos-pack:
     name: macOS NuGet dependencies and restore conflicts
-    needs: approve-mini
-    if: *apple-enabled
-    runs-on: *apple-runner
-    timeout-minutes: ${{ needs.approve-mini.result == 'success' && 60 || 360 }}
+    runs-on: xcode-27
+    timeout-minutes: 360
     steps:
-      - *check-mini-access
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - *mini-toolchain
       - name: Select hosted Xcode
-        if: runner.environment == 'github-hosted'
         run: sudo xcode-select -s "$HOSTED_XCODE" && xcodebuild -version
       - uses: actions/setup-dotnet@v4
-        if: runner.environment == 'github-hosted'
         with:
           global-json-file: global.json
       - name: Install the macOS workload
-        if: runner.environment == 'github-hosted'
         run: dotnet workload install macos --version "$WORKLOAD_VERSION"
       - name: Verify macOS NuGet dependencies and restore conflicts
         run: python3 scripts/test-package-dependencies.py macOS

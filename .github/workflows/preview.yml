@@ -5,6 +5,7 @@ on:
       - .github/workflows/preview.yml
       - scripts/preview.py
       - scripts/qualification_record.py
+      - scripts/fetch_candidate.py
       - scripts/test-preview.py
       - scripts/check-preview-source.sh
       - scripts/test-preview-source.sh

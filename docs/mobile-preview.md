@@ -6,7 +6,7 @@ macOS is outside this release. See #91 for workflow evidence and #93 for the rel
 
 Use the [maintainer checklist](release-operations.md) for version selection, release evidence and
 incident response. Run `python3 -B scripts/release_preflight.py` as the repository administrator
-before staging. It reads GitHub settings and makes no changes. It cannot inspect the runner host,
+before staging. It reads GitHub settings and makes no changes. It cannot verify job history,
 verify the publishing account at NuGet.org or authorize a release.
 
 ## Rehearse without publishing
@@ -53,7 +53,19 @@ Runtime testing of the exact staged packages on physical devices and in the real
 ## Record qualification evidence
 
 Use the trusted run summary for VERSION, COMMIT and DIGEST. Copy the numeric RUN and ARTIFACT IDs
-from the GitHub artifact link. Write the record outside the feed in a new directory.
+from the GitHub artifact link. For an owner dispatch on main, use a trusted checkout and the
+authenticated GitHub CLI. Set PARENT to an existing private directory outside the checkout.
+
+```sh
+python3 -B scripts/fetch_candidate.py "$PARENT" "$VERSION" "$COMMIT" "$DIGEST" "$RUN" "$ARTIFACT"
+```
+
+The command checks the first attempt, candidate job success, artifact identity and GitHub
+archive digest. It verifies the supplied manifest digest and all six files before printing a new
+directory containing `feed/` and `qualification.md`. This also works while promotion waits for
+approval. A successful download does not prove staging. Confirm the stage input and tag separately.
+
+For an offline check of an already extracted feed, write the record outside the feed.
 
 ```sh
 python3 -B scripts/qualification_record.py "$FEED" "$VERSION" "$COMMIT" "$DIGEST" "$RUN" "$ARTIFACT" > qualification.md
@@ -90,7 +102,7 @@ block publication. The completed record supports the owner's decision and cannot
 1. Resolve #104 and review workflow changes. Protect main and version tags against unreviewed changes.
 2. Create the GitHub environment **nuget-preview**, restrict deployments to main, require the
    repository owner as reviewer and disable administrative bypass. The owner must be able to
-   review their own dispatch. This environment is separate from peerless-mini.
+   review their own dispatch.
 3. Set environment variable `NUGET_USER` to the publishing user's NuGet.org account.
    Configure a [NuGet trusted publishing policy](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing)
    for this owner, repository, `preview.yml` and environment `nuget-preview`. Confirm ownership
