@@ -1,7 +1,7 @@
 namespace AdamE.Firestore.Peerless.Benchmarks;
 
 /// <summary>Rates are target writes per second. Every case uses a new collection.</summary>
-internal sealed record WorkloadPlan(string Phase, int Size, int Rate, int Seconds, int ReplaceSeconds = 0)
+internal sealed record WorkloadPlan(string Phase, int Size, int Rate, int Seconds, int ReplaceSeconds = 0, bool TrackWriter = false)
 {
     public int Writes => checked(Rate * Seconds);
 
@@ -15,6 +15,20 @@ internal sealed record WorkloadPlan(string Phase, int Size, int Rate, int Second
                 yield return new("text-1", 1, 1, 2);
                 yield return new("blob-1", 10, 1, 2);
                 yield return new("soak-5", 10, 5, 6, 2);
+                break;
+            case "backlog":
+            case "backlog-reverse":
+                WorkloadPlan[] focused = [
+                    new("normal-10", 10, 10, 30, TrackWriter: true),
+                    new("normal-10", 100, 10, 30, TrackWriter: true),
+                    new("normal-10", 500, 10, 30, TrackWriter: true),
+                    new("normal-10", 1000, 10, 30, TrackWriter: true),
+                    new("normal-5", 1000, 5, 30, TrackWriter: true)
+                ];
+                if (profile == "backlog-reverse")
+                    Array.Reverse(focused);
+                foreach (var plan in focused)
+                    yield return plan;
                 break;
             case "matrix":
                 foreach (int size in new[] { 10, 100, 500, 1000 })

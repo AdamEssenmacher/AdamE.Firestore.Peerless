@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Reuse the existing NativeAOT launchers, emulator safeguards and failure retention.
 set -euo pipefail
-usage="usage: run-workload.sh android|ios|iphone <serial-or-udid> smoke|matrix|soak [peerless|peered|both]"
+usage="usage: run-workload.sh android|ios|iphone <serial-or-udid> smoke|matrix|soak|backlog|backlog-reverse [peerless|peered|both]"
 [[ $# == 3 || $# == 4 ]] && [[ -n "$2" ]] || { echo "$usage" >&2; exit 2; }
 platform="$1"
 target="$2"
 export PEERLESS_WORKLOAD="$3"
-case "$PEERLESS_WORKLOAD" in smoke|matrix|soak) ;; *) echo "$usage" >&2; exit 2 ;; esac
+case "$PEERLESS_WORKLOAD" in smoke|matrix|soak|backlog|backlog-reverse) ;; *) echo "$usage" >&2; exit 2 ;; esac
 case "$platform" in
   android) runner=run-android-benchmark.sh; direct=peerless-direct; args=(--es workload "$3") ;;
   ios) runner=run-ios-benchmark.sh; direct=peerless; args=(-workload "$3") ;;
