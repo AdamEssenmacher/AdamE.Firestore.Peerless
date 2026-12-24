@@ -161,3 +161,16 @@ client, contention and earlier callback work can all influence the measurement.
 Compare the two parts per version before computing percentiles. Subtracting aggregate
 percentiles would combine different events. The older reports have no submission
 timestamps and cannot make this distinction.
+
+[Paired Pixel measurements](../results/mobile-workloads/20261224-dispatch/README.md)
+compare the timing budget across all six cases. The five-document page and the 10-
+and 100-document collections stayed within that budget on this hardware. Start small
+and measure rendering alongside listener delivery.
+
+**Match diagnostic builds to the package source.** The Android benchmark uses
+internal managed and JNI methods, including `listenScheduled` and `dispatchStartNanos`.
+Use a candidate built from the same source as the harness. The earlier
+`0.1.0-preview.12` package lacks these methods. To replay its repeat-cycle evidence,
+use the harness from [#139](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/pull/139)
+before this instrumentation. Rebuild the candidate for the combined source before
+qualifying the new diagnostics. Normal public application APIs do not require these probes.
