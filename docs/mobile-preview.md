@@ -75,7 +75,7 @@ to exercise verified package bytes on a dedicated iPhone or iPad.
 
 Record model, OS, runtime,
 workloads and Firebase versions. Restore the exact packages into empty caches, compare the restored
-archives with the manifest and record the Release NativeAOT build settings. Exercise the
+archives with the manifest and record the Release NativeAOT consumer build settings. Exercise the
 [listener scenarios](listener-stress.md) and [workloads](mobile-workloads.md). For #87 use the
 same packages in a real app on both platforms. Check final state against server data and rehearse
 switching back to ordinary listeners or a known-good version. A source benchmark can inform query
@@ -83,8 +83,10 @@ limits but cannot establish that the packaged application passed.
 
 For a repeatable real-app exercise, use an isolated install and synthetic accounts
 on a test backend. Preserve app signing and deployment safeguards. Record the
-actual runtime mode separately on each platform. A ReadyToRun result leaves
-NativeAOT startup unverified.
+actual runtime mode separately on each platform. For #87 use Release ReadyToRun
+on Android and Release NativeAOT on iOS, matching the pilot’s deployment modes.
+For #88 demonstrate Release NativeAOT independently through the physical package
+consumers on Android and Apple devices. Use the same staged bytes for both gates.
 
 1. Cold-start the Release app and sign into account A. Open a live list and
    compare expected IDs and values with a server read. Navigate away and back.
