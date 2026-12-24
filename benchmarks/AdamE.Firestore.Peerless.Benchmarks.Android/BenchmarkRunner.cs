@@ -188,6 +188,8 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
                 if (!options.Verify || options.Lifecycle || options.StressCycles != 0 ||
                     !Guid.TryParseExact(options.LaunchId, "N", out _))
                     throw new ArgumentException("Workloads require a verified, dedicated runner launch.");
+                if (options.Mode != ListenMode.Peered && profile is "backlog" or "backlog-reverse")
+                    writer.Note("dispatch", "android-main");
                 await RunWorkload(profile, writer).ConfigureAwait(false);
             }
             else

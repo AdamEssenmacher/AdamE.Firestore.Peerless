@@ -22,10 +22,10 @@ def check_android(root, payload, assembly, scratch):
     with ZipFile(BytesIO(payload)) as aar:
         jar = scratch / "classes.jar"
         jar.write_bytes(aar.read("classes.jar"))
-    for cls, count in [("PeerlessListeners", 2), ("FrameSink", 4)]:
+    for cls, count in [("PeerlessListeners", 4), ("FrameSink", 4)]:
         name = f"com.adame.firestore.peerless.{cls}"
         listing = subprocess.check_output(["javap", "-classpath", jar, "-s", name], text=True)
-        methods = re.findall(r" (listen|on\w+)\([^\n]*\);\s+descriptor: (\S+)", listing)
+        methods = re.findall(r" (listen|listenScheduled|dispatchStartNanos|on\w+)\([^\n]*\);\s+descriptor: (\S+)", listing)
         require(len(methods) == count, f"unexpected Java interface for {name}: {methods}")
         for method, descriptor in methods:
             # The managed [Register] attributes carry the corresponding JNI signatures.

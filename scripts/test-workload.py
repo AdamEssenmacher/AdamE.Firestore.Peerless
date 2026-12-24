@@ -199,6 +199,29 @@ class Workloads(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "response series"):
             report.summarize(self.out, "backlog", "peerless")
 
+    def test_dispatch_uses_observed_versions_and_allows_early_submission(self):
+        rows = [dict(seq="2", write_to_done_ms="10", wall_us="2000", dispatch_us="7000"),
+                dict(seq="4", write_to_done_ms="16", wall_us="3000", dispatch_us="1000")]
+        self.assertEqual(([-1, 9], [7, 1]), report.dispatch_intervals(rows, [2, 30, 3]))
+        for invalid in ("-1", "nan", "inf", "9000", ""):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                report.dispatch_intervals([dict(rows[0], dispatch_us=invalid)], [2])
+
+    def test_dispatch_requires_complete_and_consistent_trace(self):
+        cases = {("page-10", 5): (1, 1, 0)}
+        run = {"restMs": ["page-10,5,2"], "dispatch": ["android-main"]}
+        row = dict(seq="2", kind="update", write_to_done_ms="10", wall_us="2000", dispatch_us="7000",
+                   java_encode_us="1500", java_to_dotnet_us="1750", dotnet_us="250")
+        rows = {("page-10", 5): [row]}
+        lines = report.stages(cases, run, rows, "peerless-direct")
+        self.assertIn("| page-10 | 5 | -1.00 / -1.00 / -1.00 | 7.00 / 7.00 / 7.00 | 7.00 |", lines)
+        for marker in ([], ["unknown"], ["android-main", "android-main"]):
+            with self.assertRaisesRegex(ValueError, "dispatch"):
+                report.stages(cases, dict(run, dispatch=marker), rows, "peerless-direct")
+        del row["dispatch_us"]
+        with self.assertRaisesRegex(ValueError, "dispatch"):
+            report.stages(cases, run, rows, "peerless-direct")
+
     def test_android_conversion_breakdown_keeps_encode_out_of_bridge(self):
         rows = {("normal-10", 10): [
             dict(seq="2", kind="update", write_to_done_ms="12", wall_us="5000",

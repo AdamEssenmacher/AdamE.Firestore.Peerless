@@ -167,6 +167,24 @@ def partial(directory, profile, mode):
     return "\n".join(lines) + "\n"
 
 
+def dispatch_intervals(rows, responses):
+    """Split write-to-entry per observed version, before computing any percentiles."""
+    submitted, dispatch = [], []
+    for row in rows:
+        wait = nonnegative(row["dispatch_us"]) / 1000
+        before = latency_ms(row) - nonnegative(row["wall_us"]) / 1000 - wait
+        # Latency is rounded to .001 ms, the other two inputs to .001 us.
+        require(before >= -.001, "dispatch exceeds write-to-entry interval")
+        submitted.append(before - responses[int(row["seq"]) - 2])
+        dispatch.append(wait)
+    return submitted, dispatch
+
+
+def signed_percentiles(values):
+    ordered = sorted(values)
+    return " / ".join(f"{ordered[math.ceil(len(ordered) * p) - 1]:.2f}" for p in (.50, .95, .99))
+
+
 def stages(cases, run, samples, mode):
     rest = {}
     for line in run["restMs"]:
@@ -187,10 +205,27 @@ def stages(cases, run, samples, mode):
         rows = [row for row in samples[key] if row["kind"] == "update"]
         wall = [nonnegative(r["wall_us"]) / 1000 for r in rows]
         before = [latency_ms(r) - duration for r, duration in zip(rows, wall)]
-        gap = sorted(ms - rest[key][int(r["seq"]) - 2] for ms, r in zip(before, rows))
-        signed = " / ".join(f"{gap[math.ceil(len(gap) * p) - 1]:.2f}" for p in (.50, .95, .99))
+        signed = signed_percentiles(ms - rest[key][int(r["seq"]) - 2] for ms, r in zip(before, rows))
         lines.append(f"| {key[0]} | {key[1]} | {percentiles(rest[key])} | "
                      f"{percentiles(before)} | {signed} | {percentiles(wall)} |")
+    marker = run.get("dispatch", [])
+    require(not marker or (marker == ["android-main"] and mode == "peerless-direct"),
+            "invalid dispatch marker")
+    if mode == "peerless-direct":
+        require(all(("dispatch_us" in row) == bool(marker)
+                    for key in cases for row in samples[key]), "dispatch marker and CSV disagree")
+    if marker:
+        lines.extend(["", "## Android main executor", "",
+                      "Nearest-rank p50 / p95 / p99 milliseconds. REST and snapshot delivery race. "
+                      "Submission is the SDK call to the executor. Dispatch includes scheduling through "
+                      "Java listener entry and any SDK work inside that runnable before entry.", "",
+                      "| Case | Docs | Response to submission | Dispatch | Max dispatch ms |",
+                      "|---|---:|---|---|---:|"])
+        for key in cases:
+            updates = [row for row in samples[key] if row["kind"] == "update"]
+            submitted, dispatch = dispatch_intervals(updates, rest[key])
+            lines.append(f"| {key[0]} | {key[1]} | {signed_percentiles(submitted)} | "
+                         f"{percentiles(dispatch)} | {max(dispatch):.2f} |")
     if mode == "peerless-direct":
         lines.extend(["", "Android stage totals in seconds for observed updates. The bridge interval covers "
                       "everything between encoding and managed entry, including the copy and JNI boundary.", "",
