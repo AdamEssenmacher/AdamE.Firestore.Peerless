@@ -442,7 +442,13 @@ cat > "$bin/xcrun" <<'EOF'
 if [ -n "${FAKE_STATE:-}" ]; then echo "xcrun $*" >> "$FAKE_STATE/calls"; fi
 case "$*" in
   "simctl get_app_container "*) echo "$FAKE_CONTAINER" ;;
-  "simctl getenv "*SIMULATOR_MODEL_IDENTIFIER) echo iPhone18,3 ;;
+  "simctl getenv "*SIMULATOR_MODEL_IDENTIFIER)
+    case "$FAULT" in
+      lookup) echo iPhone18,3; exit 1 ;;
+      unknown) echo Unknown ;;
+      blank) exit 0 ;;
+      *) echo iPhone18,3 ;;
+    esac ;;
   "simctl getenv "*SIMULATOR_RUNTIME_VERSION) echo 27.2 ;;
   "devicectl device info details "*) printf '%s\n' 'Name: private-name' 'UDID: private-id' 'Marketing Name: iPhone 17' "Product Type: ${FAKE_PRODUCT:-iPhone18,3}" 'OS Version: 27.2' ;;
   "devicectl device info files "*)
@@ -495,6 +501,21 @@ for fault in list empty; do
   ios_failure device "$fault"
   contains "device $fault failure" "outcome: cleanup-failed" "$host"
   contains "device $fault reason" "Could not $fault" "$log"
+done
+
+# A failed lookup (even with plausible stdout) must never bypass the tablet idiom check.
+for fault in lookup unknown blank; do
+  state="$work/simulator-$fault"
+  mkdir "$state"
+  status=0
+  env PATH="$bin:$PATH" FAKE_STATE="$state" FAULT="$fault" FAKE_CONTAINER="$state/container" \
+    RESULTS_DIR="$state/results" "$root/scripts/run-ios-benchmark.sh" private-id peerless \
+    > "$state/log" 2>&1 || status=$?
+  expect "$fault model rejected" 1 "$status"
+  contains "$fault model diagnostic" "Could not determine simulator family" "$(cat "$state/log")"
+  lacks "$fault avoids install" "simctl install" "$(cat "$state/calls")"
+  lacks "$fault avoids database reset" "-X DELETE" "$(cat "$state/calls")"
+  [ ! -d "$state/results" ] || fail "$fault model generated benchmark results"
 done
 
 # Selecting a tablet must not install or clear data on a phone (or the reverse).

@@ -104,6 +104,12 @@ class ConsumerTests(unittest.TestCase):
                 uninstall.assert_called_once_with(["xcrun", "devicectl", "device", "uninstall", "app",
                                                    "--device", "tablet", name])
 
+    def test_consumer_rejects_unknown_model_before_install(self):
+        for model in ("", "unknown", "iPhone"):
+            with patch.object(consumer, "run", return_value=model) as run, self.assertRaisesRegex(RuntimeError, "simulator family"):
+                consumer.ios("udid", Path(), "token", Path())
+            self.assertEqual(run.call_count, 1)
+
     def test_ipad_consumer_requires_native_presentation(self):
         for idiom in ("Pad", "Phone", ""):
             with self.subTest(idiom=idiom), patch.object(consumer, "run") as run:
@@ -153,6 +159,8 @@ elif 'uninstall' in sys.argv:
     time.sleep(60)
 elif 'launch' in sys.argv or ('install' in sys.argv and 'simctl' not in sys.argv):
     block('device')
+elif 'SIMULATOR_MODEL_IDENTIFIER' in sys.argv:
+    print('iPhone18,3')
 elif 'getprop' in sys.argv:
     print('arm64-v8a')
 """)

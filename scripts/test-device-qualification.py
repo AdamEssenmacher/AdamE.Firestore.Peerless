@@ -125,6 +125,23 @@ class PhysicalQualification(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     report(root)
 
+    def test_tablet_replay_matches_complete_os_version_with_optional_build(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root, "ipad")
+            for path in root.rglob("*"):
+                if path.is_file():
+                    path.write_text(path.read_text().replace("27.2.1", "27.2"))
+            host = next(root.glob("lifecycle/*/host.txt"))
+            original = host.read_text()
+            for version in ("27.2", "27.2 (24B8117)"):
+                host.write_text(original.replace("27.2", version))
+                self.assertEqual(report(root)["os_api"], "27.2")
+            for version in ("27.2.1", "27.20", "27.2.1 (24B8117)", "27.2 extra"):
+                with self.subTest(version=version), self.assertRaises(AssertionError):
+                    host.write_text(original.replace("27.2", version))
+                    report(root)
+
     def test_run_requires_explicit_consent_before_any_device_call(self):
         args = SimpleNamespace(target="selected", confirm_test_device=False)
         with patch.object(runner, "preflight") as preflight, self.assertRaises(AssertionError):

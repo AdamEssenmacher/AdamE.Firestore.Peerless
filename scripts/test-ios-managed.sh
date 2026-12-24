@@ -73,9 +73,13 @@ simctl() {
 }
 
 simctl bootstatus "$udid" -b >/dev/null
+if ! model="$(simctl getenv "$udid" SIMULATOR_MODEL_IDENTIFIER)" ||
+    [[ ! "$model" =~ ^(iPhone|iPad)[0-9]+,[0-9]+$ ]]; then
+  echo "Could not determine simulator family. Expected an iPhone or iPad model identifier." >&2
+  exit 1
+fi
 xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
 simctl install "$udid" "$app"
-model="$(xcrun simctl getenv "$udid" SIMULATOR_MODEL_IDENTIFIER)"
 
 summary() { grep -aoE 'MANAGED_TESTS passed=[0-9]+ failed=[0-9]+' "$log" | tail -n 1 || true; }
 launch_tests() {

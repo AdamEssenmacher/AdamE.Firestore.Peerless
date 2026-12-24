@@ -119,7 +119,10 @@ python3 -B scripts/qualify_apple_consumer.py ipad "$FEED" "$VERSION" "$COMMIT" "
   --target "$UDID" --confirm-test-device
 ```
 
-Grant Local Network access if prompted. The runner uses a unique application
+Allow Local Network access when prompted on each fresh install. The first
+idempotent write retries transport failures for up to 20 seconds within the
+60-second smoke budget. HTTP errors and subsequent writes fail immediately.
+The runner uses a unique application
 identifier and attempts to uninstall that app on exit. Check the device manually
 after a hard interruption. Use `iphone` for a phone or `--dependencies latest` for
 the newer binding. Preserve the final JSON summary alongside the release evidence.

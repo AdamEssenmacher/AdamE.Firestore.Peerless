@@ -185,7 +185,9 @@ def validate_phases(folder, meta, phases):
             else:
                 systems = ("iOS", "iPadOS") if platform == "ipad" else ("iOS",)
                 require(device in {f"{APPLE[platform]} {system} {version} Arm64 simulator=False model=device"
-                                   for system in systems} and f"({model}), iOS {version}" in one(host, "device"),
+                                   for system in systems} and
+                        re.fullmatch(r".+ " + re.escape(f"({model}), iOS {version}") + r"(?: \([A-Za-z0-9]+\))?",
+                                     one(host, "device")),
                         "Apple hardware mismatch.")
                 # Archived iPhone runs predate the idiom marker. Always require it for tablets.
                 if platform == "ipad" or any(line.startswith("idiom:") for line in lines):

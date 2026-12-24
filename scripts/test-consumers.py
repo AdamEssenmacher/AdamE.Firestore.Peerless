@@ -81,6 +81,8 @@ def android(device, artifacts, token):
 def ios(device, artifacts, token, work):
     ctl = ["xcrun", "simctl"]
     model = run([*ctl, "getenv", device, "SIMULATOR_MODEL_IDENTIFIER"]).strip()
+    if not re.fullmatch(r"(?:iPhone|iPad)[0-9]+,[0-9]+", model):
+        raise RuntimeError("Could not determine simulator family")
     run(["ditto", "-x", "-k", artifacts / "iossimulator-arm64.zip", work])
     try:
         run([*ctl, "install", device, work / "Consumer.app"])
