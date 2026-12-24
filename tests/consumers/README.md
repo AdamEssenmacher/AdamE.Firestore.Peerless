@@ -93,6 +93,39 @@ compile and runtime package versions even when NU1608 stays a warning. Keep thes
 assets enabled. This check covers NuGet packages and cannot detect manually
 substituted native libraries. The Apple shim still checks the linked SDK at runtime.
 
+### USB Android check
+
+Use the version, full commit and manifest digest from the trusted run. Point
+FEED at the six original packages and their manifest. Install the Android SDK
+command-line tools and platform tools. With ANDROID_HOME set, run the build-only
+check first. It needs no device.
+
+```sh
+export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+python3 -B scripts/qualify_android_consumer.py "$FEED" "$VERSION" "$COMMIT" "$DIGEST"
+```
+
+For the physical smoke test, connect only the dedicated unlocked arm64 phone
+over USB and authorize debugging. Set SERIAL to its exact adb serial. Keep
+TCP 8383 free on both ends. Leave other reverse mappings alone. Run in a
+private workspace and use only synthetic data.
+
+```sh
+python3 -B scripts/qualify_android_consumer.py "$FEED" "$VERSION" "$COMMIT" "$DIGEST" \
+  --target "$SERIAL" --confirm-test-device
+```
+
+Each invocation builds a signed Release NativeAOT APK with a fresh application
+ID and checks the restored packages and APK ID. Only the USB build uses device
+loopback through adb reverse. Ordinary emulator builds still use 10.0.2.2.
+The runner rechecks the USB target before installing, refuses existing mappings
+and only accepts a fresh result token from this run. It attempts to remove the
+temporary app and mapping on exit. After an interruption or disconnect, inspect
+the device and mappings manually. Keep raw logs private. Record the final JSON,
+runtime and selected Firebase version with the candidate evidence. Add
+`--dependencies latest` to test the newer pin. Confirm the run was staged before
+using this evidence for release.
+
 ### Signed iPhone and iPad check
 
 Use a Mac with local Apple development signing credentials and a wildcard profile

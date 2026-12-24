@@ -24,9 +24,11 @@ BINDINGS = {
 }
 
 
-def build(platform, out, work, emulator, dependencies, candidate=None, *, signed_bundle=None):
+def build(platform, out, work, emulator, dependencies, candidate=None, *, signed_bundle=None, usb_bundle=None):
     if signed_bundle and (platform != "iOS" or not candidate):
         raise ValueError("Signed Apple checks require a verified candidate feed")
+    if usb_bundle and (platform != "Android" or not candidate or emulator != "arm64"):
+        raise ValueError("USB checks require an Android arm64 candidate build")
     binding, minimum, latest = BINDINGS[platform]
     expected = {binding: latest if dependencies == "latest" else minimum}
     if platform == "Android":
@@ -87,6 +89,8 @@ def build(platform, out, work, emulator, dependencies, candidate=None, *, signed
                 f"-p:PeerlessVersion={version}", "-p:NuGetAudit=false"]
         if dependencies == "latest":
             args.append(f"-p:ConsumerFirestoreVersion={latest}")
+        if usb_bundle:
+            args.extend([f"-p:ApplicationId={usb_bundle}", "-p:PeerlessUsbConsumer=true"])
         if rid == "ios-arm64":
             args.extend(["-p:BuildIpa=false", "-p:ArchiveOnBuild=false"])
             if signed_bundle:

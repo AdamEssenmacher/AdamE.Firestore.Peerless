@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import patch
 
 import qualify_apple_consumer as apple
+import qualify_android_consumer as android
 
 spec = importlib.util.spec_from_file_location("consumer", Path(__file__).with_name("test-consumers.py"))
 consumer = importlib.util.module_from_spec(spec)
@@ -21,6 +22,98 @@ spec.loader.exec_module(consumer)
 
 
 class ConsumerTests(unittest.TestCase):
+    def test_usb_requires_explicit_consent_and_verified_manifest(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(android, "hardware") as hardware:
+            args = SimpleNamespace(target="phone", confirm_test_device=False, feed=Path(folder),
+                                   version="0.1.0-preview.1", commit="a"*40, digest="0"*64)
+            with self.assertRaises(AssertionError):
+                android.qualify(args, Path(folder))
+            args.confirm_test_device = True
+            with self.assertRaisesRegex(ValueError, "Missing or unexpected"):
+                android.qualify(args, Path(folder))
+            args.target = None
+            with self.assertRaises(AssertionError):
+                android.qualify(args, Path(folder))
+            hardware.assert_not_called()
+
+    def test_usb_validates_target_packages_and_unique_apk_before_launch(self):
+        for fault in ("restore", "package", "change", "build-only", "ok"):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as folder, \
+                    patch.object(android.preview, "verify") as verify, patch.object(android.builder, "build") as build, \
+                    patch.object(android, "hardware") as hardware, patch.object(android, "launch") as launch, \
+                    patch.object(android.secrets, "token_hex", return_value="id"), \
+                    patch.object(android.consumer, "run") as run, patch.object(android.consumer, "smoke") as smoke:
+                work = Path(folder)
+                artifacts = work / "artifacts"
+                artifacts.mkdir()
+                (artifacts / "android-arm64.apk").write_bytes(b"apk")
+                deploy = fault != "build-only"
+                args = SimpleNamespace(target="phone" if deploy else None, confirm_test_device=deploy,
+                                       feed=work, version="v", commit="c", digest="d", dependencies="minimum")
+                device = ("phone", "Pixel", "37")
+                hardware.side_effect = [device, () if fault == "change" else device]
+                hashes = {}
+                for suffix in ("", ".Android"):
+                    package = artifacts / f"{android.builder.CORE}{suffix}.v.nupkg"
+                    package.write_bytes(b"package")
+                    hashes[package.name] = android.preview.sha(package)
+                if fault == "restore":
+                    package.write_bytes(b"different")
+                verify.return_value = {"sha256": hashes}
+                name = android.consumer.BUNDLE + ".probeid"
+                run.return_value = "other" if fault == "package" else name
+                smoke.side_effect = lambda *a, **kw: kw["physical_launch"]("run")
+                if fault in ("ok", "build-only"):
+                    android.qualify(args, work)
+                    self.assertEqual(build.call_args.kwargs["usb_bundle"], name)
+                    self.assertEqual(verify.call_count, 2)
+                else:
+                    with self.assertRaises(AssertionError):
+                        android.qualify(args, work)
+                if not deploy:
+                    hardware.assert_not_called()
+                    smoke.assert_not_called()
+                self.assertEqual(launch.call_count, int(fault == "ok"))
+
+    def test_usb_preserves_existing_resources_and_cleans_up_on_failure(self):
+        bundle = "example.probe"
+        port = f"tcp:{android.consumer.PORT}"
+        for fault in ("collision", "reserved", "install", "component", "changed", "cancel", "ok"):
+            with self.subTest(fault=fault), patch.object(android.consumer, "run") as run:
+                calls = []
+                def adb(command, **kwargs):
+                    self.assertEqual(command[:3], ["adb", "-s", "phone"])
+                    calls.append(command[3:])
+                    if "packages" in command:
+                        return "package:" + bundle if fault == "collision" else ""
+                    if "--no-rebind" in command and fault == "reserved":
+                        raise subprocess.CalledProcessError(1, command)
+                    if "install" in command and fault == "install":
+                        raise RuntimeError("install")
+                    if "resolve-activity" in command:
+                        return ("other" if fault == "component" else bundle) + "/.Main"
+                    if "logcat" in command:
+                        if fault == "cancel":
+                            raise SystemExit(130)
+                        return "CONSUMER token PASS"
+                    if "--list" in command:
+                        return f"usb {port} " + ("tcp:1234" if fault == "changed" else port)
+                    return ""
+                run.side_effect = adb
+                if fault == "ok":
+                    self.assertEqual(android.launch("phone", bundle, Path("file.apk"), "token"), "CONSUMER token PASS")
+                else:
+                    with self.assertRaises((AssertionError, RuntimeError, subprocess.CalledProcessError, SystemExit)):
+                        android.launch("phone", bundle, Path("file.apk"), "token")
+                acquired = fault not in ("collision", "reserved")
+                self.assertEqual(["uninstall", bundle] in calls, acquired)
+                self.assertEqual(["reverse", "--remove", port] in calls, acquired and fault != "changed")
+                if acquired:
+                    self.assertIn(["reverse", "--no-rebind", port, port], calls)
+                if fault == "component":
+                    self.assertFalse(any("start" in call for call in calls))
+
+
     def test_signed_consumer_requires_explicit_install_consent_and_approved_bytes(self):
         for target, consent in (("tablet", False), (None, True)):
             with patch.object(apple, "hardware") as hardware, self.assertRaises(AssertionError):

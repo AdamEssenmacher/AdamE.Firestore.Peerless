@@ -62,20 +62,27 @@ def android(device, artifacts, token):
     rid = {"arm64-v8a": "android-arm64", "x86_64": "android-x64"}[abi]
     try:
         run([*adb, "install", "-r", artifacts / f"{rid}.apk"])
-        activity = run([*adb, "shell", "cmd", "package", "resolve-activity", "--brief", BUNDLE])
-        run([*adb, "shell", "am", "start", "-S", "-n", activity.splitlines()[-1], "--es", "run", token])
-        deadline = time.monotonic() + 90
-        while time.monotonic() < deadline:
-            compat.check_cancelled()
-            output = run([*adb, "logcat", "-d", "-v", "raw", "-s", "PeerlessConsumer:I"])
-            if token in output:
-                return output
-            for _ in range(10):
-                compat.check_cancelled()
-                time.sleep(0.1)
-        raise TimeoutError("No Android consumer result")
+        return launch_android(adb, BUNDLE, token)
     finally:
         uninstall([*adb, "uninstall", BUNDLE])
+
+
+def launch_android(adb, bundle, token):
+    activity = run([*adb, "shell", "cmd", "package", "resolve-activity", "--brief", bundle])
+    component = activity.strip().splitlines()[-1]
+    if not re.fullmatch(re.escape(bundle) + r"/[A-Za-z0-9_.]+", component):
+        raise RuntimeError("Expected the consumer launcher in the installed package")
+    run([*adb, "shell", "am", "start", "-S", "-n", component, "--es", "run", token])
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        compat.check_cancelled()
+        output = run([*adb, "logcat", "-d", "-v", "raw", "-s", "PeerlessConsumer:I"])
+        if token in output:
+            return output
+        for _ in range(10):
+            compat.check_cancelled()
+            time.sleep(0.1)
+    raise TimeoutError("No Android consumer result")
 
 
 def ios(device, artifacts, token, work):

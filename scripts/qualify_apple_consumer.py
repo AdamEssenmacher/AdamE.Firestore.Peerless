@@ -1,6 +1,5 @@
 """Build a private, signed package consumer and optionally run it on one dedicated Apple device."""
 import argparse
-import importlib.util
 import ipaddress
 import json
 import os
@@ -11,18 +10,8 @@ import signal
 import tempfile
 
 import preview
+from physical_consumer import builder, consumer, verify_restore
 from qualify_listeners import APPLE, hardware, output, require
-
-
-def load(name):
-    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + ".py"))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-builder = load("build-consumers")
-consumer = load("test-consumers")
 
 
 def lan_address():
@@ -59,10 +48,7 @@ def qualify(args, work):
     bundle = consumer.BUNDLE + ".probe" + secrets.token_hex(12)
     artifacts = work / "artifacts"
     builder.build("iOS", artifacts, work, "arm64", args.dependencies, candidate, signed_bundle=bundle)
-    manifest = preview.verify(candidate, args.version, args.commit, args.digest)
-    for name in (builder.CORE, builder.CORE + ".iOS"):
-        file = f"{name}.{args.version}.nupkg"
-        require(preview.sha(artifacts / file) == manifest["sha256"][file], "Consumer package hash mismatch")
+    verify_restore(args, artifacts, "iOS")
     app = work / "Consumer.app"
     consumer.run(["ditto", "-x", "-k", artifacts / "ios-arm64.zip", work])
     info = plistlib.loads((app / "Info.plist").read_bytes())

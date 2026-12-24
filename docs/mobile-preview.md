@@ -69,7 +69,8 @@ State the single-device limit on Android. The older iPad is optional. Record the
 version, deployment and app presentation mode. Use the dedicated [tablet selector](listener-stress.md)
 and retain the physical model and native `Pad` presentation from both phases. Verify the package
 consumer and lifecycle results independently. An iPad simulator rehearsal cannot qualify the tablet row.
-Use the [signed Apple consumer](../tests/consumers/README.md#signed-iphone-and-ipad-check)
+Use the [USB Android consumer](../tests/consumers/README.md#usb-android-check) on the Pixel and
+the [signed Apple consumer](../tests/consumers/README.md#signed-iphone-and-ipad-check)
 to exercise verified package bytes on a dedicated iPhone or iPad.
 
 Record model, OS, runtime,
@@ -79,6 +80,22 @@ archives with the manifest and record the Release NativeAOT build settings. Exer
 same packages in a real app on both platforms. Check final state against server data and rehearse
 switching back to ordinary listeners or a known-good version. A source benchmark can inform query
 limits but cannot establish that the packaged application passed.
+
+For a repeatable real-app exercise, use an isolated install and synthetic accounts
+on a test backend. Preserve app signing and deployment safeguards. Record the
+actual runtime mode separately on each platform. A ReadyToRun result leaves
+NativeAOT startup unverified.
+
+1. Cold-start the Release app and sign into account A. Open a live list and
+   compare expected IDs and values with a server read. Navigate away and back.
+2. Take the client offline. Issue an edit, check pending state, background and
+   resume the app, then reconnect. Confirm the server value and cleared pending
+   state before switching accounts.
+3. Sign out and sign into account B. Change A’s records from the fixture and
+   confirm that no stale A data or events reach B. Verify a fresh B update.
+4. Restore the fallback listener or known-good package on the same fixture.
+   Compare final state, startup, subscription count and cleanup with the candidate.
+   Keep interrupted steps pending and preserve failure evidence privately.
 
 Replace each pending cell with a result and link sanitized traces for the row. Include failures,
 test duration, environment limitations and follow-up issues. Record a skipped test as unverified.
