@@ -28,6 +28,9 @@ internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, 
         ? throw new ArgumentException("failRace requires traceRace and verification enabled.")
         : FailRace;
 
+    // Options are created on the scene's main thread, before the background runner starts.
+    public string Idiom { get; } = UIDevice.CurrentDevice.UserInterfaceIdiom.ToString();
+
     public string ModeName => Mode == ListenMode.Peered ? "peered" : "peerless";
 
     public static BenchmarkOptions FromLaunchArguments()
@@ -129,6 +132,7 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
             writer.Note("microsoftIos", typeof(NSObject).Assembly.GetName().Version?.ToString() ?? "unknown");
             writer.Note("firebase", App.FirebaseVersion);
             writer.Note("shimCompiledAgainstFirebase", PeerlessListener.CompiledFirebaseVersion);
+            writer.Note("idiom", options.Idiom);
             writer.Note("device", $"{UIDevice.CurrentDevice.Model} {UIDevice.CurrentDevice.SystemName} "
                 + $"{UIDevice.CurrentDevice.SystemVersion} {RuntimeInformation.ProcessArchitecture} "
                 + $"simulator={ObjCRuntime.Runtime.Arch == ObjCRuntime.Arch.SIMULATOR} "

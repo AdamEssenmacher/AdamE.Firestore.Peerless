@@ -15,6 +15,7 @@ public sealed class AppDelegate : UIApplicationDelegate
 {
     public override bool FinishedLaunching(UIApplication application, NSDictionary? launchOptions)
     {
+        Console.WriteLine($"PEERLESS_IDIOM {UIDevice.CurrentDevice.UserInterfaceIdiom}");
         _ = Task.Run(async () =>
         {
             int failed;

@@ -439,11 +439,12 @@ expect "explicit injection" "-p:PeerlessDiagnostics=true" "${benchmark_args[0]}"
 # Both iOS launch tools fail silently. Their callers must already have recorded the target.
 cat > "$bin/xcrun" <<'EOF'
 #!/usr/bin/env bash
+if [ -n "${FAKE_STATE:-}" ]; then echo "xcrun $*" >> "$FAKE_STATE/calls"; fi
 case "$*" in
   "simctl get_app_container "*) echo "$FAKE_CONTAINER" ;;
   "simctl getenv "*SIMULATOR_MODEL_IDENTIFIER) echo iPhone18,3 ;;
   "simctl getenv "*SIMULATOR_RUNTIME_VERSION) echo 27.2 ;;
-  "devicectl device info details "*) printf '%s\n' 'Name: private-name' 'UDID: private-id' 'Marketing Name: iPhone 17' 'Product Type: iPhone18,3' 'OS Version: 27.2' ;;
+  "devicectl device info details "*) printf '%s\n' 'Name: private-name' 'UDID: private-id' 'Marketing Name: iPhone 17' "Product Type: ${FAKE_PRODUCT:-iPhone18,3}" 'OS Version: 27.2' ;;
   "devicectl device info files "*)
     if [ "$FAULT" = list ]; then exit 1; fi
     if [ "$FAULT" = empty ]; then echo peerless/peerless-console.txt; fi ;;
@@ -494,6 +495,27 @@ for fault in list empty; do
   ios_failure device "$fault"
   contains "device $fault failure" "outcome: cleanup-failed" "$host"
   contains "device $fault reason" "Could not $fault" "$log"
+done
+
+# Selecting a tablet must not install or clear data on a phone (or the reverse).
+for family in ipad iphone; do
+  state="$work/wrong-$family"
+  mkdir "$state"
+  product=iPhone18,3
+  if [ "$family" = iphone ]; then product=iPad16,1; fi
+  for script in run-listener-lifecycle.sh run-listener-stress.sh run-workload.sh; do
+    args=("$family" private-id)
+    if [ "$script" = run-workload.sh ]; then args+=(smoke); fi
+    : > "$state/calls"
+    status=0
+    env PATH="$bin:$PATH" FAKE_STATE="$state" FAKE_PRODUCT="$product" RESULTS_DIR="$state/results" \
+      PEERLESS_REQUIRE_SUSPENSION=0 LAN_HOST=127.0.0.1 CODESIGN_KEY=fake CODESIGN_PROVISION=fake \
+      "$root/scripts/$script" "${args[@]}" > "$state/log" 2>&1 || status=$?
+    expect "$script mismatched $family status" 1 "$status"
+    contains "$script mismatched $family" "selected Apple family ($family)" "$(cat "$state/log")"
+    lacks "$script avoids install" "device install" "$(cat "$state/calls")"
+    lacks "$script avoids database reset" "-X DELETE" "$(cat "$state/calls")"
+  done
 done
 
 # --- the Python summarizers and comparisons still run (and find scripts/settle_points.py under python3 -I) ---------

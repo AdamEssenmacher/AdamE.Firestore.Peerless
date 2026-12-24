@@ -43,7 +43,9 @@ internal static class Smoke
         db.UseEmulator(host, Port);
         var denied = db.Collection("denied").Document("one");
 #else
-        const string host = "127.0.0.1";
+        string host = ObjCRuntime.Runtime.Arch == ObjCRuntime.Arch.SIMULATOR
+            ? "127.0.0.1"
+            : Environment.GetEnvironmentVariable("CONSUMER_HOST") ?? throw new InvalidOperationException("Missing emulator host");
         App.Configure(new Options("1:000000000000:ios:0000000000000000", "000000000000")
         {
             ApiKey = "demo-key-not-used-by-the-emulator", ProjectId = Project

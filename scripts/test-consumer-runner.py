@@ -2,13 +2,18 @@
 import importlib.util
 import os
 from pathlib import Path
+import plistlib
 import signal
+from types import SimpleNamespace
 import socket
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
+
+import qualify_apple_consumer as apple
 
 spec = importlib.util.spec_from_file_location("consumer", Path(__file__).with_name("test-consumers.py"))
 consumer = importlib.util.module_from_spec(spec)
@@ -16,6 +21,100 @@ spec.loader.exec_module(consumer)
 
 
 class ConsumerTests(unittest.TestCase):
+    def test_signed_consumer_requires_explicit_install_consent_and_approved_bytes(self):
+        for target, consent in (("tablet", False), (None, True)):
+            with patch.object(apple, "hardware") as hardware, self.assertRaises(AssertionError):
+                apple.qualify(SimpleNamespace(target=target, confirm_test_device=consent), None)
+            hardware.assert_not_called()
+        with tempfile.TemporaryDirectory() as folder, patch.object(apple, "hardware") as hardware, \
+                patch.dict(os.environ, CODESIGN_KEY="local", CODESIGN_PROVISION="local"):
+            args = SimpleNamespace(target="tablet", confirm_test_device=True, feed=Path(folder),
+                                   version="0.1.0-preview.1", commit="a"*40, digest="0"*64)
+            with self.assertRaisesRegex(ValueError, "Missing or unexpected"):
+                apple.qualify(args, Path(folder))
+            hardware.assert_not_called()
+
+    def test_signed_consumer_rechecks_artifacts_and_device_before_install(self):
+        for fault in ("hash", "family", "signature", "device", "network", "build-only", "ok"):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as folder, \
+                    patch.dict(os.environ, CODESIGN_KEY="local", CODESIGN_PROVISION="local"), \
+                    patch.object(apple.preview, "verify") as verify, patch.object(apple.builder, "build"), \
+                    patch.object(apple, "hardware") as hardware, patch.object(apple, "lan_address") as network, \
+                    patch.object(apple.secrets, "token_hex", return_value="id"), \
+                    patch.object(apple.consumer, "run") as run, patch.object(apple.consumer, "smoke") as smoke, \
+                    patch.object(apple, "launch") as launch:
+                work = Path(folder)
+                deploy = fault != "build-only"
+                args = SimpleNamespace(target="tablet" if deploy else None, confirm_test_device=deploy,
+                                       platform="ipad", feed=work, version="v", commit="c", digest="d",
+                                       dependencies="minimum")
+                device = ("tablet", "iPad16,1", "27.2.1")
+                hardware.side_effect = [device, () if fault == "device" else device]
+                network.side_effect = ["192.168.0.5", "192.168.0.6" if fault == "network" else "192.168.0.5"]
+                hashes = {}
+                (work / "artifacts").mkdir()
+                for suffix in ("", ".iOS"):
+                    package = work / "artifacts" / f"{apple.builder.CORE}{suffix}.v.nupkg"
+                    package.write_bytes(b"package")
+                    hashes[package.name] = apple.preview.sha(package)
+                if fault == "hash":
+                    package.write_bytes(b"different")
+                verify.return_value = {"sha256": hashes}
+                (work / "Consumer.app").mkdir()
+                (work / "Consumer.app/Info.plist").write_bytes(plistlib.dumps({
+                    "CFBundleIdentifier": apple.consumer.BUNDLE + ".probeid",
+                    "UIDeviceFamily": [1] if fault == "family" else [1, 2]}))
+                if fault == "signature":
+                    run.side_effect = ["", subprocess.CalledProcessError(1, "codesign")]
+                smoke.side_effect = lambda *a, **kw: kw["physical_launch"]("run")
+                if fault in ("ok", "build-only"):
+                    apple.qualify(args, work)
+                    self.assertEqual(verify.call_count, 2)
+                    self.assertEqual(run.call_args.args[0][:4], ["codesign", "--verify", "--deep", "--strict"])
+                else:
+                    with self.assertRaises((AssertionError, subprocess.CalledProcessError)):
+                        apple.qualify(args, work)
+                if not deploy:
+                    hardware.assert_not_called()
+                    smoke.assert_not_called()
+                self.assertEqual(launch.call_count, int(fault == "ok"))
+
+    def test_signed_consumer_refuses_wildcard_public_and_unassigned_hosts(self):
+        with patch.object(apple, "output", return_value="inet 192.168.0.5 netmask"):
+            for addr in ("0.0.0.0", "127.0.0.1", "192.168.0.6", "8.8.8.8", "169.254.1.2"):
+                with patch.dict(os.environ, LAN_HOST=addr), self.assertRaises(AssertionError):
+                    apple.lan_address()
+            with patch.dict(os.environ, LAN_HOST="192.168.0.5"):
+                self.assertEqual(apple.lan_address(), "192.168.0.5")
+
+    def test_signed_consumer_only_removes_its_own_bundle_on_failure(self):
+        for failure in ("install", "launch", "phone", "ok"):
+            with self.subTest(failure=failure), patch.object(apple.consumer, "run") as run, \
+                    patch.object(apple.consumer, "uninstall") as uninstall:
+                name = "com.adame.firestore.peerless.consumer.probetest"
+                run.side_effect = [RuntimeError("install") if failure == "install" else "",
+                                   RuntimeError("launch") if failure == "launch" else
+                                   "PEERLESS_IDIOM Phone" if failure == "phone" else "PEERLESS_IDIOM Pad"]
+                args = ("tablet", name, Path("app"), "192.168.0.5", "fresh", "Pad")
+                if failure == "ok":
+                    self.assertIn("Pad", apple.launch(*args))
+                else:
+                    with self.assertRaises((RuntimeError, AssertionError)):
+                        apple.launch(*args)
+                uninstall.assert_called_once_with(["xcrun", "devicectl", "device", "uninstall", "app",
+                                                   "--device", "tablet", name])
+
+    def test_ipad_consumer_requires_native_presentation(self):
+        for idiom in ("Pad", "Phone", ""):
+            with self.subTest(idiom=idiom), patch.object(consumer, "run") as run:
+                run.side_effect = ["iPad16,1", "", "", f"timestamp PEERLESS_IDIOM {idiom}\r\n", ""]
+                if idiom == "Pad":
+                    self.assertIn("PEERLESS_IDIOM Pad", consumer.ios("udid", Path(), "token", Path()))
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "native iPad"):
+                        consumer.ios("udid", Path(), "token", Path())
+                self.assertIn("uninstall", run.call_args.args[0])
+
     def test_capture_and_exit_status(self):
         self.assertEqual(consumer.run([sys.executable, "-c", "print('A' * 200000)"]), "A" * 200000 + "\n")
         with self.assertRaises(subprocess.CalledProcessError) as error:

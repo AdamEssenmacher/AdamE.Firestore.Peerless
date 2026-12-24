@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Reuse the benchmark runners' emulator safeguards, target selection, timeout and artifact retention.
 set -euo pipefail
-usage="usage: run-listener-stress.sh android|ios|iphone <adb-serial-or-udid> [short|full] [seed]"
+usage="usage: run-listener-stress.sh android|ios|iphone|ipad <adb-serial-or-udid> [short|full] [seed]"
 platform="${1:?$usage}"
 target="${2:?$usage}"
 case "${3:-short}" in
@@ -21,9 +21,12 @@ case "$platform" in
   android)
     exec "$root/scripts/run-android-benchmark.sh" "$target" peerless-direct \
       --ei stressCycles "$cycles" --ei stressSeed "$seed" --es sizes 10 --ei updates 1 --ei singleUpdates 1 ;;
-  ios|iphone)
+  ios|iphone|ipad)
     runner=run-ios-benchmark.sh
-    if [ "$platform" = iphone ]; then runner=run-ios-device-benchmark.sh; fi
+    if [ "$platform" != ios ]; then
+      runner=run-ios-device-benchmark.sh
+      export PEERLESS_APPLE_PLATFORM="$platform"
+    fi
     exec "$root/scripts/$runner" "$target" peerless \
       -stressCycles "$cycles" -stressSeed "$seed" -sizes 10 -updates 1 -singleUpdates 1 ;;
   *) echo "$usage" >&2; exit 2 ;;

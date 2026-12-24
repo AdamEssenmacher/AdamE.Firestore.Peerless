@@ -114,6 +114,10 @@ xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
 # scripts/lib/benchmark-checks.sh, shared with Android.
 if [ "$failed" = 1 ]; then exit 1; fi
 check_run_file "$out/pending/$mode-run.txt" "read back as written" "launched with -verify NO?" "$host:$port" "$launch_id"
+if [[ "$model" == iPad* ]] && [[ "$(grep '^idiom:' "$out/pending/$mode-run.txt")" != "idiom: Pad" ]]; then
+  echo "Expected native iPad presentation. Check the app's device families." >&2
+  exit 1
+fi
 mv "$out/pending/"* "$out/"
 rmdir "$out/pending"
 # Only a finished, passing run is summarized; a summarizer error still fails the script.

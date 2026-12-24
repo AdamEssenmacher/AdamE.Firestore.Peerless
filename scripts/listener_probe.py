@@ -43,8 +43,8 @@ def wait(platform, target, bundle, name, process=None):
         except (FileNotFoundError, subprocess.SubprocessError):
             pass
         time.sleep(0.5)
-    if platform == "iphone" and name == "ready":
-        raise RuntimeError("XCTest did not start. Check signing, unlock the iPhone and check Enable UI Automation in Developer settings.")
+    if platform in ("iphone", "ipad") and name == "ready":
+        raise RuntimeError("XCTest did not start. Check signing, unlock the device and check Enable UI Automation in Developer settings.")
     raise RuntimeError(f"XCTest did not confirm {name}.")
 
 
@@ -64,7 +64,7 @@ def observe(platform, target, runner, tmp):
         "-project", str(tmp / "ListenerProbe.xcodeproj"), "-scheme", "ListenerProbe",
         "-derivedDataPath", str(tmp), "PRODUCT_BUNDLE_IDENTIFIER=" + identifier, "build-for-testing"
     ]
-    if platform == "iphone":
+    if platform in ("iphone", "ipad"):
         # Xcode-managed wildcard profiles cannot be used with manual signing. No provisioning updates.
         if not os.getenv("DEVELOPMENT_TEAM"):
             raise RuntimeError("Set DEVELOPMENT_TEAM for the signed XCTest observer.")

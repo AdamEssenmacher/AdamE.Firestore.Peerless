@@ -5,6 +5,7 @@ public sealed class AppDelegate : UIApplicationDelegate
 {
     public override bool FinishedLaunching(UIApplication application, NSDictionary? options)
     {
+        Console.WriteLine($"PEERLESS_IDIOM {UIDevice.CurrentDevice.UserInterfaceIdiom}");
         if (Environment.GetEnvironmentVariable("CONSUMER_RUN") is string token)
             _ = Task.Run(async () =>
             {

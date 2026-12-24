@@ -96,9 +96,13 @@ class LifecycleDriver(unittest.TestCase):
             self.assertEqual(test["SystemAttachmentLifetime"], "deleteAlways")
             self.assertEqual(test["PreferredScreenCaptureFormat"], "none")
 
-    def test_early_iphone_observer_exit_names_automation_prerequisite(self):
-        with self.assertRaisesRegex(RuntimeError, "Enable UI Automation"):
-            listener_probe.wait("iphone", "test", "bundle", "ready", Mock())
+    def test_physical_observer_requires_signing_and_names_automation_prerequisite(self):
+        for platform in ("iphone", "ipad"):
+            with self.subTest(platform=platform), self.assertRaisesRegex(RuntimeError, "Enable UI Automation"):
+                listener_probe.wait(platform, "test", "bundle", "ready", Mock())
+            with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, DEVELOPMENT_TEAM=""), \
+                    self.assertRaisesRegex(RuntimeError, "DEVELOPMENT_TEAM"):
+                listener_probe.observe(platform, "test", ["benchmark"], Path(folder))
 
     def test_probe_failure_stops_xctest_and_removes_only_its_unique_bundle(self):
         with tempfile.TemporaryDirectory() as directory, \

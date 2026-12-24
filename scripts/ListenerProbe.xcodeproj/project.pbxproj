@@ -55,7 +55,7 @@
                 GENERATE_INFOPLIST_FILE = YES;
                 PRODUCT_BUNDLE_IDENTIFIER = com.adame.firestore.peerless.ListenerProbe;
                 PRODUCT_NAME = ListenerProbe;
-                TARGETED_DEVICE_FAMILY = 1;
+                TARGETED_DEVICE_FAMILY = "1,2";
             };
         };
         00000000000000000000000B = {isa = PBXBuildFile; fileRef = 000000000000000000000006;};
