@@ -1,0 +1,86 @@
+{
+  "commit": "960686a732c2ab5a3aa5a28ef6e7ac02172b41f8",
+  "lifecycle": {
+    "deliveries": [
+      {
+        "page": 1,
+        "version": 1
+      },
+      {
+        "page": 2,
+        "version": 2
+      },
+      {
+        "page": 2,
+        "version": 3
+      },
+      {
+        "page": 3,
+        "version": 4
+      },
+      {
+        "page": 3,
+        "version": 5
+      },
+      {
+        "page": 4,
+        "version": 6
+      },
+      {
+        "page": 4,
+        "version": 7
+      }
+    ],
+    "disposed": 5,
+    "gref": 44,
+    "host_versions": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "live_targets": 0,
+    "registered": 5,
+    "rounds": 3,
+    "surfaced_peers": 16,
+    "suspension": {
+      "method": "freezer",
+      "observed_before_and_after_versions": [
+        2,
+        4,
+        6
+      ]
+    },
+    "trace": [
+      "attached id=0",
+      "attached id=1",
+      "converged 1",
+      "away 1",
+      "transition 1 background",
+      "transition 1 foreground",
+      "attached id=2",
+      "converged 2",
+      "converged 3",
+      "away 2",
+      "transition 2 background",
+      "transition 2 foreground",
+      "attached id=3",
+      "converged 4",
+      "converged 5",
+      "away 3",
+      "transition 3 background",
+      "transition 3 foreground",
+      "attached id=4",
+      "converged 6",
+      "converged 7",
+      "settled liveCallbackTargets=0",
+      "passed rounds=3 version=7 registrations=5 disposed=5"
+    ],
+    "wgref": 0
+  },
+  "os_api": "37",
+  "platform": "android",
+  "runtime": ".NET 11.0.1"
+}

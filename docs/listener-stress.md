@@ -3,7 +3,8 @@
 ## Physical qualification for #75 and #76
 
 [December 18 device results](../results/device-qualification/20261218/README.md) include stress
-checkpoints and lifecycle traces from the Pixel 9 Pro XL and iPhone SE.
+checkpoints and lifecycle traces from the Pixel 9 Pro XL and iPhone SE. The
+[December 23 checks](../results/device-qualification/20261223/README.md) exercise OS suspension.
 
 Use a clean checkout with .NET 11 and the appropriate mobile workloads. Run on one explicitly selected
 test device at a time. The read-only preflight checks device identity and readiness, signing inputs on
@@ -16,7 +17,7 @@ phone unlocked. In the default mode, follow the Home and reopen prompts three ti
 UDID. For Android connect only one USB phone, approve adb and select its exact serial.
 
 **The run command installs over the benchmark app, clears the demo database twice and controls the
-benchmark foreground state. Android also clears logcat and temporarily changes the hidden API policy.**
+benchmark foreground state. Android polls app-owned files and leaves logcat and global settings untouched.**
 Run the following commands in a separate shell from the Firestore emulator. Use a private destination
 outside the checkout for the JSON report.
 
@@ -58,7 +59,8 @@ cryptographically or establish the duration of OS process suspension.
 
 Pass `--require-suspension` to either `run` command above for the additional checks in #76. For iPhone
 also set `DEVELOPMENT_TEAM` to the Apple team ID with a locally installed Xcode-managed wildcard
-development profile for the test phone. The benchmark itself still uses the signing settings above.
+development profile for the test phone. Check **Settings → Developer → Enable UI Automation** on the
+test iPhone and keep it unlocked. The benchmark itself still uses the signing settings above.
 The equivalent option for individual lifecycle runs is `PEERLESS_REQUIRE_SUSPENSION=1`.
 
 * On Android, use a recent test OS with `am freeze`, `am unfreeze` and `dumpsys activity processes`
@@ -85,7 +87,7 @@ retain the explicit `not independently confirmed` status.
 
 Run one platform at a time against a dedicated Firestore emulator. These commands use the benchmark
 runners, **clear the demo-peerless database**, install over the benchmark app and collect local logs.
-Android also clears logcat and temporarily changes the hidden API policy. Use dedicated test devices.
+Android uses the benchmark’s own result files without clearing logcat or changing global settings. Use dedicated test devices.
 
 ~~~sh
 firebase emulators:start --only firestore --project demo-peerless

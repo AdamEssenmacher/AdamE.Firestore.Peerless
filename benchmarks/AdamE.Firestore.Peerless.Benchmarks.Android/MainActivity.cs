@@ -51,8 +51,8 @@ public sealed class MainActivity : Activity
         }
 
         global::Android.Content.Context context = ApplicationContext ?? this;
-        bool workload = intent.HasExtra("workload");
-        if (workload)
+        var policy = AndroidResultPolicy.From(intent.HasExtra);
+        if (intent.HasExtra("workload"))
             statusView!.KeepScreenOn = keepAwake = true;
         run = Task.Run(async () =>
         {
@@ -66,20 +66,20 @@ public sealed class MainActivity : Activity
                 catch (Exception exception)
                 {
                     // Bad intent extras: record why, where the script looks, instead of leaving it to see a dead process.
-                    if (!BenchmarkRunner.RecordStartupFailure(context, intent, exception) && workload)
-                        Environment.FailFast("Could not record invalid workload arguments.", exception);
+                    if (!BenchmarkRunner.RecordStartupFailure(context, intent, exception, policy) && policy.FilePolling)
+                        Environment.FailFast("Could not record invalid benchmark arguments.", exception);
                     Status($"Bad intent extras: {exception.Message}");
                     return;
                 }
 
-                await new BenchmarkRunner(context, options, Status).RunAsync().ConfigureAwait(false);
+                await new BenchmarkRunner(context, options, Status, policy).RunAsync().ConfigureAwait(false);
             }
             catch (Exception exception)
             {
-                // Workloads never poll logcat. Preserve partial results and let the launcher
+                // Workload and listener launchers never poll logcat. Preserve partial results and let the launcher
                 // detect process death if even opening or flushing the result files failed.
-                if (workload)
-                    Environment.FailFast("Could not write workload results.", exception);
+                if (policy.FilePolling)
+                    Environment.FailFast("Could not write benchmark results.", exception);
                 Log.Error(BenchmarkRunner.Tag, $"PEERLESS_DONE crashed: {exception}");
             }
             finally

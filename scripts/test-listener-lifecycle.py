@@ -77,7 +77,7 @@ class LifecycleDriver(unittest.TestCase):
             plan = root / "Build/Products/test.xctestrun"
             plan.parent.mkdir(parents=True)
             bundle = "com.adame.firestore.peerless.ListenerProbe." + "a"*32 + ".xctrunner"
-            target = {"TestHostBundleIdentifier": bundle}
+            target = {"TestHostBundleIdentifier": bundle, "DSTROOTPath": "/tmp/ListenerProbe.dst"}
             plan.write_bytes(plistlib.dumps({"TestConfigurations": [{"TestTargets": [target]}]}))
 
             def build(command, **kwargs):
@@ -92,8 +92,13 @@ class LifecycleDriver(unittest.TestCase):
             self.assertEqual(run.call_count, 2)
             start.assert_not_called()
             test = plistlib.loads(plan.read_bytes())["TestConfigurations"][0]["TestTargets"][0]
+            self.assertNotIn("DSTROOTPath", test)
             self.assertEqual(test["SystemAttachmentLifetime"], "deleteAlways")
             self.assertEqual(test["PreferredScreenCaptureFormat"], "none")
+
+    def test_early_iphone_observer_exit_names_automation_prerequisite(self):
+        with self.assertRaisesRegex(RuntimeError, "Enable UI Automation"):
+            listener_probe.wait("iphone", "test", "bundle", "ready", Mock())
 
     def test_probe_failure_stops_xctest_and_removes_only_its_unique_bundle(self):
         with tempfile.TemporaryDirectory() as directory, \
