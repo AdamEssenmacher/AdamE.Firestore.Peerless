@@ -50,6 +50,68 @@ A passing automated result covers only the listed GitHub settings.
   workflow. Keep [#104](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/104)
   open until host controls are verified. See [GitHub's runner security guidance](https://docs.github.com/en/actions/reference/security/secure-use).
 
+### Inspect the installed hook on the Mac mini
+
+In Terminal on the mini, as the account used by the runner service, run this read-only check.
+It reads the hook logged by the Apple jobs. It never runs the hook or prints its contents.
+
+```sh
+python3 -I - <<'PYTHON'
+from pathlib import Path
+import hashlib, os, stat
+
+hook = Path.home() / "Library/PeerlessRunner/guard.sh"
+if not hook.is_file() or hook.resolve() != hook:
+    raise SystemExit("Check the service account and installed hook path manually")
+print("SHA-256", hashlib.sha256(hook.read_bytes()).hexdigest())
+for level, path in enumerate((hook, *hook.parents)):
+    info = path.stat()
+    print("level", level, "mode", stat.filemode(info.st_mode),
+          "owned by runner", info.st_uid == os.geteuid(),
+          "writable by runner", os.access(path, os.W_OK))
+PYTHON
+```
+
+Level zero is the script. Higher levels are its parent directories. A service account that owns
+the script can change its permissions. Write access to a parent may allow replacement even when
+the script is read-only. Inspect ACLs, the service configuration and any programs the hook invokes
+locally. Confirm that the configured job-start hook matches this path and that no untrusted job
+can replace the script or override its inputs. A digest alone does not verify isolation.
+
+For the denial checks above, inspect the actual hook before testing. Use a disposable offline
+copy and synthetic event fixtures. Confirm missing metadata, an external head repository, a
+different workflow, a renamed job and an unexpected triggering actor each fail before checkout.
+A trusted control must reach the intended approval check. Keep #104 open until the installed
+policy and the review results are linked. Do not submit a test fork to the live runner.
+
+## Verify the repository rules and publisher
+
+Run the preflight as a repository administrator. Inspect the active [repository rulesets](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/settings/rules)
+and compare their scope with this table. Use separate branch and tag rulesets.
+
+| Target | Required rules | Manual check |
+|---|---|---|
+| `refs/heads/main` | Require a pull request, block force pushes and deletion | Verify owner merges are possible and the maintainer has reviewed the exact tested commit. |
+| `refs/tags/v*` | Block updates and deletion | Verify the owner can create a new version tag. Never move a published version. |
+
+The script checks for these explicit patterns in active repository rulesets with no exclusions
+or bypass actors. It can combine rules across matching sets. It cannot certify equivalent wildcards,
+classic protection, inherited policies or rules whose bypass list is hidden from the caller.
+Investigate a blocked result against the [GitHub rules API](https://docs.github.com/en/rest/repos/rules).
+Read access to a protected branch alone cannot establish the tag policy. Review any additional
+rules and confirm the source commit and tag against #93 before dispatch.
+
+In [NuGet trusted publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing)
+check the publishing account's package rights and confirm the policy is active. Match owner
+`AdamEssenmacher`, repository `AdamE.Firestore.Peerless`, workflow file `preview.yml` and
+environment `nuget-preview`. Set the GitHub environment variable `NUGET_USER` to the NuGet
+profile name. Do not enter an email, API key or organization name in place of the publishing user.
+If NuGet marks the policy temporarily active, check the activation window again at promotion.
+
+Record the audit date, ruleset IDs, review of exceptions, and policy status under #91.
+Keep account details, tokens and runner paths private. A dry run skips login and cannot confirm
+that the account may publish. Publication still requires the independent #93 approval.
+
 ## Release checklist
 
 1. **Prepare.** Review the change table above, unresolved defects and [changelog](../CHANGELOG.md).

@@ -1,6 +1,7 @@
 """Synthetic GitHub responses, without GitHub credentials."""
 import copy
 import unittest
+from unittest.mock import patch
 from release_preflight import checks, ENV, OWNER
 
 
@@ -17,6 +18,50 @@ class Preflight(unittest.TestCase):
                      "environments/peerless-mini": copy.deepcopy(environment),
                      ENV: environment, ENV + "/deployment-branch-policies": self.policy,
                      ENV + "/variables?per_page=30&page=1": self.variables, "branches/main": {"protected": True}}
+
+        self.page = "rulesets?includes_parents=false&per_page=100&page="
+        self.data[self.page + "1"] = []
+        for i, (target, pattern, rules) in enumerate([
+            ("branch", "refs/heads/main", ["pull_request", "non_fast_forward", "deletion"]),
+            ("tag", "refs/tags/v*", ["update", "deletion"]),
+        ], 1):
+            summary = {"id": i, "target": target, "enforcement": "active"}
+            self.data[self.page + "1"].append(summary)
+            self.data[f"rulesets/{i}"] = {
+                **summary, "bypass_actors": [],
+                "conditions": {"ref_name": {"include": [pattern], "exclude": []}},
+                "rules": [{"type": rule} for rule in rules]}
+
+    def test_protected_flag_does_not_prove_release_controls(self):
+        self.data[self.page + "1"].clear()
+        self.assertEqual(2, len(self.failures()))
+
+    def test_each_rule_is_required(self):
+        for i in (1, 2):
+            rules = self.data[f"rulesets/{i}"]["rules"]
+            for rule in rules.copy():
+                with self.subTest(i=i, rule=rule):
+                    rules.remove(rule)
+                    self.assertEqual(1, len(self.failures()))
+                    rules.append(rule)
+
+    def test_rule_scope_and_bypass(self):
+        for change in [
+            {"bypass_actors": [{"actor_type": "DeployKey"}]},
+            {"enforcement": "disabled"}, {"target": "branch"},
+            {"conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": ["refs/tags/v1*"]}}},
+            {"conditions": {"ref_name": {"include": ["refs/tags/v1*"], "exclude": []}}},
+        ]:
+            with self.subTest(change=change):
+                with patch.dict(self.data["rulesets/2"], change):
+                    self.assertEqual(["Version tags block updates and deletion"], self.failures())
+        del self.data["rulesets/1"]["bypass_actors"]
+        self.assertEqual(1, len(self.failures()))
+
+    def test_rulesets_on_next_page(self):
+        self.data[self.page + "2"] = self.data[self.page + "1"]
+        self.data[self.page + "1"] = [{"target": "branch", "enforcement": "disabled"}] * 100
+        self.assertEqual([], self.failures())
 
     def failures(self):
         return [label for label, passed in checks(self.data.__getitem__) if not passed]
