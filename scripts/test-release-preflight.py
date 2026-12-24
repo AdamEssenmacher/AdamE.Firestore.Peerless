@@ -1,5 +1,4 @@
 """Synthetic GitHub responses, without GitHub credentials."""
-import copy
 import unittest
 from unittest.mock import patch
 from release_preflight import checks, ENV, OWNER
@@ -15,7 +14,7 @@ class Preflight(unittest.TestCase):
         self.forks = {"approval_policy": "all_external_contributors"}
         self.variables = {"total_count": 1, "variables": [{"name": "NUGET_USER", "value": "fixture"}]}
         self.data = {"actions/permissions/fork-pr-contributor-approval": self.forks,
-                     "environments/peerless-mini": copy.deepcopy(environment),
+                     "actions/runners?per_page=1": {"total_count": 0, "runners": []},
                      ENV: environment, ENV + "/deployment-branch-policies": self.policy,
                      ENV + "/variables?per_page=30&page=1": self.variables, "branches/main": {"protected": True}}
 
@@ -90,14 +89,17 @@ class Preflight(unittest.TestCase):
         self.data[ENV]["deployment_branch_policy"] = None
         self.assertEqual(1, len(self.failures()))
 
+    def test_no_runner_even_when_offline(self):
+        for count, runners in [(1, [{"status": "offline"}]), (1, []), (False, []),
+                               (0, [{"status": "online"}])]:
+            with self.subTest(count=count, runners=runners):
+                self.data["actions/runners?per_page=1"] = {"total_count": count, "runners": runners}
+                self.assertEqual(["No repository self-hosted runners"], self.failures())
+
     def test_review_and_source_gates(self):
-        for path in [ENV, "environments/peerless-mini"]:
-            for key, value in [("can_admins_bypass", True), ("protection_rules", [])]:
-                with self.subTest(path=path, key=key):
-                    old = self.data[path][key]
-                    self.data[path][key] = value
-                    self.assertEqual(1, len(self.failures()))
-                    self.data[path][key] = old
+        for key, value in [("can_admins_bypass", True), ("protection_rules", [])]:
+            with self.subTest(key=key), patch.dict(self.data[ENV], {key: value}):
+                self.assertEqual(1, len(self.failures()))
         self.rule["prevent_self_review"] = True
         self.assertEqual(1, len(self.failures()))
         self.rule["prevent_self_review"] = False

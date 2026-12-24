@@ -56,7 +56,7 @@ startup separately from the required Android NativeAOT consumer test.
 
 - Restore hashes and sanitized evidence for each profile — pending
 - Failures, exceptions, limitations and linked issues — pending
-- M1–M4 completion, runner audit (#104) and release controls (#91) — pending
+- M1–M4 completion, hosted CI verification (#104) and release controls (#91) — pending
 - Explicit owner decision and link — pending
 
 Keep identifiers, app names, raw logs and private paths out of this record.

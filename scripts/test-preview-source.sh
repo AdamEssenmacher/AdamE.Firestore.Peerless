@@ -39,7 +39,7 @@ reject() {
 reject REVIEWS='[]'
 reject REVIEWS="${REVIEWS/approved/rejected}"
 reject REVIEWS="${REVIEWS/owner/other}"
-reject REVIEWS="${REVIEWS/nuget-preview/peerless-mini}"
+reject REVIEWS="${REVIEWS/nuget-preview/another-environment}"
 reject GITHUB_EVENT_NAME=pull_request
 reject GITHUB_REF=refs/heads/topic
 reject GITHUB_TRIGGERING_ACTOR=other
