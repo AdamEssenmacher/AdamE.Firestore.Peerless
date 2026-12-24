@@ -50,6 +50,40 @@ A passing automated result covers only the listed GitHub settings.
   workflow. Keep [#104](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/104)
   open until host controls are verified. See [GitHub's runner security guidance](https://docs.github.com/en/actions/reference/security/secure-use).
 
+### Inspect the installed hook on the Mac mini
+
+In Terminal on the mini, as the account used by the runner service, run this read-only check.
+It reads the hook logged by the Apple jobs. It never runs the hook or prints its contents.
+
+```sh
+python3 -I - <<'PYTHON'
+from pathlib import Path
+import hashlib, os, stat
+
+hook = Path.home() / "Library/PeerlessRunner/guard.sh"
+if not hook.is_file() or hook.resolve() != hook:
+    raise SystemExit("Check the service account and installed hook path manually")
+print("SHA-256", hashlib.sha256(hook.read_bytes()).hexdigest())
+for level, path in enumerate((hook, *hook.parents)):
+    info = path.stat()
+    print("level", level, "mode", stat.filemode(info.st_mode),
+          "owned by runner", info.st_uid == os.geteuid(),
+          "writable by runner", os.access(path, os.W_OK))
+PYTHON
+```
+
+Level zero is the script. Higher levels are its parent directories. A service account that owns
+the script can change its permissions. Write access to a parent may allow replacement even when
+the script is read-only. Inspect ACLs, the service configuration and any programs the hook invokes
+locally. Confirm that the configured job-start hook matches this path and that no untrusted job
+can replace the script or override its inputs. A digest alone does not verify isolation.
+
+For the denial checks above, inspect the actual hook before testing. Use a disposable offline
+copy and synthetic event fixtures. Confirm missing metadata, an external head repository, a
+different workflow, a renamed job and an unexpected triggering actor each fail before checkout.
+A trusted control must reach the intended approval check. Keep #104 open until the installed
+policy and the review results are linked. Do not submit a test fork to the live runner.
+
 ## Verify the repository rules and publisher
 
 Run the preflight as a repository administrator. Inspect the active [repository rulesets](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/settings/rules)
