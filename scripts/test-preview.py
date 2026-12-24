@@ -7,6 +7,7 @@ from unittest.mock import patch
 import subprocess
 
 import preview
+from qualification_record import record
 
 
 class IndexTests(unittest.TestCase):
@@ -60,6 +61,22 @@ class CandidateTests(unittest.TestCase):
 
     def verify(self):
         preview.verify(self.root, self.version, self.commit, self.digest)
+
+    def test_record_requires_verified_files(self):
+        args = (self.root, self.version, self.commit, self.digest)
+        report = record(*args, 123, 456)
+        self.assertIn("/actions/runs/123/artifacts/456", report)
+        self.assertNotIn(str(self.root), report)
+        for name in self.files:
+            self.assertIn(name, report)
+            self.assertIn(preview.sha(self.root / name), report)
+        with self.assertRaises(ValueError):
+            record(*args, 0, 456)
+        with self.assertRaises(ValueError):
+            record(self.root, self.version, "b" * 40, self.digest, 123, 456)
+        (self.root / self.files[-1]).write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "hash mismatch"):
+            record(*args, 123, 456)
 
     def test_exact_inventory_and_identity(self):
         self.verify()

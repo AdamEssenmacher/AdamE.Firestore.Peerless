@@ -99,10 +99,12 @@ def verify(directory, version, commit, digest):
           "Missing or unexpected release files")
     check(all(p.is_file() and not p.is_symlink() for p in directory.iterdir()), "Expected regular files")
     path = directory / "manifest.json"
-    check(sha(path) == digest, "Manifest digest mismatch")
-    data = json.loads(path.read_text())
+    raw = path.read_bytes()
+    check(hashlib.sha256(raw).hexdigest() == digest, "Manifest digest mismatch")
+    data = json.loads(raw)
     check(data["commit"] == commit and data["version"] == version, "Wrong candidate")
     check(data["sha256"] == {p: sha(directory / p) for p in files}, "Package or symbol hash mismatch")
+    return data
 
 
 if __name__ == "__main__":
