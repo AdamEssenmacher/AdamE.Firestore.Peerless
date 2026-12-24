@@ -41,6 +41,28 @@ def percentiles(values):
     return " / ".join(f"{values[math.ceil(len(values) * p) - 1]:.2f}" for p in (.50, .95, .99))
 
 
+def latency_ms(row):
+    # Both platforms measure through conversion end, despite different CSV headers.
+    return nonnegative(row.get("write_to_done_ms", row.get("write_to_callback_ms")))
+
+
+def soak_delivery(grouped, writes):
+    """Expose transient latency and coalescing hidden by whole-run percentiles."""
+    lines = ["", "## Soak delivery by write number", "",
+             "Each block includes 3,000 writes, beginning with the warm-up block. "
+             "Latency covers observed updates only. Empty blocks have no measured latency.", "",
+             "| Writes | Listener | Updates | p50 / p95 / p99 ms | Max ms |",
+             "|---|---|---:|---|---:|"]
+    for start in range(0, writes, 3000):
+        stop = start + 3000
+        for kind in ("update", "secondary"):
+            # The seed is version 1. An attachment replays the current version, not a new write.
+            values = [latency_ms(r) for r in grouped[kind] if start < int(r["seq"]) - 1 <= stop]
+            stats = f"{percentiles(values)} | {max(values):.2f}" if values else "— | —"
+            lines.append(f"| {start + 1}–{stop} | {kind} | {len(values)} | {stats} |")
+    return lines
+
+
 def summarize(directory, profile, mode):
     cases = plan(profile)
     run = defaultdict(list)
@@ -82,7 +104,7 @@ def summarize(directory, profile, mode):
              "not GPU presentation. Compare equivalent device and host conditions only.", "",
              "| Case | Docs | Callback | N | Wall ms | Latency ms | Median allocated B | Median frame B |",
              "|---|---:|---|---:|---|---|---:|---:|"]
-    delivery_lines, resource_lines, trends = [], [], []
+    delivery_lines, resource_lines, trends, blocks = [], [], [], []
     for key, expected in cases.items():
         phase, size = key
         case = samples[key]
@@ -135,16 +157,17 @@ def summarize(directory, profile, mode):
             else:
                 require(not grouped["attach"] and not grouped["secondary"], f"{key} unexpected secondary")
             if profile == "soak":
+                blocks = soak_delivery(grouped, writes)
                 # Trim the first ten minutes of target writes. Equal-write blocks remain
                 # comparable even if the measured write rate falls short of target.
                 series = [p for p in points if p[0] == "sample"][60:]
                 for name, index in [("Heap bytes", 3), ("Native bytes", 5), ("References", 10)]:
                     levels = [median(p[index] for p in series[start:start+60]) for start in range(0, 300, 60)]
                     rising = all(a < b for a, b in zip(levels, levels[1:]))
-                    trends.append(f"| {name} | " + " | ".join(f"{v:g}" for v in levels) +
+                    trends.append(f"| {name} | " + " | ".join(f"{v:.1f}" for v in levels) +
                                   (" | Investigate monotonic growth |" if rising else " | Review raw series |"))
             report_kinds = ["update"] + (["secondary"] if replacements else [])
-            delivery_lines.append(f"| {phase} | {size} | {writes / elapsed:.2f} | {len(versions)}/{writes} | "
+            delivery_lines.append(f"| {phase} | {size} | {elapsed:.2f} | {writes / elapsed:.2f} | {len(versions)}/{writes} | "
                                   f"{last} | {swaps} | {frames} | {missed} | {worst:.2f} |")
             start, end = points[1], points[-2]
             duration = (end[1] - start[1]) / 1000
@@ -157,17 +180,17 @@ def summarize(directory, profile, mode):
         for kind in report_kinds:
             group = grouped[kind]
             wall = percentiles(float(r["wall_us"]) / 1000 for r in group)
-            latency = percentiles(r.get("write_to_done_ms", r.get("write_to_callback_ms"))
-                                  for r in group) if expected else "—"
+            latency = percentiles(latency_ms(r) for r in group) if expected else "—"
             alloc = median(nonnegative(r["alloc_bytes"]) for r in group)
             frame = str(int(median(float(r["frame_bytes"]) for r in group))) if direct else "—"
             lines.append(f"| {phase} | {size} | {kind} | {len(group)} | {wall} | {latency} | {alloc:.0f} | {frame} |")
-    lines += ["", "## Delivery", "", "| Case | Docs | Actual Hz | Updates / writes | Final version | Replacements | "
-              "UI intervals | Est. missed | Max gap ms |", "|---|---:|---:|---:|---:|---:|---:|---:|---:|", *delivery_lines,
+    lines += ["", "## Delivery", "", "| Case | Docs | Elapsed s | Actual Hz | Updates / writes | Final version | Replacements | "
+              "UI intervals | Est. missed | Max gap ms |", "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|", *delivery_lines,
               "", "## Process resources", "", "Levels show before / sampled peak / settled. Allocation includes "
               "the harness. Reference counts are Android JNI globals or Apple peer table entries.", "",
               "| Case | Docs | MiB/s | Gen 0/1/2 | GC pause ms | Heap B | Native B | References |",
               "|---|---:|---:|---:|---:|---:|---:|---:|", *resource_lines]
+    lines.extend(blocks)
     if trends:
         lines += ["", "## Warmed medians", "", "Each block covers 3,000 writes after discarding the first "
                   "3,000. Growth flags require investigation. Flat medians alone cannot establish leak freedom.", "",

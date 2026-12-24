@@ -107,6 +107,34 @@ class Workloads(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "counter regression at end"):
                     report.summarize(self.out, "smoke", "peerless")
 
+    def test_soak_delivery_distinguishes_boundary_writes_attachments_and_empty_blocks(self):
+        self.fixture("soak")
+        path = self.out / "peerless-samples.csv"
+        lines = path.read_text().splitlines()
+        row = next(line for line in lines if ",update," in line)
+        lines[lines.index(row):lines.index(row)] = [
+            row.replace(",18001,", ",3001,").replace("4.1", "12.5"),
+            row.replace(",18001,", ",3002,").replace("4.1", "80.5"),
+        ]
+        path.write_text("\n".join(lines).replace("write_to_done_ms", "write_to_callback_ms"))
+        summary = report.summarize(self.out, "soak", "peerless")
+        self.assertIn("| 1–3000 | update | 1 | 12.50 / 12.50 / 12.50 | 12.50 |", summary)
+        self.assertIn("| 3001–6000 | update | 1 | 80.50 / 80.50 / 80.50 | 80.50 |", summary)
+        self.assertIn("| 6001–9000 | update | 0 | — | — |", summary)
+        self.assertIn("| 15001–18000 | secondary | 10 |", summary)
+
+    def test_soak_warning_shows_small_increases_in_large_byte_counts(self):
+        self.fixture("soak")
+        path = self.out / "peerless-run.txt"
+        lines = path.read_text().splitlines()
+        for i, index in enumerate(j for j, line in enumerate(lines) if ",sample," in line):
+            lines[index] = lines[index].replace(",512,", f",{10000000 + i // 60},")
+        path.write_text("\n".join(lines))
+        summary = report.summarize(self.out, "soak", "peerless")
+        self.assertIn("| Native bytes | 10000001.0 | 10000002.0 | 10000003.0 | 10000004.0 | 10000005.0 | "
+                      "Investigate monotonic growth |", summary)
+        self.assertIn("| soak-5 | 100 | 3600.00 | 5.00 |", summary)
+
     def test_matrix_requires_every_resource_sample(self):
         self.fixture("matrix")
         path = self.out / "peerless-run.txt"
