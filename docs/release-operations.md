@@ -50,6 +50,34 @@ A passing automated result covers only the listed GitHub settings.
   workflow. Keep [#104](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/104)
   open until host controls are verified. See [GitHub's runner security guidance](https://docs.github.com/en/actions/reference/security/secure-use).
 
+## Verify the repository rules and publisher
+
+Run the preflight as a repository administrator. Inspect the active [repository rulesets](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/settings/rules)
+and compare their scope with this table. Use separate branch and tag rulesets.
+
+| Target | Required rules | Manual check |
+|---|---|---|
+| `refs/heads/main` | Require a pull request, block force pushes and deletion | Verify owner merges are possible and the maintainer has reviewed the exact tested commit. |
+| `refs/tags/v*` | Block updates and deletion | Verify the owner can create a new version tag. Never move a published version. |
+
+The script checks for these explicit patterns in active repository rulesets with no exclusions
+or bypass actors. It can combine rules across matching sets. It cannot certify equivalent wildcards,
+classic protection, inherited policies or rules whose bypass list is hidden from the caller.
+Investigate a blocked result against the [GitHub rules API](https://docs.github.com/en/rest/repos/rules).
+Read access to a protected branch alone cannot establish the tag policy. Review any additional
+rules and confirm the source commit and tag against #93 before dispatch.
+
+In [NuGet trusted publishing](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing)
+check the publishing account's package rights and confirm the policy is active. Match owner
+`AdamEssenmacher`, repository `AdamE.Firestore.Peerless`, workflow file `preview.yml` and
+environment `nuget-preview`. Set the GitHub environment variable `NUGET_USER` to the NuGet
+profile name. Do not enter an email, API key or organization name in place of the publishing user.
+If NuGet marks the policy temporarily active, check the activation window again at promotion.
+
+Record the audit date, ruleset IDs, review of exceptions, and policy status under #91.
+Keep account details, tokens and runner paths private. A dry run skips login and cannot confirm
+that the account may publish. Publication still requires the independent #93 approval.
+
 ## Release checklist
 
 1. **Prepare.** Review the change table above, unresolved defects and [changelog](../CHANGELOG.md).
