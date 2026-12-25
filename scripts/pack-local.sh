@@ -8,8 +8,10 @@
 #
 # --macos packs the core and macOS package without the iOS or Android workloads.
 #
-# The version defaults to 0.1.0-preview.g<commit>, so a package names the commit it was built from. A tree with
-# uncommitted changes needs an explicit version. Run both modes from the same clean revision without a version
+# The version defaults to 0.1.0-local.<commit count>.g<commit>, so a package names the commit it was built from. A
+# later build on the same branch sorts higher, and every local build sorts below the public 0.1.0-preview.N, so
+# '--prerelease' picks neither an old build nor a local one over a published one. A tree with uncommitted changes
+# needs an explicit version. Run both modes from the same clean revision without a version
 # argument to share the core package. Explicit versions are single-use because they do not identify the source
 # revision. Platform packages cannot be overwritten because NuGet caches packages by version.
 set -euo pipefail
@@ -33,7 +35,12 @@ else
     echo "pack-local: the tree has uncommitted changes; commit them or pass a version" >&2
     exit 2
   fi
-  version="0.1.0-preview.g$(git -C "$root" rev-parse --short=8 HEAD)"
+  # The commit count orders the versions, and a shallow clone doesn't have the whole history to count.
+  if [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]]; then
+    echo "pack-local: this is a shallow clone; run 'git fetch --unshallow' or pass a version" >&2
+    exit 2
+  fi
+  version="0.1.0-local.$(git -C "$root" rev-list --count HEAD).g$(git -C "$root" rev-parse --short=8 HEAD)"
   commit_version=true
 fi
 
