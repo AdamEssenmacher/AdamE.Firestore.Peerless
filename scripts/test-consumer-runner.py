@@ -16,7 +16,9 @@ import tempfile
 import time
 import unittest
 import zipfile
+from contextlib import redirect_stderr
 from unittest.mock import patch
+from xml.etree import ElementTree as ET
 
 import pilot_restore as pilot
 import qualify_apple_consumer as apple
@@ -53,20 +55,27 @@ class PilotRestoreTests(unittest.TestCase):
             dll = f"lib/{framework}/{package}.dll"
             self.native = f"lib/{framework}/" + ("peerless-shim-release.aar" if platform == "Android"
                                              else package + ".resources.zip")
+            self.lib = self.folder / "lib" / framework
+            self.target[self.key] = {"type": "package", "compile": {dll: {}}, "runtime": {dll: {}}}
             with zipfile.ZipFile(feed / name, "w") as z:
                 z.writestr(dll, b"managed")
                 if package != pilot.CORE:
                     z.writestr(self.native, b"native")
                     folder = f"buildTransitive/{framework}/" if guard is None else guard
+                    self.scoped = f"buildTransitive/{framework}/"
                     z.writestr(folder + package + ".targets", b"targets")
+                    # NuGet lists the selected buildTransitive file under the target's build assets.
+                    self.target[self.key]["build"] = {folder + package + ".targets": {}}
                     if extra:
                         z.writestr(f"buildTransitive/{package}.targets", b"extra")
                 z.extractall(self.folder)
+            # NuGet's own files in a restored package folder.
+            for own in (".nupkg.metadata", name.lower() + ".sha512", package.lower() + ".nuspec"):
+                (self.folder / own).touch()
             self.archive = self.folder / name.lower()
             self.archive.write_bytes((feed / name).read_bytes())
             sha512 = base64.b64encode(hashlib.sha512(self.archive.read_bytes()).digest()).decode()
             libraries[self.key] = {"path": self.key.lower(), "type": "package", "sha512": sha512}
-            self.target[self.key] = {"type": "package", "compile": {dll: {}}, "runtime": {dll: {}}}
         manifest = feed / "manifest.json"
         hashes = {p.name: pilot.preview.sha(p) for p in feed.iterdir()}
         manifest.write_text(json.dumps({"commit": commit, "version": version, "sha256": hashes}))
@@ -103,6 +112,97 @@ class PilotRestoreTests(unittest.TestCase):
                      f"buildTransitive/{tfm}/{package}.targets"]
             with self.subTest(tfm=tfm), self.assertRaises(ValueError):
                 pilot.check_layout(names, package)
+
+    def test_target_that_does_not_import_the_guard_is_rejected(self):
+        for rid in pilot.PLATFORMS:
+            self.prepare(rid)
+            guard = next(iter(self.target[self.key]["build"]))
+            # ExcludeAssets="build;buildTransitive" leaves the placeholder. The files and assemblies still match.
+            for build in ({self.scoped + "_._": {}}, {}, None, {guard: {}, "build/Other.targets": {}}):
+                with self.subTest(rid=rid, build=build):
+                    self.prepare(rid)
+                    if build is None:
+                        del self.target[self.key]["build"]
+                    else:
+                        self.target[self.key]["build"] = build
+                    with self.assertRaisesRegex(ValueError, "does not import the dependency guard"):
+                        self.report()
+        self.prepare()
+        self.target[pilot.CORE + "/0.1.0-preview.1"]["build"] = {"build/Other.targets": {}}
+        with self.assertRaisesRegex(ValueError, "core package"):
+            self.report()
+
+    def test_files_only_in_the_extracted_folder_are_rejected(self):
+        for rid in pilot.PLATFORMS:
+            self.prepare(rid)
+            package = self.key.partition("/")[0]
+            for extra in (self.lib.relative_to(self.folder).as_posix() + "/extra.aar",
+                          f"buildTransitive/{package}.targets", f"build/{package}.targets",
+                          "runtimes/android-arm64/native/extra.so"):
+                with self.subTest(rid=rid, extra=extra):
+                    self.prepare(rid)
+                    (self.folder / extra).parent.mkdir(parents=True, exist_ok=True)
+                    (self.folder / extra).write_bytes(b"extra")
+                    with self.assertRaisesRegex(ValueError, "Unexpected file in extracted package: " + extra):
+                        self.report()
+        self.prepare()
+        (self.folder / self.native).unlink()
+        (self.folder / self.native).symlink_to(self.archive)
+        with self.assertRaisesRegex(ValueError, "contains a link"):
+            self.report()
+        self.prepare()
+        (self.folder / self.native).unlink()
+        with self.assertRaisesRegex(ValueError, "Missing extracted package asset"):
+            self.report()
+
+    def test_guard_path_packed_by_the_mobile_projects_passes_the_layout_check(self):
+        # The verifier and the projects must agree on the layout. Workloads append the platform version.
+        for platform, version in (("Android", "37.0"), ("iOS", "27.2")):
+            package = pilot.CORE + "." + platform
+            project = ET.parse(Path(pilot.preview.ROOT, "src", package, package + ".csproj"))
+            framework = project.findtext(".//TargetFramework")
+            guards = [item.get("PackagePath") for item in project.iter("None")
+                      if item.get("Include").endswith("Peerless.Mobile.targets")]
+            self.assertEqual(len(guards), 1)
+            guard = guards[0].replace("$(TargetFramework)", framework).replace("$(TargetPlatformVersion)", version)
+            guard = guard.replace("$(MSBuildProjectName)", package)
+            native = "peerless-shim-release.aar" if platform == "Android" else package + ".resources.zip"
+            with self.subTest(platform=platform, guard=guard):
+                lib = f"lib/{framework}{version}/"
+                self.assertEqual(pilot.check_layout([lib + package + ".dll", lib + native, guard], package),
+                                 (lib + package + ".dll", guard))
+
+    def test_command_line_names_the_failed_check(self):
+        def arguments():
+            self.lock.write_text(json.dumps(self.data))
+            return [str(self.args[name]) for name in ("feed", "version", "commit", "digest", "lock", "cache", "rid")]
+
+        def run():
+            errors = io.StringIO()
+            with redirect_stderr(errors), self.assertRaises(SystemExit) as stopped:
+                pilot.main(arguments())
+            self.assertEqual(stopped.exception.code, 2)
+            return errors.getvalue()
+
+        self.prepare()
+        self.data["packageFolders"]["/another/cache"] = {}
+        self.assertIn("Expected a single matching package cache", run())
+        self.prepare()
+        self.target[self.key]["build"] = {self.scoped + "_._": {}}
+        self.assertIn("does not import the dependency guard", run())
+        self.prepare()
+        self.archive.unlink()
+        self.assertIn(self.archive.name, run())
+        self.prepare()
+        del self.data["libraries"]["Private.Binding/1"]
+        message = run()
+        self.assertIn("unexpected structure (KeyError)", message)
+        self.assertNotIn("Private", message)
+        self.prepare()
+        output = io.StringIO()
+        with patch("sys.stdout", output):
+            pilot.main(arguments())
+        self.assertEqual(json.loads(output.getvalue())["candidate"], "0.1.0-preview.1")
 
     def test_mismatched_restore_is_rejected(self):
         for fault in ("commit", "digest", "cache", "rid", "sha512", "project", "version",

@@ -18,6 +18,7 @@ def check_layout(names, package):
     check(len(folders) == 1, "Expected one library framework")
     framework = folders.pop()
     guards = [n for n in names if n.startswith("buildTransitive/")]
+    guard = None
     if package == CORE:
         check(framework == "net11.0" and not guards, "Unexpected core package layout")
     else:
@@ -27,41 +28,61 @@ def check_layout(names, package):
         native = "peerless-shim-release.aar" if platform == "android" else package + ".resources.zip"
         check(f"lib/{framework}/{native}" in names, "Missing native payload")
         # A root guard would apply to every framework. Accept only the guard scoped to lib's TFM.
-        check(guards == [f"buildTransitive/{framework}/{package}.targets"], "Unexpected dependency guard")
+        guard = f"buildTransitive/{framework}/{package}.targets"
+        check(guards == [guard], "Unexpected dependency guard")
     dll = f"lib/{framework}/{package}.dll"
     check(dll in names, "Missing Peerless assembly")
-    return dll
+    return dll, guard
+
+
+def check_extracted(folder, package, filename, contents, required):
+    """The build reads the extracted folder, not the archive. Refuse any file the archive did not supply."""
+    packed = {n for n in contents.namelist() if not n.endswith("/")}
+    # NuGet writes these beside the package's own files.
+    own = {".nupkg.metadata", filename, filename + ".sha512", package.lower() + ".nuspec"}
+    found = set()
+    for path in sorted(folder.rglob("*")):
+        name = path.relative_to(folder).as_posix()
+        check(path.resolve() == path, f"Extracted package contains a link: {name}")
+        if path.is_dir() or name in own:
+            continue
+        check(name in packed, f"Unexpected file in extracted package: {name}")
+        check(path.read_bytes() == contents.read(name), f"Extracted package asset differs from archive: {name}")
+        found.add(name)
+    missing = sorted(set(required) - found)
+    check(not missing, f"Missing extracted package asset: {', '.join(missing)}")
 
 
 def check_package(cache, package, version, metadata, assets, hashes):
     expected = f"{package}/{version}".lower()
-    filename = f"{package}.{version}.nupkg"
+    filename = f"{package}.{version}.nupkg".lower()
     check(metadata["type"] == "package" and metadata["path"] == expected, "Unexpected package location")
     folder = cache / expected
-    archive = folder / filename.lower()
-    check(archive.resolve() == archive and preview.sha(archive) == hashes[filename],
+    archive = folder / filename
+    check(archive.resolve() == archive and preview.sha(archive) == hashes[f"{package}.{version}.nupkg"],
           "Restored package differs from manifest")
     sha512 = base64.b64encode(hashlib.sha512(archive.read_bytes()).digest()).decode()
     check(sha512 == metadata["sha512"], "NuGet package digest mismatch")
     with zipfile.ZipFile(archive) as contents:
         names = [n for n in contents.namelist() if n.startswith(("lib/", "buildTransitive/")) and not n.endswith("/")]
-        dll = check_layout(names, package)
-        for name in names:
-            if name.endswith(".xml"):  # NuGet can skip XML documentation.
-                continue
-            path = folder / name
-            check(path.resolve() == path and path.read_bytes() == contents.read(name),
-                  "Extracted package asset differs from archive")
-        for section in ("compile", "runtime"):
-            dlls = [n for n in assets[section] if n.endswith(".dll")]
-            check(dlls == [dll],
-                  "Missing or ambiguous Peerless assembly")
+        dll, guard = check_layout(names, package)
+        # NuGet can skip XML documentation.
+        check_extracted(folder, package, filename, contents, [n for n in names if not n.endswith(".xml")])
+    for section in ("compile", "runtime"):
+        dlls = [n for n in assets.get(section, {}) if n.endswith(".dll")]
+        check(dlls == [dll], f"Missing or ambiguous Peerless assembly in the target's {section} assets")
+    # With build assets excluded, NuGet lists a _._ placeholder here and never imports the guard.
+    check(list(assets.get("build", {})) == ([guard] if guard else []),
+          "Restored target does not import the dependency guard" if guard
+          else "Unexpected build assets for the core package")
 
 
 def report(feed, version, commit, digest, lock, cache, rid):
     check(re.fullmatch("[0-9a-f]{40}", commit), "Expected a full candidate commit")
     manifest = preview.verify(feed, version, commit, digest)
     data = json.loads(lock.read_text())
+    check(isinstance(data, dict) and {"targets", "libraries", "packageFolders"} <= set(data),
+          "Expected an application project.assets.json")
     cache = cache.resolve()
     folders = list(data["packageFolders"])
     check(len(folders) == 1 and Path(folders[0]).samefile(cache),
@@ -91,7 +112,7 @@ def report(feed, version, commit, digest, lock, cache, rid):
                                    for name in (f"{pkg}.{version}.nupkg" for pkg in packages)})
 
 
-if __name__ == "__main__":
+def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("feed", type=Path)
     parser.add_argument("version")
@@ -100,7 +121,19 @@ if __name__ == "__main__":
     parser.add_argument("lock", type=Path, help="Application project.assets.json")
     parser.add_argument("cache", type=Path, help="New isolated NUGET_PACKAGES directory used for this build")
     parser.add_argument("rid", choices=PLATFORMS)
+    options = vars(parser.parse_args(arguments))
+    advice = "Check the candidate, cache and selected target."
     try:
-        print(json.dumps(report(**vars(parser.parse_args())), indent=2, sort_keys=True))
-    except (OSError, KeyError, TypeError, AttributeError, ValueError, zipfile.BadZipFile):
-        parser.error("Could not verify the restored app packages. Check the candidate, cache and selected target.")
+        receipt = report(**options)
+    except (ValueError, OSError, zipfile.BadZipFile) as error:
+        # Each refusal names its check. None of these reasons names a private dependency.
+        parser.error(f"Could not verify the restored app packages: {error}. {advice}")
+    except (KeyError, TypeError, AttributeError) as error:
+        # A missing key could be a private dependency, so name only the kind of fault.
+        parser.error("Could not verify the restored app packages: the manifest or project.assets.json "
+                     f"has an unexpected structure ({type(error).__name__}). {advice}")
+    print(json.dumps(receipt, indent=2, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
