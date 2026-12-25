@@ -76,12 +76,12 @@ AdamE.Firestore.Peerless.FirestoreSnapshot.Metadata.get -> AdamE.Firestore.Peerl
 AdamE.Firestore.Peerless.FirestoreSnapshotMetadata
 AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.Deconstruct(out bool IsFromCache, out bool HasPendingWrites) -> void
 AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.Equals(AdamE.Firestore.Peerless.FirestoreSnapshotMetadata other) -> bool
+AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.FirestoreSnapshotMetadata() -> void
+AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.FirestoreSnapshotMetadata(bool IsFromCache, bool HasPendingWrites) -> void
 AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.HasPendingWrites.get -> bool
 AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.HasPendingWrites.init -> void
 AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.IsFromCache.get -> bool
 AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.IsFromCache.init -> void
-AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.FirestoreSnapshotMetadata() -> void
-AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.FirestoreSnapshotMetadata(bool IsFromCache, bool HasPendingWrites) -> void
 AdamE.Firestore.Peerless.FirestoreTimestamp
 AdamE.Firestore.Peerless.FirestoreTimestamp.Deconstruct(out long seconds, out int nanoseconds) -> void
 AdamE.Firestore.Peerless.FirestoreTimestamp.Equals(AdamE.Firestore.Peerless.FirestoreTimestamp other) -> bool
