@@ -25,7 +25,10 @@ github_read() {
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || exit 1
 [[ "$(github_read "repos/$GITHUB_REPOSITORY/commits/refs/tags/v$VERSION" --jq .sha)" == "$GITHUB_SHA" ]] || exit 1
 # A successful workflow can still contain skipped jobs. Require all five checks
-# in one completed hosted attempt before accepting that run as release evidence.
+# to have passed on hosted runners in the job list of the latest attempt. After
+# a partial rerun GitHub lists the jobs it carried over under the new attempt
+# number, so this accepts them and cannot tell which attempt ran each job.
+# scripts/test-preview-source.sh compares the required list with ci.yml.
 ci_run=$(github_read "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA" |
   jq -er --arg sha "$GITHUB_SHA" '
     .workflow_runs[0] | select(.head_sha == $sha and .head_branch == "main" and .event == "push"

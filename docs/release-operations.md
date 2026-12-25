@@ -39,11 +39,15 @@ settings for any additional shared runner access and verify the actual runner as
 in the source CI run. Stop if any job used a private machine. Recheck after a repository transfer.
 
 At staging and before each publishing login, `scripts/check-preview-source.sh` requires the
-latest push CI run for the selected main commit to have one complete passing attempt. All five
-jobs must match the expected names, hosted group and platform labels. If a partial rerun left
-only some jobs in the latest attempt, rerun **all jobs** on the same source run before staging.
-When CI changes, update the job list and its offline fixtures together. Keep the independent
-runner inventory check above.
+latest push CI run for the selected main commit to have passed. All five jobs in its latest
+attempt must match the expected names, hosted group and platform labels. After a partial rerun
+GitHub lists the jobs it did not rerun under the new attempt, so the check accepts results
+carried over from an earlier attempt of the same run. Open the run's attempt history to see
+which attempt ran each job.
+
+`scripts/test-preview-source.sh` reads the job names and labels from `.github/workflows/ci.yml`.
+When it fails after a CI change, update the job list in the check script in the same pull
+request. Keep the independent runner inventory check above.
 
 Keep **Require approval for all external contributors** enabled. Review workflow files, local
 actions, scripts and build targets before approving external contributions. Only the protected

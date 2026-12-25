@@ -10,6 +10,14 @@ scratch=$(mktemp -d)
 export scratch
 trap 'rm -rf "$scratch"' EXIT
 sleep() { echo "$1" >> "$scratch/delays"; }
+# Build the job fixture from the CI workflow, so a renamed, added or relabeled
+# job fails here until the required list in the check matches it.
+ci_jobs=$(awk '
+  /^jobs:/ { jobs = 1 }
+  jobs && sub(/^    name: /, "") { name = $0 }
+  jobs && sub(/^    runs-on: /, "") { print name "\t" $0; name = "" }
+' .github/workflows/ci.yml | jq -Rnc '[inputs | split("\t") | {name: .[0], labels: [.[1]]}]')
+export ci_jobs
 export -f sleep
 gh() {
   if [[ -n "${FAULT:-}" && "$2" == *"$FAULT"* ]]; then
@@ -22,22 +30,26 @@ gh() {
   case "$2" in
     */commits/refs/tags/v0.1.0-preview.1) echo "${TAG:-$GITHUB_SHA}" ;;
     */actions/workflows/ci.yml/runs\?*)
-      jq -n --arg sha "$GITHUB_SHA" --arg result "${CI_RESULT:-success}" --arg event "${EVENT:-push}" '
-        {workflow_runs:[{id:99,run_attempt:2,path:".github/workflows/ci.yml",head_sha:$sha,
-          head_branch:"main",event:$event,status:"completed",conclusion:$result}]}' ;;
-    */actions/runs/99/attempts/2/jobs\?per_page=100)
-      jq -n --arg sha "$GITHUB_SHA" --arg problem "${PROBLEM:-}" '
-        {total_count:5, jobs: (["Core library and tests", "Android shim, library and benchmark",
-          "Android managed receiver tests (emulator)", "iOS shim, library and benchmark",
-          "macOS NuGet dependencies and restore conflicts"] | map({
-            name:., head_sha:$sha, run_id:99, run_attempt:2, status:"completed", conclusion:"success",
-            runner_group_name:"GitHub Actions",
-            labels:[if test("^(macOS|iOS)") then "xcode-27" else "ubuntu-latest" end]}))}
+      jq -n --arg sha "$GITHUB_SHA" --arg result "${CI_RESULT:-success}" --arg event "${EVENT:-push}" \
+        --arg path "${RUN_PATH:-.github/workflows/ci.yml}" --arg branch "${BRANCH:-main}" \
+        --arg status "${RUN_STATUS:-completed}" --argjson id "${RUN_ID:-99}" --argjson attempt "${ATTEMPT:-2}" '
+        {workflow_runs:[{id:$id,run_attempt:$attempt,path:$path,head_sha:$sha,
+          head_branch:$branch,event:$event,status:$status,conclusion:$result}]}' ;;
+    */actions/runs/*/attempts/*/jobs\?per_page=100)
+      # Answer for whichever run and attempt the check asks about, so only its
+      # own number checks can reject a malformed id.
+      local run=${2#*/actions/runs/} attempt=${2#*/attempts/}
+      jq -n --arg sha "$GITHUB_SHA" --arg problem "${PROBLEM:-}" --argjson jobs "$ci_jobs" \
+        --argjson run "${run%%/*}" --argjson attempt "${attempt%%/*}" '
+        {total_count:($jobs | length), jobs: ($jobs | map(. + {
+            head_sha:$sha, run_id:$run, run_attempt:$attempt, status:"completed", conclusion:"success",
+            runner_group_name:"GitHub Actions"}))}
         | if $problem=="missing" then del(.jobs[1]) | .total_count=4
           elif $problem=="duplicate" then .jobs[0]=.jobs[1]
           elif $problem=="skipped" then .jobs[2].conclusion="skipped"
+          elif $problem=="running" then .jobs[2].status="in_progress"
           elif $problem=="host" then .jobs[3].runner_group_name="Default"
-          elif $problem=="label" then .jobs[4].labels=["ubuntu-latest"]
+          elif $problem=="label" then .jobs[4].labels=["self-hosted"]
           elif $problem=="commit" then .jobs[0].head_sha="other"
           elif $problem=="attempt" then .jobs[2].run_attempt=1
           elif $problem=="run" then .jobs[1].run_id=100
@@ -68,7 +80,16 @@ reject GITHUB_RUN_ATTEMPT=2
 reject TAG=moved
 reject CI_RESULT=failure
 reject EVENT=pull_request
-for problem in missing duplicate skipped host label commit attempt run partial; do
+reject RUN_PATH=.github/workflows/other.yml
+reject BRANCH=topic
+reject RUN_STATUS=in_progress
+for number in '"99"' 0 99.5; do
+  reject RUN_ID="$number"
+done
+for number in '"2"' 0 2.5; do
+  reject ATTEMPT="$number"
+done
+for problem in missing duplicate skipped running host label commit attempt run partial; do
   reject PROBLEM="$problem"
 done
 [[ ! -e "$scratch/delays" ]] || exit 1
