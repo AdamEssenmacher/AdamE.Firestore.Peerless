@@ -27,8 +27,10 @@ def check_package(cache, package, version, metadata, assets, hashes):
         names = [n for n in contents.namelist() if n.startswith(("lib/", "buildTransitive/")) and not n.endswith("/")]
         if package != CORE:
             native = "peerless-shim-release.aar" if package.endswith(".Android") else package + ".resources.zip"
-            check(any(n.startswith("lib/") and n.endswith("/" + native) for n in names)
-                  and f"buildTransitive/{package}.targets" in names, "Missing mobile payload")
+            frameworks = [n.split("/")[1] for n in names if n.startswith("lib/") and n.endswith("/" + native)]
+            # The guard sits in the same framework folder as lib. At the root it would apply to every framework.
+            check(len(frameworks) == 1 and f"buildTransitive/{frameworks[0]}/{package}.targets" in names,
+                  "Missing mobile payload")
         for name in names:
             if name.endswith(".xml"):  # NuGet can skip XML documentation.
                 continue

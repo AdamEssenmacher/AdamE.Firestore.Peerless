@@ -28,7 +28,7 @@ spec.loader.exec_module(consumer)
 
 
 class PilotRestoreTests(unittest.TestCase):
-    def prepare(self, rid="android-arm64"):
+    def prepare(self, rid="android-arm64", guard="buildTransitive/net11.0/"):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
@@ -54,7 +54,7 @@ class PilotRestoreTests(unittest.TestCase):
                 z.writestr(dll, b"managed")
                 if package != pilot.CORE:
                     z.writestr(self.native, b"native")
-                    z.writestr("buildTransitive/" + package + ".targets", b"targets")
+                    z.writestr(guard + package + ".targets", b"targets")
                 z.extractall(self.folder)
             self.archive = self.folder / name.lower()
             self.archive.write_bytes((feed / name).read_bytes())
@@ -81,6 +81,12 @@ class PilotRestoreTests(unittest.TestCase):
                 self.assertNotIn(str(self.cache.parent), json.dumps(result))
                 self.data["libraries"]["Private.Binding/1"]["sha512"] = "changed"
                 self.assertNotEqual(result["other_packages_sha256"], self.report()["other_packages_sha256"])
+
+    def test_guard_outside_the_lib_framework_folder_is_rejected(self):
+        for guard in ("buildTransitive/", "buildTransitive/net10.0/"):
+            with self.subTest(guard=guard), self.assertRaisesRegex(ValueError, "Missing mobile payload"):
+                self.prepare(guard=guard)
+                self.report()
 
     def test_mismatched_restore_is_rejected(self):
         for fault in ("commit", "digest", "cache", "rid", "sha512", "project", "version",
@@ -110,7 +116,7 @@ class PilotRestoreTests(unittest.TestCase):
                 elif fault == "native":
                     (self.folder / self.native).write_bytes(b"wrong")
                 elif fault == "targets":
-                    next((self.folder / "buildTransitive").glob("*.targets")).write_bytes(b"wrong")
+                    next((self.folder / "buildTransitive").rglob("*.targets")).write_bytes(b"wrong")
                 self.report()
 
 
