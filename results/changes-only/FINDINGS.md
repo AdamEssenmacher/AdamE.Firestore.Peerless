@@ -37,8 +37,11 @@ are medians of two samples per mode.
 - **Managed allocation follows the same pattern.** At 1,000 documents an update allocates 3,449 KiB with Peerless,
   against 37 KiB (Pixel) and 217 KiB (iPhone) for changes only.
 - **Peers still favour Peerless.** A changes-only update creates about 51 `NSObject` peers on the iPhone and adds
-  about 130 JNI global references on the Pixel; Peerless adds none. The changes-only listener's absolute JNI count at
-  1,000 documents peaked at 4,238 (Peerless: 83), mostly references the first load left behind.
+  about 36 JNI global references on the Pixel; Peerless adds none. Those references stay until a collection, so
+  they add up from one update to the next: the benchmark forces a collection after every fifth update, and between
+  two of them the peak stood 75 to 186 above the count just after the last one (median 130). During updates at
+  1,000 documents the changes-only listener's absolute JNI count had a median peak of 4,238 and reached 4,296
+  before the next forced collection (Peerless: 83), mostly references the first load left behind.
 - **First loads are unchanged.** The first snapshot lists every document as added, so `peered-changes` does the same
   work as `peered` there, and Peerless is 24–68× faster than either.
 - **Collections.** A changes-only update ran no GC inside the callback at any size. Peerless ran a median of one per

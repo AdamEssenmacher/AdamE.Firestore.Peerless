@@ -689,6 +689,35 @@ frames_lines() { # <full frames among the 1000-document updates>: one line per q
 }
 frames_lines 1
 refused "android frames: an update arrived in full" "not every query 1000 update arrived as a changes-only frame" frames-refused
+# The line's counts have to be the samples' as well as each other's: a line that counted no updates agrees with
+# itself, and so does another run's.
+frames_lines 0
+frames_updates="$(awk -F, '$1 == "query" && $2 == 1000 && $4 == "update"' "${frames_run%-run.txt}-samples.csv" | wc -l | tr -d ' ')"
+sed -i.bak -E '/^frames: query 1000:/s/; [0-9]+ update callbacks: full \+0, changes \+[0-9]+$/; 0 update callbacks: full +0, changes +0/' "$frames_run"
+refused "android frames: a line that counted no updates" "counts 0 query 1000 update callbacks" frames-refused
+contains "android frames: a line that counted no updates: the samples' count" "but its samples have $frames_updates, so the run file and the samples are not of the same callbacks" "$(compare_frames frames-refused || true)"
+frames_lines 0
+sed -i.bak -E "/^frames: query 1000:/s/; [0-9]+ update callbacks: full \\+0, changes \\+[0-9]+\$/; $((frames_updates + 1)) update callbacks: full +0, changes +$((frames_updates + 1))/" "$frames_run"
+refused "android frames: a line that counted one update more" "counts $((frames_updates + 1)) query 1000 update callbacks" frames-refused
+# One line a size: with two, nothing says which listener the samples are of.
+frames_lines 0
+frames_again="$(grep '^frames: query 1000:' "$frames_run")" # not straight into the file: GNU grep won't read its own output
+echo "$frames_again" >> "$frames_run"
+refused "android frames: two lines for one size" "2 'frames: query 1000:' lines in its run file" frames-refused
+# A line that counts nothing shows nothing.
+frames_lines 0
+sed -i.bak -E '/^frames: query 1000:/s/; [0-9]+ update callbacks: .*$//' "$frames_run"
+refused "android frames: a line without its counts" "not every query 1000 update arrived as a changes-only frame (frames: query 1000: full 1, changes 0 at the initial snapshot)" frames-refused
+# A run of this mode that failed is refused even when its lines read well: the app writes an update's sample before
+# it checks the result the callback rebuilt, so the failed callback is among the samples. One outcome line, too.
+frames_lines 0
+sed -i.bak 's/^outcome: completed$/outcome: failed/' "$frames_run"
+refused "android frames: a failed run whose lines read well" "a peerless-changes run whose run file does not say 'outcome: completed' (outcome: failed)" frames-refused
+sed -i.bak 's/^outcome: failed$/outcome: completed/' "$frames_run"
+echo "outcome: failed" >> "$frames_run"
+refused "android frames: two outcomes" "does not say 'outcome: completed' (outcome: completed, outcome: failed)" frames-refused
+sed -i.bak '$d' "$frames_run"
+expect "android frames: the run file's outcome is back" "outcome: completed" "$(grep '^outcome: ' "$frames_run")"
 frames_lines 0
 echo "verifyChanges: same as the full frames (4 snapshots, 3 compared)" >> "$frames_run"
 compare_frames frames-android > /dev/null || fail "compare-android.py failed with peerless-changes"
@@ -865,6 +894,29 @@ cp -R "$work/py/android/changes-r1" "$work/py/android/changes-r2"
 sed -i.bak 's/^bulkUpdates: 8 per case/bulkUpdates: 20 per case/' "$work/py/android/changes-r2/peered-changes-run.txt"
 refused "android bulk: runs of different lengths" "repeated each case a different number of times (bulkUpdates: 20, 8)" bulk-refused "$work/py/android/changes-r2"
 rm -rf "$work/py/android/changes-r2"
+# The app writes a bulk callback's sample before it checks the callback, in every mode, so a run that failed there
+# has the failed callback among its samples. A run with bulk rows that did not complete is refused whatever its mode:
+# one that says it failed (its folder is the pending/ one the launcher leaves), and one cut short before it said.
+cp -R "$work/py/android/changes-r1" "$work/py/android/changes-failed"
+sed -i.bak 's/^outcome: completed$/outcome: failed/' "$work/py/android/changes-failed/peered-changes-run.txt"
+echo "bulk: update-250 2: 124 of 1000 documents changed in the callback; 124 DocumentChanges; failed the check" >> "$work/py/android/changes-failed/peered-changes-run.txt"
+refused "android bulk: a failed peered-changes run" "a run with bulk rows whose run file does not say 'outcome: completed' (outcome: failed)" bulk-refused "$work/py/android/changes-failed"
+rm -rf "$work/py/android/changes-failed"
+cp -R "$work/py/android/20261103-143804-peerless-direct-r1" "$work/py/android/direct-cut-short"
+bulk_rows "$work/py/android/direct-cut-short" peerless-direct 8 "9000 10000 11000 7000 8000 9000" 4 "30 30 60 11 12 13" "5000 5000 5000 5000 5000 5000"
+sed -i.bak '/^outcome: /d' "$work/py/android/direct-cut-short/peerless-direct-run.txt"
+refused "android bulk: a peerless-direct run cut short" "a run with bulk rows whose run file does not say 'outcome: completed' (no outcome line)" bulk-refused "$work/py/android/direct-cut-short"
+rm -rf "$work/py/android/direct-cut-short"
+cp -R "$work/py/android/frames-r1" "$work/py/android/frames-failed"
+sed -i.bak 's/^outcome: completed$/outcome: failed/' "$work/py/android/frames-failed/peerless-changes-run.txt"
+refused "android bulk: a failed peerless-changes run whose lines read well" "a run with bulk rows whose run file does not say 'outcome: completed' (outcome: failed)" bulk-refused "$work/py/android/frames-failed"
+rm -rf "$work/py/android/frames-failed"
+# A run without the bulk phase is still listed with the outcome it had, as before.
+cp -R "$work/py/android/20261103-143548-peered-r1" "$work/py/android/peered-failed"
+sed -i.bak 's/^outcome: completed$/outcome: failed/' "$work/py/android/peered-failed/peered-run.txt"
+compare_frames outcome-android "$work/py/android/peered-failed" > /dev/null || fail "compare-android.py refused a failed run without bulk rows"
+contains "android: a failed run without bulk rows keeps its outcome in the table" "| peered-failed | peered | failed |" "$(cat "$work/outcome-android.md")"
+rm -rf "$work/py/android/peered-failed"
 python3 -I "$root/scripts/summarize-benchmark.py" "$work/py/android/frames-r1" > /dev/null || fail "summarize-benchmark.py failed with bulk rows"
 contains "summary bulk rows" "| bulk | 1000 | update-250 | 3 |" "$(cat "$work/py/android/frames-r1/summary.md")"
 # The published comparisons come out of their run folders as they were published: no mode or phase added since

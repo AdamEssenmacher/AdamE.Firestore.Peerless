@@ -85,12 +85,25 @@ def frames_proof(run, run_text, rows):
     frame it measured."""
     sizes = sorted({int(row["size"]) for row in rows if row["phase"] == "query"})
     for size in sizes:
-        line = re.search(rf"^frames: query {size}: .*; (\d+) update callbacks: full \+(\d+), changes \+(\d+)$", run_text, re.M)
-        if not line:
+        said = re.findall(rf"^frames: query {size}: .*$", run_text, re.M)
+        if not said:
             sys.exit(f"{run}: a peerless-changes run with no 'frames: query {size}:' line in its run file, so nothing "
                      "shows that its updates arrived as changes-only frames. Leave the run out.")
-        if line.group(2) != "0" or line.group(3) != line.group(1):
-            sys.exit(f"{run}: not every query {size} update arrived as a changes-only frame ({line.group(0)}). "
+        # The app writes one when the size's listener ends. Two are two listeners' worth, and which of them the
+        # samples are of is then anyone's guess.
+        if len(said) > 1:
+            sys.exit(f"{run}: {len(said)} 'frames: query {size}:' lines in its run file, where a run writes one, so "
+                     "the run file is not of one run. Leave the run out.")
+        line = re.fullmatch(r".*; (\d+) update callbacks: full \+(\d+), changes \+(\d+)", said[0])
+        if not line or line.group(2) != "0" or line.group(3) != line.group(1):
+            sys.exit(f"{run}: not every query {size} update arrived as a changes-only frame ({said[0]}). "
+                     "Leave the run out.")
+        # The line's counts agree with each other, which says nothing about the samples: they have to be of as
+        # many update callbacks as the line counted, or it is another run's line (or no update was counted at all).
+        updates = sum(1 for row in rows if row["phase"] == "query" and int(row["size"]) == size and row["kind"] == "update")
+        if int(line.group(1)) != updates:
+            sys.exit(f"{run}: its run file counts {line.group(1)} query {size} update callbacks ({said[0]}), but its "
+                     f"samples have {updates}, so the run file and the samples are not of the same callbacks. "
                      "Leave the run out.")
     # A bulk case is both kinds of frame once the shim backs off, so each bulk row is given the kind its callback
     # arrived as (row["frame"]): the run file has a 'bulk:' line per callback, named by case and sequence as the
@@ -153,7 +166,21 @@ for run in runs:
             commits[(mode, int(row["size"]), row["kind"])].append(row)
     if mode == "peerless-changes":
         frames_proof(run, run_text, run_rows)
-    if any(row["phase"] == "bulk" for row in run_rows):
+    has_bulk = any(row["phase"] == "bulk" for row in run_rows)
+    if has_bulk or mode == "peerless-changes":
+        # The app writes a sample before it checks the callback it is of: a bulk callback's in every mode
+        # (BenchmarkPhases: Record, then BulkArrived), and every update's in peerless-changes (the result it
+        # rebuilt is checked after it). So the samples of a run that failed there include the callback that failed
+        # it, and only the run file says so: its lines can read as well as a good run's. A run that did not
+        # complete is not pooled. One outcome line, as the app writes, so this and the Runs table read the same.
+        outcomes = re.findall(r"^outcome: (.*)$", run_text, re.M)
+        if outcomes != ["completed"]:
+            sys.exit(f"{run}: a {'run with bulk rows' if has_bulk else 'peerless-changes run'} whose run file does "
+                     "not say 'outcome: completed' "
+                     f"({', '.join('outcome: ' + ended for ended in outcomes) if outcomes else 'no outcome line'}). "
+                     "Such a callback's sample is written before the callback is checked, so the samples of a "
+                     "failed or cut-short run can include the callback that failed it. Leave the run out.")
+    if has_bulk:
         repeated = re.search(r"^bulkUpdates: (\d+) per case", run_text, re.M)
         bulk_updates.add(int(repeated.group(1)) if repeated else None)
     summary = (run / "summary.md").read_text() if (run / "summary.md").exists() else ""
