@@ -79,6 +79,9 @@ def checks(read=get):
             break
         page += 1
     yield "Preview environment defines NUGET_USER", found
+    # The runbook sends reporters to a Security tab button that exists only while this is on.
+    yield "Private vulnerability reporting is enabled", (
+        read("private-vulnerability-reporting")["enabled"] is True)
 
 
 def main():

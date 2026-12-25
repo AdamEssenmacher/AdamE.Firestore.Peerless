@@ -81,9 +81,9 @@ that the account may publish. Publication still requires the independent #93 app
    Verify the environment and [trusted publishing policy](mobile-preview.md#configure-once-before-staging)
    for the correct account, repository, workflow and environment. Enable GitHub's
    [private vulnerability reporting](https://docs.github.com/en/code-security/security-advisories/working-with-repository-security-advisories/configuring-private-vulnerability-reporting-for-a-repository)
-   so consumers have a private way to report a security problem. Run offline checks with
-   `python3 -B scripts/test-preview.py`, `scripts/test-preview-source.sh` and
-   `python3 -B scripts/test-release-preflight.py`. Resolve every preflight blocker.
+   so consumers have a private way to report a security problem. The preflight blocks while it is
+   off. Run offline checks with `python3 -B scripts/test-preview.py`, `scripts/test-preview-source.sh`
+   and `python3 -B scripts/test-release-preflight.py`. Resolve every preflight blocker.
 3. **Stage.** Wait for successful push CI on the exact reviewed main commit. Follow the
    [staging procedure](mobile-preview.md#stage-qualify-approve). Record the commit, tag, run URL, artifact
    ID, manifest digest and six hashes. Never promote a PR rehearsal. Rebuilding invalidates qualification.
