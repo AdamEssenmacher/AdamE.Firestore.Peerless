@@ -16,6 +16,7 @@ import com.google.firebase.firestore.QuerySnapshot;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.concurrent.Executor;
 
 /**
  * Registers Firestore listeners whose snapshots are encoded here, on the callback thread, and delivered to .NET as one
@@ -38,11 +39,28 @@ public final class PeerlessListeners {
     @NonNull
     public static ListenerRegistration listen(@NonNull Query query, @NonNull FrameSink sink, int delivery,
                                               boolean timed, boolean includeMetadataChanges) {
+        return listenQuery(query, sink, delivery, timed, includeMetadataChanges, null);
+    }
+
+    /** Internal benchmark only. Post to the same main looper, recording when Firestore requests dispatch. */
+    @NonNull
+    public static ListenerRegistration listenScheduled(@NonNull Query query, @NonNull FrameSink sink,
+                                                       int delivery, boolean includeMetadataChanges) {
+        return listenQuery(query, sink, delivery, true, includeMetadataChanges,
+                new QueryDispatch(com.google.android.gms.tasks.TaskExecutors.MAIN_THREAD));
+    }
+
+    public static long dispatchStartNanos() {
+        return QueryDispatch.startNanos();
+    }
+
+    private static ListenerRegistration listenQuery(Query query, FrameSink sink, int delivery, boolean timed,
+                                                     boolean includeMetadataChanges, @Nullable Executor executor) {
         Encoder encoder = BuildConfig.TRACE_RACE
                 ? new DiagnosticEncoder(sink, delivery, timed)
                 : new Encoder(sink, delivery, timed);
         MetadataChanges metadata = includeMetadataChanges ? MetadataChanges.INCLUDE : MetadataChanges.EXCLUDE;
-        return query.addSnapshotListener(metadata, new EventListener<QuerySnapshot>() {
+        EventListener<QuerySnapshot> listener = new EventListener<QuerySnapshot>() {
             @Override
             public void onEvent(@Nullable QuerySnapshot snapshot, @Nullable FirebaseFirestoreException error) {
                 if (BuildConfig.TRACE_RACE)
@@ -69,7 +87,9 @@ public final class PeerlessListeners {
                     ((DiagnosticEncoder) encoder).trace("encoded");
                 encoder.deliver(start, cpu);
             }
-        });
+        };
+        return executor == null ? query.addSnapshotListener(metadata, listener)
+                : query.addSnapshotListener(executor, metadata, listener);
     }
 
     @NonNull

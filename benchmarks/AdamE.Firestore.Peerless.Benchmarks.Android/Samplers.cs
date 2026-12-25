@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Threading.Channels;
 using AdamE.Firestore.Peerless.Android;
 using Firebase.Firestore;
+using AdamE.Firestore.Peerless.Android.Shim;
 
 namespace AdamE.Firestore.Peerless.Benchmarks;
 
@@ -36,12 +37,14 @@ internal sealed record Sample(
 /// <param name="EncodeCpuMicroseconds">Thread CPU time encoding the frame.</param>
 /// <param name="DotnetMicroseconds">.NET entry to fully decoded.</param>
 /// <param name="FrameBytes">The frame's size.</param>
+/// <param name="DispatchMicroseconds">Optional interval from executor submission to Java callback entry.</param>
 internal sealed record JavaSide(
     double ToDotnetMicroseconds,
     double EncodeMicroseconds,
     double EncodeCpuMicroseconds,
     double DotnetMicroseconds,
-    int FrameBytes);
+    int FrameBytes,
+    double? DispatchMicroseconds);
 
 internal interface ISampler
 {
@@ -192,6 +195,7 @@ internal sealed class PeerlessSampler : IFrameObserver, ISampler
             WorkloadSink(sample, Latest);
     }
 
+    public bool TimeDispatch { get; init; }
     private FrameArrival arrival;
     private ProbeReading before;
     private FirestoreSnapshot? pending;
@@ -230,7 +234,8 @@ internal sealed class PeerlessSampler : IFrameObserver, ISampler
             arrival.EncodeNanos / 1000.0,
             arrival.EncodeCpuNanos / 1000.0,
             Probes.Microseconds(arrival.ArrivedTimestamp, after.Timestamp),
-            arrival.Length);
+            arrival.Length,
+            TimeDispatch ? (arrival.StartNanos - PeerlessListeners.DispatchStartNanos()) / 1000.0 : null);
         Latest = pending ?? Latest;
         Publish(Samplers.Build(
             pending?.Metadata.IsFromCache ?? false,

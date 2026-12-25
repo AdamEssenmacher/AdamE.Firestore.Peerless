@@ -22,7 +22,7 @@ internal sealed class ResultWriter : IDisposable
         Line(samples,
             "phase,size,seq,kind,from_cache,documents,values,main_thread,wall_us,thread_cpu_us,alloc_bytes,"
             + "gref_before,gref_after,gref_delta,gref_peak,gref_peak_delta,gref_last_settled,gref_peak_over_settled,wgref_before,wgref_after,gen0,gen1,gen2,gc_pause_us,write_to_done_ms,"
-            + "java_to_dotnet_us,java_encode_us,java_encode_cpu_us,dotnet_us,frame_bytes");
+            + "java_to_dotnet_us,java_encode_us,java_encode_cpu_us,dotnet_us,frame_bytes,dispatch_us");
         Line(settled, "phase,size,point,gref,wgref,surfaced_peers");
     }
 
@@ -60,7 +60,8 @@ internal sealed class ResultWriter : IDisposable
             sample.Java is { } encode ? Invariant(encode.EncodeMicroseconds) : string.Empty,
             sample.Java is { } encodeCpu ? Invariant(encodeCpu.EncodeCpuMicroseconds) : string.Empty,
             sample.Java is { } dotnet ? Invariant(dotnet.DotnetMicroseconds) : string.Empty,
-            sample.Java is { } frame ? Invariant(frame.FrameBytes) : string.Empty));
+            sample.Java is { } frame ? Invariant(frame.FrameBytes) : string.Empty,
+            sample.Java?.DispatchMicroseconds is { } dispatch ? Invariant(dispatch) : string.Empty));
 
     public void Settled(string phase, int size, string point, int global, int weak, int peers) =>
         Line(settled, string.Join(',', phase, Invariant(size), point, Invariant(global), Invariant(weak), Invariant(peers)));

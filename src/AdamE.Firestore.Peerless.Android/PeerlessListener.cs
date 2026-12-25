@@ -118,7 +118,7 @@ public static class PeerlessListener
         Action<Exception> onError,
         FrameDelivery delivery,
         IFrameObserver? observer,
-        bool includeMetadataChanges = false)
+        bool includeMetadataChanges = false, bool timeDispatch = false)
     {
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(onSnapshot);
@@ -128,7 +128,9 @@ public static class PeerlessListener
             snapshot => onSnapshot((FirestoreQuerySnapshot)snapshot),
             onError,
             observer);
-        return Register(receiver, () => PeerlessListeners.Listen(query, receiver, (int)delivery, receiver.Timed, includeMetadataChanges));
+        return Register(receiver, () => timeDispatch && receiver.Timed
+            ? PeerlessListeners.ListenScheduled(query, receiver, (int)delivery, includeMetadataChanges)
+            : PeerlessListeners.Listen(query, receiver, (int)delivery, receiver.Timed, includeMetadataChanges));
     }
 
     internal static IDisposable Listen(

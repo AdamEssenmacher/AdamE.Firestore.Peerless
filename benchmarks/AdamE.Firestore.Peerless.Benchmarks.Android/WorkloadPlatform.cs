@@ -27,8 +27,12 @@ internal sealed partial class BenchmarkRunner
                                         : query.AddSnapshotListener(sampler);
             return new PeeredRegistration(registration, sampler);
         }
-        var direct = new PeerlessSampler { WorkloadSink = receive };
-        return PeerlessListener.Listen(query, direct.OnSnapshot, direct.OnError, Delivery, direct, metadata);
+        var direct = new PeerlessSampler
+        {
+            WorkloadSink = receive,
+            TimeDispatch = options.Workload is "backlog" or "backlog-reverse"
+        };
+        return PeerlessListener.Listen(query, direct.OnSnapshot, direct.OnError, Delivery, direct, metadata, direct.TimeDispatch);
     }
 
     private async Task<DisplayWatch> WatchDisplay(DisplayIntervals ticks)

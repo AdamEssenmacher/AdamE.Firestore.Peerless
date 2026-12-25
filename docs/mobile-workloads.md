@@ -141,3 +141,36 @@ least one 50-write checkpoint exists. It never promotes them into a successful s
 Regenerate a diagnostic for a failed app run with matching host and app identity using
 `python3 scripts/summarize-workload.py "$RUN_DIR" backlog-reverse peerless-direct --partial`.
 Earlier five-case runs remain readable without a deadline marker or the new stage data.
+
+### Locating delay on Android
+
+Android direct backlog sweeps opt into a timing wrapper around the Google Tasks main
+executor. All other profiles and public listeners keep their existing dispatch path.
+The wrapper timestamps submission on the SDK thread and associates that timestamp
+with the exact runnable while it executes. The shim already timestamps Java listener
+entry before encoding. The difference is `dispatch_us` in the samples CSV. It includes
+the post, waiting for the main thread, and any work inside the runnable before listener
+entry. It is an upper bound on time in that main queue. The clock reads and extra
+wrapper can perturb scheduling.
+
+For each observed update, subtract callback wall time, dispatch and the corresponding
+REST request duration from write-to-conversion latency. This estimates elapsed time
+from REST completion to the SDK requesting dispatch. A negative value means dispatch
+was requested before the REST response arrived. The emulator, transport, Firestore
+client, contention and earlier callback work can all influence the measurement.
+Compare the two parts per version before computing percentiles. Subtracting aggregate
+percentiles would combine different events. The older reports have no submission
+timestamps and cannot make this distinction.
+
+[Paired Pixel measurements](../results/mobile-workloads/20261224-dispatch/README.md)
+compare the timing budget across all six cases. The five-document page and the 10-
+and 100-document collections stayed within that budget on this hardware. Start small
+and measure rendering alongside listener delivery.
+
+**Match diagnostic builds to the package source.** The Android benchmark uses
+internal managed and JNI methods, including `listenScheduled` and `dispatchStartNanos`.
+Use a candidate built from the same source as the harness. The earlier
+`0.1.0-preview.12` package lacks these methods. To replay its repeat-cycle evidence,
+use the harness from [#139](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/pull/139)
+before this instrumentation. Rebuild the candidate for the combined source before
+qualifying the new diagnostics. Normal public application APIs do not require these probes.
