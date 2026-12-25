@@ -67,23 +67,33 @@ def check_ios(root, payload, assembly, scratch):
                     require(f"_{entry}" in symbols.split(), f"{identifier}/{arch} missing {entry}")
 
 
+def check_macos(root, archive):
+    # The app compiles these sources into its own host image, so they must match the managed assembly.
+    folders = ("ios/PeerlessShim/src", "ios/PeerlessShim/include", "macos/PeerlessMacNative")
+    sources = [root / "Package.swift", *(path for folder in folders for path in (root / folder).rglob("*")
+                                         if path.is_file())]
+    expected = {f"swift/PeerlessMacNative/{path.relative_to(root).as_posix()}": path.read_bytes() for path in sources}
+    packaged = {name: archive.read(name) for name in archive.namelist() if name.startswith("swift/")}
+    require(packaged == expected, "packaged Swift package differs from its sources")
+
+
 def validate(root, archive, package, version):
     metadata = ET.fromstring(archive.read(f"{package}.nuspec")).find("{*}metadata")
     require(metadata.findtext("{*}id") == package and metadata.findtext("{*}version") == version,
             f"wrong package identity for {package}")
     platform = package.split(".")[-1]
-    if platform in ("Peerless", "Android", "iOS"):
-        repo = "https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless"
-        source = metadata.find("{*}repository")
-        license_node = metadata.find("{*}license")
-        require(source is not None and source.get("type") == "git" and source.get("url") == repo
-                and metadata.findtext("{*}projectUrl") == repo, f"wrong repository for {package}")
-        require(license_node is not None and license_node.get("type") == "expression"
-                and license_node.text == "MIT", f"wrong license for {package}")
-        require("Firestore" in metadata.findtext("{*}description", ""), f"missing description for {package}")
-        require(metadata.findtext("{*}readme") == "README.md" and
-                archive.read("README.md") == (root / "src/MobileREADME.md").read_bytes(),
-                f"missing or stale README for {package}")
+    repo = "https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless"
+    source = metadata.find("{*}repository")
+    license_node = metadata.find("{*}license")
+    require(source is not None and source.get("type") == "git" and source.get("url") == repo
+            and metadata.findtext("{*}projectUrl") == repo, f"wrong repository for {package}")
+    require(license_node is not None and license_node.get("type") == "expression"
+            and license_node.text == "MIT", f"wrong license for {package}")
+    require("Firestore" in metadata.findtext("{*}description", ""), f"missing description for {package}")
+    readme = f"src/{package}/README.md" if platform == "macOS" else "src/MobileREADME.md"
+    require(metadata.findtext("{*}readme") == "README.md" and
+            archive.read("README.md") == (root / readme).read_bytes(),
+            f"missing or stale README for {package}")
     tfm = "net11.0" if platform == "Peerless" else f"net11.0-{platform.lower()}"
     # Workloads add the platform version to the package's TFM folder.
     suffix = "" if platform == "Peerless" else r"(?:[0-9]+(?:\.[0-9]+)*)?"
@@ -91,11 +101,14 @@ def validate(root, archive, package, version):
     require(len(folders) == 1 and re.fullmatch(re.escape(tfm) + suffix, next(iter(folders))),
             f"expected one lib/{tfm} folder for {package}, found {sorted(folders)}")
     framework = folders.pop()
-    # A guard outside lib's framework folder makes NuGet accept unsupported frameworks.
-    guards = [name for name in archive.namelist() if name.startswith("buildTransitive/")]
-    expected = [f"buildTransitive/{framework}/{package}.targets"] if platform in ("Android", "iOS") else []
-    require(guards == expected, f"wrong dependency guard for {package}: expected {expected}, found {guards}")
+    # A build file outside lib's framework folder makes NuGet accept unsupported frameworks.
+    imports = [name for name in archive.namelist() if name.startswith(("build/", "buildTransitive/"))]
+    expected = {"Android": [f"buildTransitive/{framework}/{package}.targets"],
+                "iOS": [f"buildTransitive/{framework}/{package}.targets"],
+                "macOS": [f"build/{framework}/{package}.props"]}.get(platform, [])
+    require(imports == expected, f"wrong build files for {package}: expected {expected}, found {imports}")
     prefix = f"lib/{framework}/"
+    require(prefix + package + ".xml" in archive.namelist(), f"missing XML documentation for {package}")
     assembly = archive.read(prefix + package + ".dll")
     built = root / "src" / package / "bin/Release" / tfm / f"{package}.dll"
     require(assembly == built.read_bytes(), f"wrong managed assembly in {package}")
@@ -104,4 +117,6 @@ def validate(root, archive, package, version):
             check_android(root, archive.read(prefix + AAR.name), assembly, Path(directory))
         elif platform == "iOS":
             check_ios(root, archive.read(prefix + package + ".resources.zip"), assembly, Path(directory))
+        elif platform == "macOS":
+            check_macos(root, archive)
     print(f"Validated {package} {version} ({framework})")

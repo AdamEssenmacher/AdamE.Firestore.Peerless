@@ -1,19 +1,48 @@
 using System.Buffers;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 
 namespace AdamE.Firestore.Peerless.macOS;
 
-/// <summary>Query field names use dots to address nested fields, as update field names do.</summary>
+/// <summary>A query on one collection.</summary>
+/// <remarks>Query field names use dots to address nested fields, as update field names do.</remarks>
+/// <param name="Filters">Fields and the values they must equal. A document must match all of them.</param>
+/// <param name="OrderBy">The field to order by, or <see langword="null"/> for Firestore's own order. Documents without
+/// this field are left out.</param>
+/// <param name="Descending">Order from the highest value down. Needs <paramref name="OrderBy"/>.</param>
+/// <param name="Limit">The most documents to return, or <see langword="null"/> for no limit.</param>
 public sealed record FirestoreQuery(
     IReadOnlyList<KeyValuePair<string, FirestoreValue>> Filters,
     string? OrderBy = null,
     bool Descending = false,
     int? Limit = null);
 
-public enum FirestoreWriteKind { Set, Merge, Update, Delete }
+/// <summary>What a <see cref="FirestoreWrite"/> does to its document.</summary>
+public enum FirestoreWriteKind
+{
+    /// <summary>Creates the document, or replaces all of it.</summary>
+    Set,
 
+    /// <summary>Creates the document, or changes only the named fields. A dot in a field name is part of the
+    /// name.</summary>
+    Merge,
+
+    /// <summary>Changes only the named fields. Dots in a field name address nested fields. The server rejects the batch
+    /// if the document doesn't exist.</summary>
+    Update,
+
+    /// <summary>Deletes the document. The write can't have fields.</summary>
+    Delete,
+}
+
+/// <summary>One write in an atomic batch. A field may appear in only one of the three lists.</summary>
+/// <param name="DocumentPath">The document's path from the database root, such as <c>rooms/lobby</c>.</param>
+/// <param name="Kind">What to do to the document.</param>
+/// <param name="Fields">Fields to store, with their values. Bytes, geo points and maps can't be sent.</param>
+/// <param name="Increments">Fields the server adds a number to.</param>
+/// <param name="ServerTimestamps">Fields the server sets to the time it accepts the batch.</param>
 public sealed record FirestoreWrite(
     string DocumentPath,
     FirestoreWriteKind Kind,
@@ -23,6 +52,16 @@ public sealed record FirestoreWrite(
 
 internal static class FirestoreRequest
 {
+    // The native side reads these strings up to the first NUL, so it would use a different document, collection, host or
+    // library. Batch paths travel as JSON, which keeps the NUL, but no listener could then follow that document.
+    public static void ThrowIfContainsNul(string value,
+        [CallerArgumentExpression(nameof(value))] string? paramName = null)
+    {
+        ArgumentNullException.ThrowIfNull(value, paramName);
+        if (value.Contains('\0'))
+            throw new ArgumentException("The value contains a NUL character (U+0000).", paramName);
+    }
+
     public static string Query(FirestoreQuery query) => Encode(writer =>
     {
         if (query.Descending && query.OrderBy is null)
@@ -55,6 +94,7 @@ internal static class FirestoreRequest
         writer.WriteStartArray();
         foreach (var write in writes)
         {
+            ThrowIfContainsNul(write.DocumentPath, nameof(writes));
             ValidateFields(write);
             writer.WriteStartObject();
             writer.WriteString("path", write.DocumentPath);

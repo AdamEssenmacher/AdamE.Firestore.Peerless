@@ -4,8 +4,13 @@
     <SupportedOSPlatformVersion>14.0</SupportedOSPlatformVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IsAotCompatible>true</IsAotCompatible>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsPackable>true</IsPackable>
     <Description>Peerless Firestore listeners and atomic batches for .NET on native macOS.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>Firestore Firebase NativeAOT macOS</PackageTags>
+    <RepositoryType>git</RepositoryType>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../AdamE.Firestore.Peerless/AdamE.Firestore.Peerless.csproj" />
@@ -13,6 +18,9 @@
     <None Include="../../ios/PeerlessShim/src/**/*" Pack="true" PackagePath="swift/PeerlessMacNative/ios/PeerlessShim/src/%(RecursiveDir)%(Filename)%(Extension)" />
     <None Include="../../ios/PeerlessShim/include/**/*" Pack="true" PackagePath="swift/PeerlessMacNative/ios/PeerlessShim/include/%(RecursiveDir)%(Filename)%(Extension)" />
     <None Include="../../macos/PeerlessMacNative/**/*" Pack="true" PackagePath="swift/PeerlessMacNative/macos/PeerlessMacNative/%(RecursiveDir)%(Filename)%(Extension)" />
-    <None Include="build/AdamE.Firestore.Peerless.macOS.props" Pack="true" PackagePath="build/" />
+    <!-- In the same framework folder as lib. Directly under build it would count as an asset for every framework, and
+         NuGet would install the package into projects it doesn't support instead of reporting NU1202. -->
+    <None Include="build/AdamE.Firestore.Peerless.macOS.props" Pack="true" PackagePath="build/$(TargetFramework)$(TargetPlatformVersion)/" />
+    <None Include="README.md" Pack="true" PackagePath="README.md" />
   </ItemGroup>
 </Project>
