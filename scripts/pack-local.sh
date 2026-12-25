@@ -8,10 +8,12 @@
 #
 # --macos packs the core and macOS package without the iOS or Android workloads.
 #
-# The version defaults to 0.1.0-local.<commit count>.g<commit>, so a package names the commit it was built from. A
-# later build on the same branch sorts higher, and every local build sorts below the public 0.1.0-preview.N, so
-# '--prerelease' picks neither an old build nor a local one over a published one. A tree with uncommitted changes
-# needs an explicit version. Run both modes from the same clean revision without a version
+# The version defaults to 0.1.0-local.<commit time>.g<commit> (scripts/local_version.py), so a package names the
+# commit it was built from. A build of a later commit sorts higher, also after an amend, rebase or squash merge, and
+# every local build sorts below the public 0.1.0-preview.N, so '--prerelease' picks neither an old build nor a local
+# one over a published one. The time has one-second resolution: two commits made in the same second are ordered by
+# their hashes, so the older build can sort higher, and only a pinned version is sure to pick the newer one. A tree
+# with uncommitted changes needs an explicit version. Run both modes from the same clean revision without a version
 # argument to share the core package. Explicit versions are single-use because they do not identify the source
 # revision. Platform packages cannot be overwritten because NuGet caches packages by version.
 set -euo pipefail
@@ -35,12 +37,7 @@ else
     echo "pack-local: the tree has uncommitted changes; commit them or pass a version" >&2
     exit 2
   fi
-  # The commit count orders the versions, and a shallow clone doesn't have the whole history to count.
-  if [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]]; then
-    echo "pack-local: this is a shallow clone; run 'git fetch --unshallow' or pass a version" >&2
-    exit 2
-  fi
-  version="0.1.0-local.$(git -C "$root" rev-list --count HEAD).g$(git -C "$root" rev-parse --short=8 HEAD)"
+  version="$(python3 -B "$root/scripts/local_version.py")"
   commit_version=true
 fi
 
@@ -79,5 +76,27 @@ cd "$root"
 for project in "${pending[@]}"; do
   dotnet pack "src/$project/$project.csproj" -c Release -p:Version="$version" -o "$out"
 done
+# NuGet names a file by the normalized version, which for one drops build metadata (+test1), so the names of what was
+# packed are read from the files and not made from $version.
+packed="/$(cd "$out" && printf '%s/' *.nupkg)"
 mv "$out"/*.nupkg "$feed"/
 echo "pack-local: packed $version into $feed"
+
+# Older scripts named local builds 0.1.0-preview.g<commit>, which sorts above every 0.1.0-local.* build and above
+# every public preview, so '--prerelease' would keep installing them. Said last, where the pack output can't bury it.
+# Only that exact shape of name counts (the scripts used 8 and 12 hex digits), and never a package just packed:
+# an explicit version such as 0.1.0-preview.green is the caller's own choice. The warning doesn't compare them with
+# the version just packed, which an explicit version such as 1.0.0 can outrank.
+old_name='^AdamE\.Firestore\.Peerless(\.Android|\.iOS|\.macOS)?\.0\.1\.0-preview\.g[0-9a-f]{7,40}\.nupkg$'
+stale=()
+for package in "$feed"/AdamE.Firestore.Peerless*-preview.g*.nupkg; do
+  name="$(basename "$package")"
+  [[ -e "$package" && "$name" =~ $old_name && "$packed" != *"/$name/"* ]] && stale+=("$package")
+done
+if [[ ${#stale[@]} -gt 0 ]]; then
+  {
+    echo "pack-local: warning: $feed holds packages from an older naming that '--prerelease' picks over every"
+    echo "pack-local: 0.1.0-local.* build and every public 0.1.0-preview.N. Delete them:"
+    printf '  %s\n' "${stale[@]}"
+  } >&2
+fi
