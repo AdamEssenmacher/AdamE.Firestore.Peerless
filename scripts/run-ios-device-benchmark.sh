@@ -73,8 +73,7 @@ case "$platform:$product" in
 esac
 
 benchmark_build_options ios ios-arm64 "$@"
-dotnet build "$project" -c Release -p:RuntimeIdentifier=ios-arm64 \
-  -p:CodesignKey="$CODESIGN_KEY" -p:CodesignProvision="$CODESIGN_PROVISION" ${BUILD_ARGS:-} "${benchmark_args[@]}"
+benchmark_build -p:RuntimeIdentifier=ios-arm64 -p:CodesignKey="$CODESIGN_KEY" -p:CodesignProvision="$CODESIGN_PROVISION"
 app="$benchmark_bin/$executable.app"
 
 # Installed over the existing app, not after an uninstall: an uninstall would also reset the device's local-network

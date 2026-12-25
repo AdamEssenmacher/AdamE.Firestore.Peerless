@@ -21,6 +21,8 @@
 
   <ItemGroup>
     <PackageReference Include="Xamarin.Firebase.Firestore" />
+    <!-- A package rehearsal (docs/mobile-workloads.md). The package carries only the release shim, so
+         PeerlessDiagnostics selects nothing here. The runners build it in obj/package and reject traceRace. -->
     <PackageReference Condition="'$(BenchmarkPeerlessVersion)' != ''" Include="AdamE.Firestore.Peerless.Android"
                       VersionOverride="[$(BenchmarkPeerlessVersion)]" />
     <ProjectReference Condition="'$(BenchmarkPeerlessVersion)' == ''" Include="../../src/AdamE.Firestore.Peerless.Android/AdamE.Firestore.Peerless.Android.csproj" />

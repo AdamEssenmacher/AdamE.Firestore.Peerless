@@ -55,7 +55,8 @@ check_firestore_emulator "$host" "$port"
 
 # Extra build properties, if any: BUILD_ARGS="-p:Name=Value"
 benchmark_build_options ios iossimulator-arm64 "$@"
-dotnet build "$project" -c Release ${BUILD_ARGS:-} "${benchmark_args[@]}"
+# shellcheck disable=SC2119 # no extra build arguments
+benchmark_build
 app="$benchmark_bin/AdamE.Firestore.Peerless.Benchmarks.iOS.app"
 
 xcrun simctl bootstatus "$udid" -b >/dev/null

@@ -56,10 +56,18 @@ that maps `AdamE.Firestore.Peerless*` exclusively to the feed as in
 [`build-consumers.py`](../scripts/build-consumers.py). Set
 `BUILD_ARGS="-p:BenchmarkPeerlessVersion=$VERSION -p:RestoreConfigFile=$CONFIG"`
 with an exact version from the verified manifest and a config path without spaces.
-After restore check the project's `obj/project.assets.json` for the expected core,
-platform and Firestore binding packages. Compare SHA-256 of both restored Peerless
-archives to the manifest before relying on the results. The version switch alone
-does not verify provenance.
+Launch through the runners. They build a package candidate in the benchmark project's
+`obj/package` directory, apart from the source build, and empty it before every
+build. Intermediates from the source tree or an earlier package, such as an
+extracted iOS shim, therefore cannot reach the app. A direct `dotnet build` with
+the property shares `obj` and `bin` with the source build and lacks this guarantee.
+After restore check `obj/package/obj/<project name>/project.assets.json` for the
+expected core, platform and Firestore binding packages. Compare SHA-256 of both
+restored Peerless archives to the manifest before relying on the results. The
+version switch alone does not verify provenance.
+
+Packages contain only the release shim. The runners reject `traceRace` together
+with a package version, so take race traces from the source build.
 
 Each repeat cycle seeds a different collection. This prevents stale initial
 versions, but the in-memory cache can grow as new documents arrive. Take
