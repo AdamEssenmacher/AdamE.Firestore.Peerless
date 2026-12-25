@@ -132,14 +132,15 @@ public sealed class PeerlessFirestoreTests
             Assert.Equal(parameter, Assert.Throws<ArgumentException>(call).ParamName);
     }
 
-    // The case from the report: deleting "rooms/a" + U+D800 used to delete the document "rooms/a" + U+FFFD.
+    // The case from the report: deleting "a" + U+D800 used to delete the document "a" + U+FFFD. In a collection of its
+    // own, because the write stays in the Firestore the tests share and another test counts the open rooms.
     [Fact]
     public async Task A_delete_with_an_unpaired_surrogate_leaves_the_replacement_character_document()
     {
-        const string path = "rooms/a\uFFFD\uD83D\uDE00";
+        const string path = "halves/a\uFFFD\uD83D\uDE00";
         Host.Client.Commit([Write(path, "open")], static _ => { });
         Assert.Throws<ArgumentException>(() => Host.Client.Commit(
-            [new FirestoreWrite("rooms/a\uD800\uD83D\uDE00", FirestoreWriteKind.Delete)], static _ => { }));
+            [new FirestoreWrite("halves/a\uD800\uD83D\uDE00", FirestoreWriteKind.Delete)], static _ => { }));
 
         var document = Pending<FirestoreDocumentSnapshot>();
         using var listener = Host.Client.ListenToDocument(path, snapshot => document.TrySetResult(snapshot),
