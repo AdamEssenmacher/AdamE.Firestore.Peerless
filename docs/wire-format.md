@@ -77,6 +77,7 @@ fields    = (if flags & 0x01) map-body
   (a leading, trailing or doubled `/`, including `/` alone) or has an odd number of segments (a collection path such
   as `rooms`) is rejected.
 - Flag bits: `0x01` = `exists`, `0x02` = `isFromCache`, `0x04` = `hasPendingWrites` (the document's own metadata).
+  Other bits are `0` in 1.0, and decoders ignore them.
 - A document that doesn't exist has no `fields` at all. Only a document snapshot frame (kind 2) can carry one.
 - Documents appear in the snapshot's order, which for a query is the query's order.
 

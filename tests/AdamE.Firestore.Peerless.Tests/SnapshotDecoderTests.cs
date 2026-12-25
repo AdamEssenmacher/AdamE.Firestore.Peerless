@@ -166,6 +166,20 @@ public sealed class SnapshotDecoderTests
         { "invalid UTF-8 in a path", Frame(Wire.FrameKind.Query, section => section.Varint(1).Varint(1).Raw([0xFF]).Byte(Wire.DocumentFlags.Exists).Varint(0)) },
         { "duplicate field", Frame(Wire.FrameKind.Document, section => section.Varint(1).String("a/1").Byte(Wire.DocumentFlags.Exists)
             .Varint(2).String("x").Byte(Wire.Tag.Null).String("x").Byte(Wire.Tag.True)) },
+        {
+            "duplicate field after another field", Frame(Wire.FrameKind.Document, section =>
+                section.Varint(1).String("a/1").Byte(Wire.DocumentFlags.Exists).Varint(3)
+                    .String("x").Byte(Wire.Tag.Null)
+                    .String("y").Byte(Wire.Tag.Null)
+                    .String("x").Byte(Wire.Tag.True))
+        },
+        {
+            "duplicate field after a nested map", Frame(Wire.FrameKind.Document, section =>
+                section.Varint(1).String("a/1").Byte(Wire.DocumentFlags.Exists).Varint(3)
+                    .String("x").Byte(Wire.Tag.Null)
+                    .String("nested").Byte(Wire.Tag.Map).Varint(1).String("y").Byte(Wire.Tag.Null)
+                    .String("x").Byte(Wire.Tag.True))
+        },
         { "duplicate key in a nested map", DocumentWith(raw => raw.Byte(Wire.Tag.Map).Varint(2)
             .String("k").Byte(Wire.Tag.Null).String("k").Byte(Wire.Tag.Null)) },
         { "duplicate key in a large map", DocumentWith(raw => LargeMapWithDuplicate(raw)) },
@@ -513,6 +527,12 @@ public sealed class SnapshotDecoderTests
     }
 
     [Fact]
+    public void A_document_in_a_subcollection_has_its_last_segment_as_its_id()
+    {
+        Assert.Equal("1", Doc("rooms/abc/messages/1").Id);
+    }
+
+    [Fact]
     public void Timestamps_outside_firestores_range_cannot_be_built()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new FirestoreTimestamp(FirestoreTimestamp.MaxSeconds + 1, 0));
@@ -520,6 +540,29 @@ public sealed class SnapshotDecoderTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new FirestoreTimestamp(0, -1));
         Assert.Throws<ArgumentOutOfRangeException>(() => new FirestoreTimestamp(0, 1_000_000_000));
         Assert.Equal(new FirestoreTimestamp(0, 0), default);
+    }
+
+    [Fact]
+    public void Dotted_field_paths_walk_nested_maps()
+    {
+        FirestoreMap daily = Doc("a/1", ("views", FirestoreValue.FromInteger(7))).Fields;
+        FirestoreMap stats = Doc("a/1", ("daily", FirestoreValue.FromMap(daily))).Fields;
+        FirestoreMap fields = Doc("a/1", ("stats", FirestoreValue.FromMap(stats))).Fields;
+
+        Assert.True(fields.TryGetPath("stats.daily.views", out FirestoreValue value));
+        Assert.Equal(7, value.AsInteger());
+    }
+
+    [Fact]
+    public void Field_paths_through_a_value_that_is_not_a_map_find_nothing()
+    {
+        FirestoreMap stats = Doc("a/1", ("views", FirestoreValue.FromInteger(7))).Fields;
+        FirestoreMap fields = Doc("a/1", ("stats", FirestoreValue.FromMap(stats))).Fields;
+
+        Assert.False(fields.TryGetPath("stats.views.today", out FirestoreValue dotted));
+        Assert.True(dotted.IsNull); // not the integer the walk stopped at
+        Assert.False(fields.TryGetPath(["stats", "views", "today"], out FirestoreValue segments));
+        Assert.True(segments.IsNull);
     }
 
     [Fact]
@@ -545,6 +588,17 @@ public sealed class SnapshotDecoderTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new FirestoreGeoPoint(0, -180.5));
     }
 
+    [Theory]
+    [InlineData(90, 180)]
+    [InlineData(-90, -180)]
+    public void Geo_points_at_the_edges_of_the_range_are_accepted(double latitude, double longitude)
+    {
+        var point = new FirestoreGeoPoint(latitude, longitude);
+        byte[] frame = DocumentWith(raw => raw.Value(FirestoreValue.FromGeoPoint(point)));
+
+        Assert.Equal(point, SnapshotDecoder.DecodeDocument(frame).Document.Fields["field"].AsGeoPoint());
+    }
+
     [Fact]
     public void Map_keys_and_values_are_read_only_views()
     {
@@ -554,6 +608,35 @@ public sealed class SnapshotDecoderTests
         Assert.IsNotType<FirestoreValue[]>(map.Values);
         Assert.Throws<NotSupportedException>(() => ((IList<string>)map.Keys)[0] = "x");
         Assert.Equal(1, map["a"].AsInteger());
+    }
+
+    [Fact]
+    public void Keys_that_differ_only_in_case_are_different_fields()
+    {
+        FirestoreMap map = Doc("a/1",
+            ("name", FirestoreValue.FromInteger(1)),
+            ("Name", FirestoreValue.FromInteger(2))).Fields;
+
+        Assert.Equal(1, map["name"].AsInteger());
+        Assert.Equal(2, map["Name"].AsInteger());
+        Assert.False(map.ContainsKey("NAME"));
+    }
+
+    // Other tests compare whole maps with Equals, so an Equals that skipped the content would hide failures in them.
+    [Fact]
+    public void Equality_depends_on_content_not_only_on_size()
+    {
+        FirestoreValue Bytes(byte last) => FirestoreValue.FromBytes([1, 2, last]);
+        FirestoreArray Array(long item) => new([FirestoreValue.FromInteger(item)]);
+        FirestoreMap Map(string key, long value) => new([KeyValuePair.Create(key, FirestoreValue.FromInteger(value))]);
+
+        Assert.True(Bytes(3).Equals(Bytes(3)));
+        Assert.False(Bytes(3).Equals(Bytes(9)));
+        Assert.True(Array(1).Equals(Array(1)));
+        Assert.False(Array(1).Equals(Array(9)));
+        Assert.True(Map("a", 1).Equals(Map("a", 1)));
+        Assert.False(Map("a", 1).Equals(Map("a", 9)));
+        Assert.False(Map("a", 1).Equals(Map("b", 1)));
     }
 
     [Fact]
@@ -660,6 +743,17 @@ public sealed class SnapshotDecoderTests
 
         Assert.Contains("Declared counts need", Assert.IsType<PeerlessFormatException>(failure).Message, StringComparison.Ordinal);
         Assert.True(allocated < length, $"Decoding allocated {allocated:N0} bytes before refusing a {length:N0}-byte value.");
+    }
+
+    [Fact]
+    public void An_array_copies_its_items()
+    {
+        FirestoreValue[] items = [FirestoreValue.FromInteger(1)];
+        var array = new FirestoreArray(items);
+
+        items[0] = FirestoreValue.FromInteger(2);
+
+        Assert.Equal(1, array[0].AsInteger());
     }
 
     [Fact]
