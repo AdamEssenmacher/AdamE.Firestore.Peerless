@@ -8,6 +8,7 @@ import re
 import zipfile
 
 import preview
+from package_assets import BUILD_FOLDERS
 from preview import CORE, check
 
 PLATFORMS = {"android-arm64": "Android", "ios-arm64": "iOS", "iossimulator-arm64": "iOS"}
@@ -17,7 +18,7 @@ def check_layout(names, package):
     folders = {n.split("/")[1] for n in names if n.startswith("lib/")}
     check(len(folders) == 1, "Expected one library framework")
     framework = folders.pop()
-    guards = [n for n in names if n.startswith("buildTransitive/")]
+    guards = [n for n in names if n.lower().startswith(BUILD_FOLDERS)]
     guard = None
     if package == CORE:
         check(framework == "net11.0" and not guards, "Unexpected core package layout")
@@ -27,7 +28,8 @@ def check_layout(names, package):
               "Unexpected mobile library framework")
         native = "peerless-shim-release.aar" if platform == "android" else package + ".resources.zip"
         check(f"lib/{framework}/{native}" in names, "Missing native payload")
-        # A root guard would apply to every framework. Accept only the guard scoped to lib's TFM.
+        # A root guard, or a file in another build folder, would apply to every framework. Accept only the guard
+        # scoped to lib's TFM.
         guard = f"buildTransitive/{framework}/{package}.targets"
         check(guards == [guard], "Unexpected dependency guard")
     dll = f"lib/{framework}/{package}.dll"
@@ -45,6 +47,13 @@ def check_extracted(folder, package, filename, contents, required):
         name = path.relative_to(folder).as_posix()
         check(path.resolve() == path, f"Extracted package contains a link: {name}")
         if path.is_dir() or name in own:
+            continue
+        if name not in packed and name.endswith(".xml.zip") and name[:-4] in packed:
+            # NUGET_XMLDOC_MODE=compress stores the packed XML documentation as a one-entry archive.
+            with zipfile.ZipFile(path) as document:
+                entries = document.namelist()
+                check(entries == [Path(name[:-4]).name] and document.read(entries[0]) == contents.read(name[:-4]),
+                      f"Compressed XML documentation differs from archive: {name}")
             continue
         check(name in packed, f"Unexpected file in extracted package: {name}")
         check(path.read_bytes() == contents.read(name), f"Extracted package asset differs from archive: {name}")
@@ -64,7 +73,8 @@ def check_package(cache, package, version, metadata, assets, hashes):
     sha512 = base64.b64encode(hashlib.sha512(archive.read_bytes()).digest()).decode()
     check(sha512 == metadata["sha512"], "NuGet package digest mismatch")
     with zipfile.ZipFile(archive) as contents:
-        names = [n for n in contents.namelist() if n.startswith(("lib/", "buildTransitive/")) and not n.endswith("/")]
+        names = [n for n in contents.namelist()
+                 if (n.startswith("lib/") or n.lower().startswith(BUILD_FOLDERS)) and not n.endswith("/")]
         dll, guard = check_layout(names, package)
         # NuGet can skip XML documentation.
         check_extracted(folder, package, filename, contents, [n for n in names if not n.endswith(".xml")])
@@ -83,6 +93,9 @@ def report(feed, version, commit, digest, lock, cache, rid):
     data = json.loads(lock.read_text())
     check(isinstance(data, dict) and {"targets", "libraries", "packageFolders"} <= set(data),
           "Expected an application project.assets.json")
+    # A failed restore can leave the Peerless entries intact. NuGet's messages name dependencies, so print none.
+    check(not any(isinstance(entry, dict) and str(entry.get("level")).lower() == "error"
+                  for entry in data.get("logs") or []), "NuGet reported restore errors")
     cache = cache.resolve()
     folders = list(data["packageFolders"])
     check(len(folders) == 1 and Path(folders[0]).samefile(cache),

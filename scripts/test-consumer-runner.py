@@ -30,7 +30,7 @@ spec.loader.exec_module(consumer)
 
 
 class PilotRestoreTests(unittest.TestCase):
-    def prepare(self, rid="android-arm64", guard=None, extra=False):
+    def prepare(self, rid="android-arm64", guard=None, extra=None):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
@@ -59,6 +59,8 @@ class PilotRestoreTests(unittest.TestCase):
             self.target[self.key] = {"type": "package", "compile": {dll: {}}, "runtime": {dll: {}}}
             with zipfile.ZipFile(feed / name, "w") as z:
                 z.writestr(dll, b"managed")
+                self.xml = dll[:-4] + ".xml"
+                z.writestr(self.xml, b"<doc/>")
                 if package != pilot.CORE:
                     z.writestr(self.native, b"native")
                     folder = f"buildTransitive/{framework}/" if guard is None else guard
@@ -67,7 +69,7 @@ class PilotRestoreTests(unittest.TestCase):
                     # NuGet lists the selected buildTransitive file under the target's build assets.
                     self.target[self.key]["build"] = {folder + package + ".targets": {}}
                     if extra:
-                        z.writestr(f"buildTransitive/{package}.targets", b"extra")
+                        z.writestr(extra + package + ".targets", b"extra")
                 z.extractall(self.folder)
             # NuGet's own files in a restored package folder.
             for own in (".nupkg.metadata", name.lower() + ".sha512", package.lower() + ".nuspec"):
@@ -101,9 +103,54 @@ class PilotRestoreTests(unittest.TestCase):
         for rid in pilot.PLATFORMS:
             for guard in ("buildTransitive/", "buildTransitive/net10.0/", "buildTransitive/net11.0-ios19.0/", None):
                 with self.subTest(rid=rid, guard=guard):
-                    self.prepare(rid, guard=guard, extra=guard is None)
+                    self.prepare(rid, guard=guard, extra=None if guard else "buildTransitive/")
                     with self.assertRaisesRegex(ValueError, "dependency guard"):
                         self.report()
+
+    def test_build_asset_beside_the_scoped_guard_is_rejected(self):
+        # NuGet reads these folders too. A file in one makes the package install for any framework.
+        for rid in pilot.PLATFORMS:
+            for folder in ("build/", "buildMultiTargeting/", "buildCrossTargeting/", "Build/"):
+                with self.subTest(rid=rid, folder=folder):
+                    self.prepare(rid, extra=folder)
+                    with self.assertRaisesRegex(ValueError, "dependency guard"):
+                        self.report()
+        for folder in pilot.BUILD_FOLDERS:
+            names = [f"lib/net11.0/{pilot.CORE}.dll", f"{folder}{pilot.CORE}.targets"]
+            with self.subTest(folder=folder), self.assertRaisesRegex(ValueError, "core package layout"):
+                pilot.check_layout(names, pilot.CORE)
+
+    def test_failed_restore_is_rejected_without_naming_dependencies(self):
+        self.prepare()
+        self.data["logs"] = [{"code": "NU1603", "level": "Warning", "message": "Private.Binding 1 was not found."}]
+        self.report()
+        self.data["logs"].append({"code": "NU1101", "level": "Error", "libraryId": "Private.Missing",
+                                  "message": "Unable to find package Private.Missing."})
+        with self.assertRaises(ValueError) as refused:
+            self.report()
+        self.assertEqual(str(refused.exception), "NuGet reported restore errors")
+
+    def test_compressed_xml_documentation_is_checked_against_the_archive(self):
+        def compress(data=b"<doc/>", entry=None, name=None):
+            # NUGET_XMLDOC_MODE=compress writes a one-entry archive in place of the XML file.
+            self.prepare()
+            xml = self.folder / self.xml
+            xml.unlink()
+            with zipfile.ZipFile(xml.with_name(name or xml.name + ".zip"), "w") as z:
+                z.writestr(entry or xml.name, data)
+
+        compress()
+        self.report()
+        self.prepare()
+        (self.folder / self.xml).unlink()  # NUGET_XMLDOC_MODE=skip
+        self.report()
+        for fault in (dict(data=b"<doc>changed</doc>"), dict(entry="Other.xml")):
+            compress(**fault)
+            with self.subTest(fault=fault), self.assertRaisesRegex(ValueError, "Compressed XML documentation"):
+                self.report()
+        compress(name="Unrelated.xml.zip")
+        with self.assertRaisesRegex(ValueError, "Unexpected file in extracted package"):
+            self.report()
 
     def test_guard_cannot_validate_an_unrelated_library_framework(self):
         package = pilot.CORE + ".Android"

@@ -10,6 +10,8 @@ from zipfile import ZipFile
 
 AAR = Path("android/peerless-shim/build/outputs/aar/peerless-shim-release.aar")
 XC = Path("ios/build/PeerlessShim.xcframework")
+# Every folder NuGet reads build assets from. It matches these names without regard to case.
+BUILD_FOLDERS = ("build/", "buildtransitive/", "buildmultitargeting/", "buildcrosstargeting/")
 
 
 def require(condition, detail):
@@ -99,6 +101,10 @@ def validate(root, archive, package, version):
     assembly = archive.read(prefix + package + ".dll")
     built = root / "src" / package / "bin/Release" / tfm / f"{package}.dll"
     require(assembly == built.read_bytes(), f"wrong managed assembly in {package}")
+    if platform != "macOS":
+        # NuGet reads the other build folders too. A file there can also make it accept unsupported frameworks.
+        build = [name for name in archive.namelist() if name.lower().startswith(BUILD_FOLDERS)]
+        require(build == expected, f"unexpected build assets in {package}: expected {expected}, found {build}")
     with tempfile.TemporaryDirectory() as directory:
         if platform == "Android":
             check_android(root, archive.read(prefix + AAR.name), assembly, Path(directory))
