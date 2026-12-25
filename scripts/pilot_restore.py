@@ -87,6 +87,14 @@ def check_package(cache, package, version, metadata, assets, hashes):
           else "Unexpected build assets for the core package")
 
 
+def sdk_packages(data, platform):
+    """NuGet lists the packs the SDK downloads, such as the NativeAOT compiler and runtime, apart from the targets."""
+    frameworks = [v for k, v in data["project"]["frameworks"].items()
+                  if re.fullmatch(rf"net11\.0-{platform.lower()}(?:\d+(?:\.\d+)*)?", k)]
+    check(len(frameworks) == 1, "Expected exactly one matching project framework")
+    return sorted((entry["name"], entry["version"]) for entry in frameworks[0].get("downloadDependencies") or [])
+
+
 def report(feed, version, commit, digest, lock, cache, rid):
     check(re.fullmatch("[0-9a-f]{40}", commit), "Expected a full candidate commit")
     manifest = preview.verify(feed, version, commit, digest)
@@ -119,8 +127,9 @@ def report(feed, version, commit, digest, lock, cache, rid):
     # A comparison aid only. Neither app identity nor private dependency names are exported.
     others = sorted((key, data["libraries"][key]["sha512"]) for key, entry in target.items()
                     if entry["type"] == "package" and key not in expected)
+    fingerprint = json.dumps([others, sdk_packages(data, platform)]).encode()
     return dict(candidate=version, commit=commit, manifest_sha256=digest, runtime_identifier=rid,
-                other_packages_sha256=hashlib.sha256(json.dumps(others).encode()).hexdigest(),
+                other_packages_sha256=hashlib.sha256(fingerprint).hexdigest(),
                 verified_archives={name: manifest["sha256"][name]
                                    for name in (f"{pkg}.{version}.nupkg" for pkg in packages)})
 

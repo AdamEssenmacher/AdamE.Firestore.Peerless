@@ -41,7 +41,10 @@ class PilotRestoreTests(unittest.TestCase):
         self.target = {"Private.App/1": {"type": "project"}, "Private.Binding/1": {"type": "package"}}
         libraries = {"Private.Binding/1": {"sha512": "digest"}}
         self.data = {"targets": {"net11.0-" + platform.lower() + "/" + rid: self.target},
-                     "libraries": libraries, "packageFolders": {str(self.cache): {}}}
+                     "libraries": libraries, "packageFolders": {str(self.cache): {}},
+                     "project": {"frameworks": {"net11.0-" + platform.lower(): {"downloadDependencies": [
+                         {"name": "Microsoft.NETCore.App.Runtime.NativeAOT." + rid, "version": "[11.0.1, 11.0.1]"},
+                         {"name": "runtime.osx-arm64.Microsoft.DotNet.ILCompiler", "version": "[11.0.1, 11.0.1]"}]}}}}
         for filename in pilot.preview.package_files(version):
             (feed / filename).touch()
         for package in (pilot.CORE, pilot.CORE + "." + platform):
@@ -98,6 +101,28 @@ class PilotRestoreTests(unittest.TestCase):
                 self.assertNotIn(str(self.cache.parent), json.dumps(result))
                 self.data["libraries"]["Private.Binding/1"]["sha512"] = "changed"
                 self.assertNotEqual(result["other_packages_sha256"], self.report()["other_packages_sha256"])
+
+    def test_restore_fingerprint_covers_packages_the_sdk_downloads(self):
+        for rid in pilot.PLATFORMS:
+            with self.subTest(rid=rid):
+                self.prepare(rid)
+                frameworks = self.data["project"]["frameworks"]
+                selected = next(iter(frameworks.values()))
+                original = self.report()["other_packages_sha256"]
+                selected["downloadDependencies"].reverse()
+                frameworks["net11.0-macos"] = {"downloadDependencies": [{"name": "Other", "version": "[1, 1]"}]}
+                self.assertEqual(original, self.report()["other_packages_sha256"])
+                for package in selected["downloadDependencies"]:
+                    with self.subTest(package=package["name"]):
+                        package["version"] = "[11.0.2, 11.0.2]"
+                        self.assertNotEqual(original, self.report()["other_packages_sha256"])
+                        package["version"] = "[11.0.1, 11.0.1]"
+                # NuGet omits the list when the SDK downloads nothing.
+                del selected["downloadDependencies"]
+                self.assertNotEqual(original, self.report()["other_packages_sha256"])
+                frameworks.pop("net11.0-" + pilot.PLATFORMS[rid].lower())
+                with self.assertRaisesRegex(ValueError, "matching project framework"):
+                    self.report()
 
     def test_guard_outside_the_lib_framework_folder_is_rejected(self):
         for rid in pilot.PLATFORMS:

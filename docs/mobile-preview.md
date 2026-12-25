@@ -125,7 +125,9 @@ the check that failed. The archived 0.1.0-preview.10 through .12 rehearsals used
 For historical reproduction only, use [the verifier at 112eeeb](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/blob/112eeebbd3eea92aa5cf4f5cbdc45f018ba53877/scripts/pilot_restore.py)
 from that checkout. Always use the current verifier for new candidates. Compare
 `other_packages_sha256` across builds for the same runtime identifier to detect
-other NuGet package changes without printing private dependency names.
+other NuGet package changes without printing private dependency names. It includes
+packs the SDK downloads, such as the NativeAOT compiler and runtime. Some of these
+are specific to the build host, so compare builds from the same host type.
 Review the final binary, app sources, native dependency graph, signing and
 runtime mode separately. Keep the receipt private until reviewed.
 
