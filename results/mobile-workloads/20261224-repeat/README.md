@@ -34,10 +34,14 @@ These measurements do not establish a leak or a plateau.
 
 ## Reproduction
 
-Use [harness e29df76](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/commit/e29df76107272669fdf49d4afa6210edc47987f5)
-and the [repeat procedure](../../../docs/mobile-workloads.md#repeat-on-candidate-packages).
-These benchmarks use internal APIs, so pair the harness with a compatible
-library build. Both physical apps used Release NativeAOT, isolated package
+These measurements used [harness e29df76](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/commit/e29df76107272669fdf49d4afa6210edc47987f5).
+At that revision a package run shared the ordinary `obj` directory with the
+source build and its restored assets were in `obj/project.assets.json`. For new
+runs use [781445a](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/commit/781445a62100809a47a4c77e718a75468dccd030)
+or later with the [repeat procedure](../../../docs/mobile-workloads.md#repeat-on-candidate-packages).
+From there the runners build packages in `obj/package`, which the procedure's
+checks expect. These benchmarks use internal APIs, so pair the harness with a
+compatible library build. Both physical apps used Release NativeAOT, isolated package
 caches, and the [nonpublishing rehearsal](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/actions/runs/51684071671)
 of 0.1.0-preview.12 at bb139895eab42974a17d8f5f14f96a74c100a1b8.
 The manifest digest was `8fc8c8fd3370338cada6b9198cec78b30a8032d3e82e6f0aab8fec2cd6b2c86f`.
