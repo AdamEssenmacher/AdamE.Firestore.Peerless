@@ -28,7 +28,7 @@ spec.loader.exec_module(consumer)
 
 
 class PilotRestoreTests(unittest.TestCase):
-    def prepare(self, rid="android-arm64", guard="buildTransitive/net11.0/"):
+    def prepare(self, rid="android-arm64", guard=None, extra=False):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
@@ -47,14 +47,20 @@ class PilotRestoreTests(unittest.TestCase):
             name = f"{package}.{version}.nupkg"
             self.folder = self.cache / self.key.lower()
             self.folder.mkdir(parents=True)
-            dll = f"lib/net11.0/{package}.dll"
-            self.native = "lib/net11.0/" + ("peerless-shim-release.aar" if platform == "Android"
+            framework = "net11.0"
+            if package != pilot.CORE:
+                framework += "-android37.0" if platform == "Android" else "-ios27.2"
+            dll = f"lib/{framework}/{package}.dll"
+            self.native = f"lib/{framework}/" + ("peerless-shim-release.aar" if platform == "Android"
                                              else package + ".resources.zip")
             with zipfile.ZipFile(feed / name, "w") as z:
                 z.writestr(dll, b"managed")
                 if package != pilot.CORE:
                     z.writestr(self.native, b"native")
-                    z.writestr(guard + package + ".targets", b"targets")
+                    folder = f"buildTransitive/{framework}/" if guard is None else guard
+                    z.writestr(folder + package + ".targets", b"targets")
+                    if extra:
+                        z.writestr(f"buildTransitive/{package}.targets", b"extra")
                 z.extractall(self.folder)
             self.archive = self.folder / name.lower()
             self.archive.write_bytes((feed / name).read_bytes())
@@ -83,10 +89,20 @@ class PilotRestoreTests(unittest.TestCase):
                 self.assertNotEqual(result["other_packages_sha256"], self.report()["other_packages_sha256"])
 
     def test_guard_outside_the_lib_framework_folder_is_rejected(self):
-        for guard in ("buildTransitive/", "buildTransitive/net10.0/"):
-            with self.subTest(guard=guard), self.assertRaisesRegex(ValueError, "Missing mobile payload"):
-                self.prepare(guard=guard)
-                self.report()
+        for rid in pilot.PLATFORMS:
+            for guard in ("buildTransitive/", "buildTransitive/net10.0/", "buildTransitive/net11.0-ios19.0/", None):
+                with self.subTest(rid=rid, guard=guard):
+                    self.prepare(rid, guard=guard, extra=guard is None)
+                    with self.assertRaisesRegex(ValueError, "dependency guard"):
+                        self.report()
+
+    def test_guard_cannot_validate_an_unrelated_library_framework(self):
+        package = pilot.CORE + ".Android"
+        for tfm in ("net11.0", "net11.0-ios27.2", "net11.0-android37.0/extra", "net11.0-androidtest"):
+            names = [f"lib/{tfm}/{package}.dll", f"lib/{tfm}/peerless-shim-release.aar",
+                     f"buildTransitive/{tfm}/{package}.targets"]
+            with self.subTest(tfm=tfm), self.assertRaises(ValueError):
+                pilot.check_layout(names, package)
 
     def test_mismatched_restore_is_rejected(self):
         for fault in ("commit", "digest", "cache", "rid", "sha512", "project", "version",

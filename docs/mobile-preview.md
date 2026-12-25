@@ -115,7 +115,10 @@ python3 -B scripts/pilot_restore.py "$FEED" "$VERSION" "$COMMIT" "$MANIFEST_SHA2
 Use the app's `obj/project.assets.json` for the relevant Release build and
 `ios-arm64` for Apple hardware. The `iossimulator-arm64` option covers rehearsal
 only. The check verifies the core and platform archives, selected assemblies,
-extracted native files and transitive build targets. Compare
+extracted native files and the dependency guard under the library framework.
+The archived 0.1.0-preview.10 through .12 rehearsals used a root-level guard.
+For historical reproduction only, use [the verifier at 112eeeb](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/blob/112eeebbd3eea92aa5cf4f5cbdc45f018ba53877/scripts/pilot_restore.py)
+from that checkout. Always use the current verifier for new candidates. Compare
 `other_packages_sha256` across builds for the same runtime identifier to detect
 other NuGet package changes without printing private dependency names.
 Review the final binary, app sources, native dependency graph, signing and

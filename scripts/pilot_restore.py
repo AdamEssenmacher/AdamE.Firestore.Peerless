@@ -13,6 +13,26 @@ from preview import CORE, check
 PLATFORMS = {"android-arm64": "Android", "ios-arm64": "iOS", "iossimulator-arm64": "iOS"}
 
 
+def check_layout(names, package):
+    folders = {n.split("/")[1] for n in names if n.startswith("lib/")}
+    check(len(folders) == 1, "Expected one library framework")
+    framework = folders.pop()
+    guards = [n for n in names if n.startswith("buildTransitive/")]
+    if package == CORE:
+        check(framework == "net11.0" and not guards, "Unexpected core package layout")
+    else:
+        platform = package.rsplit(".", 1)[1].lower()
+        check(re.fullmatch(rf"net11\.0-{platform}(?:\d+(?:\.\d+)*)?", framework),
+              "Unexpected mobile library framework")
+        native = "peerless-shim-release.aar" if platform == "android" else package + ".resources.zip"
+        check(f"lib/{framework}/{native}" in names, "Missing native payload")
+        # A root guard would apply to every framework. Accept only the guard scoped to lib's TFM.
+        check(guards == [f"buildTransitive/{framework}/{package}.targets"], "Unexpected dependency guard")
+    dll = f"lib/{framework}/{package}.dll"
+    check(dll in names, "Missing Peerless assembly")
+    return dll
+
+
 def check_package(cache, package, version, metadata, assets, hashes):
     expected = f"{package}/{version}".lower()
     filename = f"{package}.{version}.nupkg"
@@ -25,12 +45,7 @@ def check_package(cache, package, version, metadata, assets, hashes):
     check(sha512 == metadata["sha512"], "NuGet package digest mismatch")
     with zipfile.ZipFile(archive) as contents:
         names = [n for n in contents.namelist() if n.startswith(("lib/", "buildTransitive/")) and not n.endswith("/")]
-        if package != CORE:
-            native = "peerless-shim-release.aar" if package.endswith(".Android") else package + ".resources.zip"
-            frameworks = [n.split("/")[1] for n in names if n.startswith("lib/") and n.endswith("/" + native)]
-            # The guard sits in the same framework folder as lib. At the root it would apply to every framework.
-            check(len(frameworks) == 1 and f"buildTransitive/{frameworks[0]}/{package}.targets" in names,
-                  "Missing mobile payload")
+        dll = check_layout(names, package)
         for name in names:
             if name.endswith(".xml"):  # NuGet can skip XML documentation.
                 continue
@@ -39,7 +54,7 @@ def check_package(cache, package, version, metadata, assets, hashes):
                   "Extracted package asset differs from archive")
         for section in ("compile", "runtime"):
             dlls = [n for n in assets[section] if n.endswith(".dll")]
-            check(len(dlls) == 1 and dlls[0] in names and dlls[0].endswith(f"/{package}.dll"),
+            check(dlls == [dll],
                   "Missing or ambiguous Peerless assembly")
 
 
