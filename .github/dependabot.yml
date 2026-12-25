@@ -1,0 +1,12 @@
+# The workflows pin every action to a commit, so nothing moves a pin unless someone proposes it. Dependabot does,
+# and rewrites the version comment beside the commit.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: [minor, patch]
