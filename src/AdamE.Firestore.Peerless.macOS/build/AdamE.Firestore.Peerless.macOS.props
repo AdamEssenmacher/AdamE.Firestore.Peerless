@@ -1,5 +1,6 @@
 <Project>
   <PropertyGroup>
-    <PeerlessMacSwiftPackage>$(MSBuildThisFileDirectory)../swift/PeerlessMacNative</PeerlessMacSwiftPackage>
+    <!-- Packed as build/<framework>/, two folders below the package root. -->
+    <PeerlessMacSwiftPackage>$(MSBuildThisFileDirectory)../../swift/PeerlessMacNative</PeerlessMacSwiftPackage>
   </PropertyGroup>
 </Project>

@@ -16,7 +16,8 @@ class Preflight(unittest.TestCase):
         self.data = {"actions/permissions/fork-pr-contributor-approval": self.forks,
                      "actions/runners?per_page=1": {"total_count": 0, "runners": []},
                      ENV: environment, ENV + "/deployment-branch-policies": self.policy,
-                     ENV + "/variables?per_page=30&page=1": self.variables, "branches/main": {"protected": True}}
+                     ENV + "/variables?per_page=30&page=1": self.variables, "branches/main": {"protected": True},
+                     "private-vulnerability-reporting": {"enabled": True}}
 
         self.page = "rulesets?includes_parents=false&per_page=100&page="
         self.data[self.page + "1"] = []
@@ -95,6 +96,12 @@ class Preflight(unittest.TestCase):
             with self.subTest(count=count, runners=runners):
                 self.data["actions/runners?per_page=1"] = {"total_count": count, "runners": runners}
                 self.assertEqual(["No repository self-hosted runners"], self.failures())
+
+    def test_private_vulnerability_reporting_must_be_on(self):
+        for enabled in (False, None, "true", 1):
+            with self.subTest(enabled=enabled):
+                self.data["private-vulnerability-reporting"] = {"enabled": enabled}
+                self.assertEqual(["Private vulnerability reporting is enabled"], self.failures())
 
     def test_review_and_source_gates(self):
         for key, value in [("can_admins_bypass", True), ("protection_rules", [])]:

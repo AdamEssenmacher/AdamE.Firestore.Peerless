@@ -73,7 +73,7 @@ class RunnerTests(unittest.TestCase):
         command = run.call_args.args[0]
         self.assertEqual(command[-1], f"http://127.0.0.1:8181/v1/{name}")
         self.assertEqual(command[command.index("--request")+1], "PATCH")
-        self.assertEqual(command[command.index("--max-time")+1], "60")
+        self.assertEqual(command[command.index("--max-time")+1], "180")
         self.assertEqual(command[command.index("--output")+1], response)
         self.assertEqual(json.loads(command[command.index("--data")+1]), {"fields": data["fields"]})
         for invalid in (dict(name="wrong"), dict(fields={}), dict(updateTime=None)):

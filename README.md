@@ -146,6 +146,9 @@ scripts/pack-local.sh --macos <feed-directory> [version]
 To put the macOS and mobile packages in one feed under one version, run both pack modes from the
 same clean commit and omit the version argument.
 
+The [macOS guide](src/AdamE.Firestore.Peerless.macOS/README.md), included in the NuGet, walks through the setup with a
+complete example. In short:
+
 Reference `AdamE.Firestore.Peerless.macOS`. Add the `PeerlessMacNative` Swift package product from the NuGet's
 `swift/PeerlessMacNative` directory to the native host image that links Firebase Auth. The NuGet exposes that path
 as the `PeerlessMacSwiftPackage` MSBuild property. Use the same Firebase Apple SDK version in the host and dependency
@@ -153,14 +156,16 @@ graph. Call `adame_peerless_mac_abi_version()` from the host's native initializa
 when linking. Configure the default Firebase app before using `new PeerlessFirestore(pathToHostImage)`. Pass the
 image's absolute executable path. For a local run, call `UseEmulator` before starting operations.
 
+`scripts/test-macos-managed.sh` tests the library against the native adapter and the real Firebase SDK, offline.
+
 ### Errors
 
 `onError` receives a `FirestoreListenException` when Firestore reports a failure, or a `PeerlessFormatException` when
 a snapshot can't be encoded or decoded; either way the listener has stopped. `FirestoreListenException` follows
 Plugin.Firebase's `CrossPlatformFirebaseAuthException` model: the native error is the `InnerException`
-(`FirebaseFirestoreException` on Android, an `NSErrorException` wrapping the `NSError` on iOS), and
-`NativeExceptionTypeName`, `NativeErrorDomain` (iOS), `NativeErrorCode` and `NativeErrorMessage` describe it without
-platform code. Unlike Auth's codes, Firestore's are numbered the same on both platforms, so `Code` (a
+(`FirebaseFirestoreException` on Android, an `NSErrorException` wrapping the `NSError` on iOS, none on macOS), and
+`NativeExceptionTypeName`, `NativeErrorDomain` (iOS and macOS), `NativeErrorCode` and `NativeErrorMessage` describe it
+without platform code. Unlike Auth's codes, Firestore's are numbered the same on every platform, so `Code` (a
 `FirestoreListenErrorCode`) is exact and needs no classifier:
 
 ```csharp

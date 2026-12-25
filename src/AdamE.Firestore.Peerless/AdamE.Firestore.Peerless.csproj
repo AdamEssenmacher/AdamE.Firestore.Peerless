@@ -20,6 +20,8 @@
     <!-- The compatibility tests link the same PeeredConversion sources as the benchmarks. -->
     <InternalsVisibleTo Include="AdamE.Firestore.Peerless.Tests.Android" />
     <InternalsVisibleTo Include="AdamE.Firestore.Peerless.Tests.iOS" />
+    <!-- Compiles the macOS library's sources, which use ListenerGate. -->
+    <InternalsVisibleTo Include="AdamE.Firestore.Peerless.Tests.macOS" />
     <!-- The benchmark's equality check builds this value model from the peered binding (PeeredConversion), through the
          owning constructors, to compare it with what Peerless decodes. -->
     <InternalsVisibleTo Include="AdamE.Firestore.Peerless.Benchmarks.Android" />

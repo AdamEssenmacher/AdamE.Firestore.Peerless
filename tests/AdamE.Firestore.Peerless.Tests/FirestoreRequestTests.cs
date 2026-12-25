@@ -23,6 +23,11 @@ public sealed class FirestoreRequestTests
         Assert.Throws<ArgumentException>(() => FirestoreRequest.Batch([write]));
 
     [Fact]
+    public void Rejects_a_document_path_with_a_nul_character() =>
+        Assert.Throws<ArgumentException>("writes",
+            () => FirestoreRequest.Batch([new FirestoreWrite("items/a\0b", FirestoreWriteKind.Delete)]));
+
+    [Fact]
     public void Encodes_distinct_fields_and_transforms_and_allows_an_empty_delete()
     {
         var update = new FirestoreWrite("items/a", FirestoreWriteKind.Update,

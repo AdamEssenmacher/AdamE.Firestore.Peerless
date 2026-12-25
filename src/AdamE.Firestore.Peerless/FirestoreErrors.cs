@@ -56,16 +56,17 @@ public enum FirestoreListenErrorCode
 }
 
 /// <summary>
-/// Firestore reported that a listener failed. <see cref="Code"/> is Firestore's own code, the same on both platforms
-/// (both SDKs number errors as gRPC does). For anything more specific, the native error is the
-/// <see cref="Exception.InnerException"/>, and the <c>Native*</c> properties describe it without platform code, with the
-/// same meanings as Plugin.Firebase's <c>CrossPlatformFirebaseAuthException</c>.
+/// Firestore reported that a listener failed, or on macOS that a write batch did. <see cref="Code"/> is Firestore's own
+/// code, the same on every platform (the SDKs number errors as gRPC does). For anything more specific, the native error
+/// is the <see cref="Exception.InnerException"/> on Android and iOS, and the <c>Native*</c> properties describe it
+/// without platform code, with the same meanings as Plugin.Firebase's <c>CrossPlatformFirebaseAuthException</c>.
 /// </summary>
 /// <remarks>
 /// <list type="table">
-/// <listheader><term>Property</term><description>Android / iOS</description></listheader>
+/// <listheader><term>Property</term><description>Android / iOS and macOS</description></listheader>
 /// <item><term><see cref="Exception.InnerException"/></term><description>The <c>FirebaseFirestoreException</c> /
-/// a <c>Foundation.NSErrorException</c> wrapping the <c>NSError</c>.</description></item>
+/// a <c>Foundation.NSErrorException</c> wrapping the <c>NSError</c>. Always <see langword="null"/> on macOS, where the
+/// library doesn't use the .NET bindings for Foundation.</description></item>
 /// <item><term><see cref="NativeExceptionTypeName"/></term><description>The Java class name
 /// (<c>com.google.firebase.firestore.FirebaseFirestoreException</c>) / <c>NSError</c>.</description></item>
 /// <item><term><see cref="NativeErrorDomain"/></term><description><see langword="null"/> /
@@ -80,7 +81,7 @@ public enum FirestoreListenErrorCode
 /// All of them are <see langword="null"/> (except <see cref="NativeErrorMessage"/>) when there was no native error:
 /// Firestore sent neither a snapshot nor an error, or (on iOS) the error object could not be given a .NET peer. So a
 /// <see langword="null"/> <see cref="NativeErrorDomain"/> doesn't by itself mean Android, as it does for
-/// Plugin.Firebase's Auth exception: check <see cref="NativeExceptionTypeName"/> (or <c>OperatingSystem.IsIOS()</c>).
+/// Plugin.Firebase's Auth exception: check <see cref="NativeExceptionTypeName"/> (or <c>OperatingSystem.IsAndroid()</c>).
 /// </remarks>
 public sealed class FirestoreListenException : Exception
 {
@@ -95,7 +96,7 @@ public sealed class FirestoreListenException : Exception
     /// <param name="message">The message.</param>
     /// <param name="innerException">The native error, if there is one.</param>
     /// <param name="nativeExceptionTypeName">The native error's type name, if there is one.</param>
-    /// <param name="nativeErrorDomain">The native error domain (iOS), if available.</param>
+    /// <param name="nativeErrorDomain">The native error domain (iOS and macOS), if available.</param>
     /// <param name="nativeErrorCode">The native error code, if available.</param>
     /// <param name="nativeErrorMessage">The native message; <paramref name="message"/> when omitted.</param>
     public FirestoreListenException(
@@ -121,7 +122,7 @@ public sealed class FirestoreListenException : Exception
     /// <summary>The native error's type name, or <see langword="null"/> when there was none.</summary>
     public string? NativeExceptionTypeName { get; }
 
-    /// <summary>The native error domain (iOS only), or <see langword="null"/>.</summary>
+    /// <summary>The native error domain (iOS and macOS only), or <see langword="null"/>.</summary>
     public string? NativeErrorDomain { get; }
 
     /// <summary>The native error code, as the platform names it, or <see langword="null"/>.</summary>

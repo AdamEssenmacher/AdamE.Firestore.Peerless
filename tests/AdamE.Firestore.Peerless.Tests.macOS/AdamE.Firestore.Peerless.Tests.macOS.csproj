@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Runs the macOS library's own sources against its native adapter and the real Firestore SDK, offline. The library
+       uses no macOS bindings, so this is an ordinary console app that needs no workload or app bundle.
+       scripts/test-macos-managed.sh builds the native host image and runs it. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>AdamE.Firestore.Peerless.Tests.macOS</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>false</IsPackable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../../src/AdamE.Firestore.Peerless.macOS/*.cs" LinkBase="Library" />
+    <ProjectReference Include="../../src/AdamE.Firestore.Peerless/AdamE.Firestore.Peerless.csproj" />
+  </ItemGroup>
+</Project>
