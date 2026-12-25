@@ -124,9 +124,10 @@ def wait_ready(server, log, fixture):
 def warm_up(fixture, response):
     # A startup banner alone does not exercise REST dispatch, the rules engine or a commit.
     # Use a separate document in this disposable emulator. Leave the guarded target cold.
+    # On busy hosted macOS runners this first write has taken over 60 seconds.
     name = f"projects/demo-peerless/databases/(default)/documents/compat_{fixture}/access/independent/ready"
     fields = {"marker": {"stringValue": "ready"}}
-    run_command(["curl", "--disable", "--noproxy", "*", "--fail", "--silent", "--show-error", "--max-time", "60",
+    run_command(["curl", "--disable", "--noproxy", "*", "--fail", "--silent", "--show-error", "--max-time", "180",
                  "--request", "PATCH", "--header", "Content-Type: application/json",
                  "--data", json.dumps({"fields": fields}), "--output", response, f"http://127.0.0.1:8181/v1/{name}"])
     result = json.loads(response.read_text())
