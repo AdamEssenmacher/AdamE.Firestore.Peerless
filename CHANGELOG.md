@@ -8,7 +8,8 @@ covers compatibility, qualification and rollback.
 ### Initial mobile preview
 
 - Listen to Firestore documents and queries through Android and iOS bindings and receive managed snapshots.
-- Read field values, metadata and document changes. Opt in to metadata-only notifications.
+- Read field values and metadata. Every callback delivers the full current result. Opt in to metadata-only
+  notifications.
 - Detect unsupported values explicitly. Handle terminal errors by creating a new registration after recovery.
 - Validate exact core versions and compatible Firestore binding majors during a standard NuGet build.
 
@@ -21,6 +22,12 @@ before enabling the replacement. Review [listener ownership and threading](docs/
 ### Known limitations
 
 - Preview APIs may change. No stable 1.0 compatibility promise has been made.
+- There is no equivalent of `DocumentChanges`, `ListenSource`, `ServerTimestampBehavior`, or Android's executor and
+  activity-scoped listeners. The [migration guide](src/MobileREADME.md#what-peerless-does-not-support) lists the
+  alternatives.
+- Vector values arrive as `Unsupported`, with only their type name.
+- On Android, encoding a very large result can run out of memory where the ordinary listener would not. The listener
+  then stops with an error.
 - Metadata-only callbacks still transfer full snapshots. Query size and update rate affect callback cost.
   The [workload guide](docs/mobile-workloads.md) describes how to measure this in your environment.
 - The mobile shims and managed assemblies must match. Manually substituted binaries or excluded NuGet

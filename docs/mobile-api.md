@@ -27,6 +27,8 @@ so use the snapshot as current state rather than counting callbacks as writes.
   `DispatchQueue`, which defaults to the main queue. Callbacks are serialized per
   listener. Independent listeners can run concurrently. There is no ordering guarantee
   across listeners or for asynchronous work started by a callback.
+- Give iOS a serial `DispatchQueue`. On a concurrent queue Firestore can deliver one
+  listener's snapshots out of order, so the last callback may carry an older result.
 - A callback on another thread can run before the caller stores the returned handle.
   Register from the serial callback queue if a callback needs that handle. An early
   failure waits for registration and is then posted. Disposal can cancel pending
@@ -56,7 +58,7 @@ or rolled back.
 | Is a field absent? | `Fields.TryGetValue` returns false and the indexer throws `KeyNotFoundException`. A present Firestore null returns true with `IsNull` set. Check the Boolean result because a default `FirestoreValue` is also null. |
 | How do I address nested fields? | `FirestoreMap.TryGetPath(string, ...)` splits on dots. Use the segment overload for literal dots. Keys use ordinal comparison. |
 | How do I read a typed value? | Check `FirestoreValue.Kind` or use the matching `TryGet…` method. A wrong-kind `As…` call throws `InvalidOperationException`. Integers and doubles remain distinct. |
-| What if the native encoder encounters a new type? | `FirestoreValueKind.Unsupported` preserves the native type name in `UnsupportedTypeName`. Unknown binary tags instead fail decoding. |
+| What if the native encoder encounters a type it doesn't support? | `FirestoreValueKind.Unsupported` preserves the native type name in `UnsupportedTypeName`. Vectors and types from newer SDKs arrive this way. Unknown binary tags instead fail decoding. |
 | How are special values represented? | `FirestoreGeoPoint` carries latitude and longitude. Document references carry a path within a database, without database identity. `FirestoreTimestamp` carries Unix seconds and nanoseconds. UTC conversion truncates below 100 ns. An unresolved server timestamp follows the SDK default of null until resolved. |
 
 Query constructors copy the document sequence. `FirestoreArray` and `FirestoreMap`
@@ -78,7 +80,9 @@ A transient network interruption can instead leave the SDK listening from cache.
   available, remain accessible. Correct the cause and register a fresh listener.
 - `PeerlessFormatException` signals an encoding or decoding problem. Its `Offset`
   locates a decoding failure in a frame. Other decoder exceptions can also reach
-  `onError`.
+  `onError`. On Android, encoding can need up to about five times the result's encoded
+  size in Java heap. Running out arrives as this exception with an `OutOfMemoryError`
+  inside it. Use a smaller query, because listening again repeats the same allocation.
 - Handle application exceptions inside both callbacks. Exceptions escaping a native
   callback can terminate the process.
 

@@ -11,7 +11,8 @@ namespace AdamE.Firestore.Peerless.iOS;
 /// <remarks>
 /// <para>
 /// <b>Threads.</b> Callbacks arrive on Firestore's callback queue (<c>settings.DispatchQueue</c>, the main queue unless
-/// the app chose another), one at a time per listener, even on a concurrent queue.
+/// the app chose another), one at a time per listener, even on a concurrent queue. Choose a serial queue: on a
+/// concurrent one Firestore can deliver a listener's snapshots out of order, and the last one may not be the newest.
 /// </para>
 /// <para>
 /// <b>Stopping.</b> Dispose the returned object to stop listening. It is safe from any thread. Once
