@@ -610,16 +610,28 @@ public sealed class SnapshotDecoderTests
         Assert.Equal(1, map["a"].AsInteger());
     }
 
-    [Fact]
-    public void Keys_that_differ_only_in_case_are_different_fields()
+    // A map of 2 keys is searched linearly; one of 10 goes through the index that larger maps build, and through the
+    // decoder's other duplicate check. Each is tried both built directly and decoded from a frame.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(8)]
+    public void Keys_that_differ_only_in_case_are_different_fields(int otherKeys)
     {
-        FirestoreMap map = Doc("a/1",
+        FirestoreDocument document = Doc("a/1",
+        [
             ("name", FirestoreValue.FromInteger(1)),
-            ("Name", FirestoreValue.FromInteger(2))).Fields;
+            .. Enumerable.Range(0, otherKeys).Select(static index => ($"other-{index}", FirestoreValue.Null)),
+            ("Name", FirestoreValue.FromInteger(2)),
+        ]);
+        byte[] frame = TestFrameEncoder.Encode(new FirestoreDocumentSnapshot(Live, document));
 
-        Assert.Equal(1, map["name"].AsInteger());
-        Assert.Equal(2, map["Name"].AsInteger());
-        Assert.False(map.ContainsKey("NAME"));
+        foreach (FirestoreMap map in new[] { document.Fields, SnapshotDecoder.DecodeDocument(frame).Document.Fields })
+        {
+            Assert.Equal(otherKeys + 2, map.Count);
+            Assert.Equal(1, map["name"].AsInteger());
+            Assert.Equal(2, map["Name"].AsInteger());
+            Assert.False(map.ContainsKey("NAME"));
+        }
     }
 
     // Other tests compare whole maps with Equals, so an Equals that skipped the content would hide failures in them.
@@ -637,6 +649,38 @@ public sealed class SnapshotDecoderTests
         Assert.True(Map("a", 1).Equals(Map("a", 1)));
         Assert.False(Map("a", 1).Equals(Map("a", 9)));
         Assert.False(Map("a", 1).Equals(Map("b", 1)));
+    }
+
+    // The whole-map comparisons other tests make include large maps, which look keys up through an index instead of
+    // the linear search small maps use. 8 and 9 keys are either side of that switch.
+    [Theory]
+    [InlineData(2)]
+    [InlineData(8)]
+    [InlineData(9)]
+    [InlineData(64)]
+    public void Map_equality_compares_every_entry_in_any_key_order(int count)
+    {
+        KeyValuePair<string, FirestoreValue>[] entries =
+            [.. Enumerable.Range(0, count).Select(static index => KeyValuePair.Create($"k{index}", FirestoreValue.FromInteger(index)))];
+        var map = new FirestoreMap(entries);
+        var reversed = new FirestoreMap(Enumerable.Reverse(entries));
+        FirestoreMap With(int position, string key, long value) => new(entries.Select((entry, index) =>
+            index == position ? KeyValuePair.Create(key, FirestoreValue.FromInteger(value)) : entry));
+
+        Assert.True(map.Equals(new FirestoreMap(entries)));
+        Assert.True(map.Equals(reversed));
+        Assert.True(reversed.Equals(map));
+        Assert.Equal(map.GetHashCode(), reversed.GetHashCode());
+        for (int position = 0; position < count; position++)
+        {
+            FirestoreMap otherValue = With(position, $"k{position}", -1);
+            FirestoreMap otherKey = With(position, "other", position);
+
+            Assert.False(map.Equals(otherValue), $"A different value at entry {position} went unnoticed.");
+            Assert.False(otherValue.Equals(map), $"A different value at entry {position} went unnoticed.");
+            Assert.False(map.Equals(otherKey), $"A different key at entry {position} went unnoticed.");
+            Assert.False(otherKey.Equals(map), $"A different key at entry {position} went unnoticed.");
+        }
     }
 
     [Fact]
