@@ -26,7 +26,7 @@ internal static class ReceiverTests
         new("dispose is idempotent and stops later callbacks", DisposeIsIdempotentAndFinal),
     ];
 
-    private const int PermissionDenied = (int)FirestoreErrorCode.PermissionDenied;
+    private const int PermissionDenied = (int)FirestoreListenErrorCode.PermissionDenied;
     private const string MainQueueLabel = "com.apple.main-thread";
     private static readonly TimeSpan DeliveryTimeout = TimeSpan.FromSeconds(5);
 
@@ -184,10 +184,10 @@ internal static class ReceiverTests
         harness.Receiver.Attach(static () => { }, static () => DispatchQueue.MainQueue);
         using var notAnError = new NSString("not an error");
 
-        RaiseError(harness.Context, (int)FirestoreErrorCode.Unavailable, "offline", notAnError.Handle);
+        RaiseError(harness.Context, (int)FirestoreListenErrorCode.Unavailable, "offline", notAnError.Handle);
 
         Check.That(errors.Count == 1, $"{errors.Count} errors");
-        CheckListenError(errors[0], (int)FirestoreErrorCode.Unavailable, "offline");
+        CheckListenError(errors[0], (int)FirestoreListenErrorCode.Unavailable, "offline");
         var error = (FirestoreListenException)errors[0];
         Check.That(
             error is { InnerException: null, NativeExceptionTypeName: null, NativeErrorDomain: null },

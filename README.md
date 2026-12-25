@@ -72,6 +72,10 @@ diagnostics and reproduction. To fail restore on NU1608, add the following to yo
 </PropertyGroup>
 ```
 
+This covers every package in the app. A .NET MAUI Android app also needs the
+[Fragment.Ktx reference](src/MobileREADME.md#in-a-net-maui-app) to build at all, and without it the setting
+stops restore on that AndroidX conflict.
+
 | path | what |
 |---|---|
 | [Mobile API contract](docs/mobile-api.md) | Android and iOS listener behavior, data ownership and public API baselines |
@@ -155,13 +159,13 @@ Plugin.Firebase's `CrossPlatformFirebaseAuthException` model: the native error i
 (`FirebaseFirestoreException` on Android, an `NSErrorException` wrapping the `NSError` on iOS), and
 `NativeExceptionTypeName`, `NativeErrorDomain` (iOS), `NativeErrorCode` and `NativeErrorMessage` describe it without
 platform code. Unlike Auth's codes, Firestore's are numbered the same on both platforms, so `Code` (a
-`FirestoreErrorCode`) is exact and needs no classifier:
+`FirestoreListenErrorCode`) is exact and needs no classifier:
 
 ```csharp
 static string Describe(Exception error) => error switch
 {
-    FirestoreListenException { Code: FirestoreErrorCode.PermissionDenied } => "You don't have access to these rooms.",
-    FirestoreListenException { Code: FirestoreErrorCode.Unavailable } => "Offline; retry later.",
+    FirestoreListenException { Code: FirestoreListenErrorCode.PermissionDenied } => "You don't have access to these rooms.",
+    FirestoreListenException { Code: FirestoreListenErrorCode.Unavailable } => "Offline; retry later.",
     FirestoreListenException listen => $"{listen.NativeErrorCode}: {listen.NativeErrorMessage}",
     _ => error.Message,
 };

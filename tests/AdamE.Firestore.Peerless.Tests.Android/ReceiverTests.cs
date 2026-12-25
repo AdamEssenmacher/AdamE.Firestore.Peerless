@@ -38,9 +38,13 @@ internal static class ReceiverTests
         new("timed frame reports its arrival before onSnapshot", TimedFrameReportsArrival),
         new("a frame after Stop is dropped and its Java array released", FrameAfterStopIsReleased),
         new("a frame with a bad length fails the listener and its Java array is released", BadLengthFrameIsReleased),
+        new("direct frames are read from the current buffer and replaced ones are released", DirectFramesFollowTheBuffer),
+        new("a buffer that is not direct fails the listener and is released", HeapBufferFailsListener),
+        new("a direct frame outside its buffer fails the listener", DirectFrameOutsideBufferFailsListener),
+        new("a buffer after Stop is released", BufferAfterStopIsReleased),
     ];
 
-    private const int PermissionDenied = (int)FirestoreErrorCode.PermissionDenied;
+    private const int PermissionDenied = (int)FirestoreListenErrorCode.PermissionDenied;
     private const int EncodingFailed = -1; // any negative code is the shim's own encoding failure
     private static readonly TimeSpan DeliveryTimeout = TimeSpan.FromSeconds(5);
 
@@ -175,7 +179,7 @@ internal static class ReceiverTests
         receiver.OnError(PermissionDenied, "denied", cause, "java.lang.Throwable", "PERMISSION_DENIED");
 
         Check.That(errors.Count == 1, $"onError ran {errors.Count} times");
-        Check.That(errors[0] is FirestoreListenException { Code: FirestoreErrorCode.PermissionDenied },
+        Check.That(errors[0] is FirestoreListenException { Code: FirestoreListenErrorCode.PermissionDenied },
             $"got {errors[0]}");
         Check.That(ReferenceEquals(errors[0].InnerException, cause), "the inner exception is not the cause");
         CheckAlive(cause, "denied by rules");
@@ -254,7 +258,7 @@ internal static class ReceiverTests
         Check.That(removesAtAttach == 1, $"removed {removesAtAttach} times by the time Attach returned");
         Check.That(onMain, "onError ran off the main thread");
         Check.That(afterAttach, "onError ran before Attach returned");
-        Check.That(error is FirestoreListenException { Code: FirestoreErrorCode.PermissionDenied }, $"got {error}");
+        Check.That(error is FirestoreListenException { Code: FirestoreListenErrorCode.PermissionDenied }, $"got {error}");
         await OnMain(static () => { }).ConfigureAwait(false);
         Check.That(registration.Removes == 1, $"removed {registration.Removes} times");
     }
@@ -408,6 +412,100 @@ internal static class ReceiverTests
         }
 
         return Task.CompletedTask;
+    }
+
+    // Production delivery: the frame is in the last buffer passed to OnBuffer, and OnFrame gets no array. The shim
+    // reuses a buffer for later frames and replaces it to grow or shrink.
+    private static Task DirectFramesFollowTheBuffer()
+    {
+        byte[] scalars = ReadFixture("document-scalars.bin");
+        byte[] cachedCopy = MarkedFromCache(scalars);
+        var snapshots = new List<FirestoreDocumentSnapshot>();
+        var receiver = new FrameReceiver(
+            static bytes => SnapshotDecoder.DecodeDocument(bytes),
+            snapshot => snapshots.Add((FirestoreDocumentSnapshot)snapshot),
+            error => throw new TestFailure($"onError: {error}"),
+            observer: null);
+        receiver.Attach(new FakeRegistration());
+
+        Java.Nio.ByteBuffer first = DirectBuffer(scalars, scalars.Length);
+        receiver.OnBuffer(first);
+        receiver.OnFrame(null, scalars.Length);
+        first.Clear();
+        first.Put(cachedCopy);
+        receiver.OnFrame(null, cachedCopy.Length); // same buffer, new bytes
+        Check.That(first.Handle != IntPtr.Zero, "the buffer in use was released");
+
+        Java.Nio.ByteBuffer second = DirectBuffer(scalars, scalars.Length * 2);
+        receiver.OnBuffer(second);
+        Check.That(first.Handle == IntPtr.Zero, "the replaced buffer's reference was kept");
+        receiver.OnFrame(null, scalars.Length);
+
+        bool[] fromCache = [.. snapshots.Select(snapshot => snapshot.Metadata.IsFromCache)];
+        Check.That(fromCache is [false, true, false], $"snapshots from cache: {string.Join(", ", fromCache)}");
+        Check.That(snapshots[0].Document.Fields.Equals(snapshots[2].Document.Fields), "the fields differ");
+        receiver.Stop();
+        Check.That(second.Handle == IntPtr.Zero, "Stop kept the buffer's reference");
+        return Task.CompletedTask;
+    }
+
+    // The same document, from the cache. The metadata section comes first, so its flags byte follows the 8-byte header,
+    // the section's id and its 4-byte length (docs/wire-format.md).
+    private static byte[] MarkedFromCache(byte[] frame)
+    {
+        byte[] copy = [.. frame];
+        copy[8 + 1 + 4] |= 0x01;
+        return copy;
+    }
+
+    private static Task HeapBufferFailsListener()
+    {
+        var errors = new List<Exception>();
+        FrameReceiver receiver = NewReceiver(errors.Add);
+        var registration = new FakeRegistration();
+        receiver.Attach(registration);
+        Java.Nio.ByteBuffer heap = Java.Nio.ByteBuffer.Allocate(64) ?? throw new TestFailure("no buffer");
+        receiver.OnBuffer(heap);
+        Check.That(errors is [PeerlessFormatException], $"errors {string.Join("; ", errors)}");
+        Check.That(registration.Removes == 1, $"removed {registration.Removes} times");
+        Check.That(heap.Handle == IntPtr.Zero, "the refused buffer's reference was kept");
+        receiver.Stop();
+        return Task.CompletedTask;
+    }
+
+    private static Task DirectFrameOutsideBufferFailsListener()
+    {
+        byte[] frame = ReadFixture("document-scalars.bin");
+        foreach (int length in (int[])[-1, frame.Length + 1])
+        {
+            var errors = new List<Exception>();
+            FrameReceiver receiver = NewReceiver(errors.Add);
+            receiver.Attach(new FakeRegistration());
+            Java.Nio.ByteBuffer buffer = DirectBuffer(frame, frame.Length);
+            receiver.OnBuffer(buffer);
+            receiver.OnFrame(null, length);
+            Check.That(errors is [PeerlessFormatException], $"length {length}: errors {string.Join("; ", errors)}");
+            Check.That(buffer.Handle == IntPtr.Zero, $"length {length}: the failed listener kept its buffer");
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private static Task BufferAfterStopIsReleased()
+    {
+        FrameReceiver receiver = NewReceiver(static error => throw new TestFailure($"onError: {error}"));
+        receiver.Stop();
+        Java.Nio.ByteBuffer buffer = DirectBuffer([], 64);
+        receiver.OnBuffer(buffer);
+        Check.That(buffer.Handle == IntPtr.Zero, "the buffer's reference was kept");
+        return Task.CompletedTask;
+    }
+
+    private static Java.Nio.ByteBuffer DirectBuffer(byte[] content, int capacity)
+    {
+        Java.Nio.ByteBuffer buffer = Java.Nio.ByteBuffer.AllocateDirect(capacity) ?? throw new TestFailure("no buffer");
+        buffer.Put(content);
+        return buffer;
     }
 
     private static Java.Lang.Object NewJavaFrame(byte[] frame) =>

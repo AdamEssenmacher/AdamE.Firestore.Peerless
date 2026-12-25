@@ -91,6 +91,10 @@ def validate(root, archive, package, version):
     require(len(folders) == 1 and re.fullmatch(re.escape(tfm) + suffix, next(iter(folders))),
             f"expected one lib/{tfm} folder for {package}, found {sorted(folders)}")
     framework = folders.pop()
+    # A guard outside lib's framework folder makes NuGet accept unsupported frameworks.
+    guards = [name for name in archive.namelist() if name.startswith("buildTransitive/")]
+    expected = [f"buildTransitive/{framework}/{package}.targets"] if platform in ("Android", "iOS") else []
+    require(guards == expected, f"wrong dependency guard for {package}: expected {expected}, found {guards}")
     prefix = f"lib/{framework}/"
     assembly = archive.read(prefix + package + ".dll")
     built = root / "src" / package / "bin/Release" / tfm / f"{package}.dll"

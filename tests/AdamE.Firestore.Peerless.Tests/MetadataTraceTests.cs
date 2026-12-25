@@ -11,7 +11,7 @@ public sealed class MetadataTraceTests
 
     private static FirestoreQuerySnapshot Snapshot(bool cache, string? marker = null, bool pending = false)
     {
-        var metadata = new SnapshotMetadata(cache, pending);
+        var metadata = new FirestoreSnapshotMetadata(cache, pending);
         if (marker is null)
             return new(metadata, []);
         var fields = new FirestoreMap([new("marker", FirestoreValue.FromString(marker))]);

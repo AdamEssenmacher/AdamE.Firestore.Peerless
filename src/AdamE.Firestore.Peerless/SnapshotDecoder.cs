@@ -167,7 +167,7 @@ public static class SnapshotDecoder
                 throw Fail($"Frame kind {kind} is not supported.", 6);
 
             position = Wire.HeaderLength;
-            SnapshotMetadata? metadata = null;
+            FirestoreSnapshotMetadata? metadata = null;
             FirestoreDocument[]? documents = null;
             Span<ulong> sectionsSeen = stackalloc ulong[4]; // one bit per section ID, known or not
             while (position < frame.Length)
@@ -219,10 +219,10 @@ public static class SnapshotDecoder
             return new FirestoreDocumentSnapshot(snapshotMetadata, documents[0]);
         }
 
-        private SnapshotMetadata ReadMetadata()
+        private FirestoreSnapshotMetadata ReadMetadata()
         {
             byte flags = ReadByte();
-            return new SnapshotMetadata(
+            return new FirestoreSnapshotMetadata(
                 (flags & Wire.MetadataFlags.FromCache) != 0,
                 (flags & Wire.MetadataFlags.HasPendingWrites) != 0);
         }
@@ -250,7 +250,7 @@ public static class SnapshotDecoder
                 if (!exists && kind == Wire.FrameKind.Query)
                     throw Fail("A query snapshot holds a document that does not exist.", start);
 
-                var metadata = new SnapshotMetadata(
+                var metadata = new FirestoreSnapshotMetadata(
                     (flags & Wire.DocumentFlags.FromCache) != 0,
                     (flags & Wire.DocumentFlags.HasPendingWrites) != 0);
                 FirestoreMap fields = exists ? ReadMapBody(depth: 1) : FirestoreMap.Empty;

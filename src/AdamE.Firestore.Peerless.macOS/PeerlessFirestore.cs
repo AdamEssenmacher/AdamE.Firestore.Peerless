@@ -210,7 +210,7 @@ public sealed unsafe class PeerlessFirestore
         var detail = Marshal.PtrToStringUTF8(message) ?? "Firestore reported an error.";
         Exception failure = code == -1
             ? new PeerlessFormatException(detail, 0)
-            : new FirestoreListenException((FirestoreErrorCode)code, detail);
+            : new FirestoreListenException((FirestoreListenErrorCode)code, detail);
         receiver.Gate.Run((Receiver: receiver, Error: failure), static state => state.Receiver.Gate.Fail(state.Error));
     }
 
@@ -223,7 +223,7 @@ public sealed unsafe class PeerlessFirestore
         var handle = GCHandle.FromIntPtr(context);
         var callback = (Action<Exception?>)handle.Target!;
         handle.Free();
-        callback(code == 0 ? null : new FirestoreListenException((FirestoreErrorCode)code,
+        callback(code == 0 ? null : new FirestoreListenException((FirestoreListenErrorCode)code,
             Marshal.PtrToStringUTF8(message) ?? "Firestore rejected the batch."));
     }
 }

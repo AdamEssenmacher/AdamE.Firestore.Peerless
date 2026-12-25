@@ -26,13 +26,13 @@ internal sealed partial class MetadataTests
         error is NSErrorException
         {
             Error.Domain: "FIRFirestoreErrorDomain",
-            Error.Code: (int)FirestoreErrorCode.NotFound,
+            Error.Code: (int)FirestoreListenErrorCode.NotFound,
         };
 
     private async Task CheckRejectionFilter()
     {
-        using var invalid = new NSError(new NSString("FIRFirestoreErrorDomain"), (int)FirestoreErrorCode.InvalidArgument);
-        using var unrelated = new NSError(new NSString("OtherDomain"), (int)FirestoreErrorCode.NotFound);
+        using var invalid = new NSError(new NSString("FIRFirestoreErrorDomain"), (int)FirestoreListenErrorCode.InvalidArgument);
+        using var unrelated = new NSError(new NSString("OtherDomain"), (int)FirestoreListenErrorCode.NotFound);
         await VerifyUnrelatedFault(new NSErrorException(invalid));
         await VerifyUnrelatedFault(new NSErrorException(unrelated));
     }

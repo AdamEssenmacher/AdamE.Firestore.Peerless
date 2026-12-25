@@ -5,7 +5,7 @@ namespace AdamE.Firestore.Peerless.Tests;
 
 public sealed class SnapshotPairTests
 {
-    private static FirestoreQuerySnapshot Rows(SnapshotMetadata metadata, params string[] ids) =>
+    private static FirestoreQuerySnapshot Rows(FirestoreSnapshotMetadata metadata, params string[] ids) =>
         new(metadata, ids.Select(id => new FirestoreDocument($"items/{id}", true, metadata, FirestoreMap.Empty)));
 
     [Theory]

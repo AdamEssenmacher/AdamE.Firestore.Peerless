@@ -16,7 +16,7 @@ internal abstract partial class MetadataScenario(string fixture, Action<string> 
     protected abstract IDisposable Listen(bool isQuery, bool include, MetadataTrace trace);
     protected abstract Action ListenNative(bool isQuery, bool include, MetadataTrace trace);
 
-    protected static Observation Read(FirestoreDocument doc, SnapshotMetadata metadata) =>
+    protected static Observation Read(FirestoreDocument doc, FirestoreSnapshotMetadata metadata) =>
         new(doc.Path, doc.Fields["marker"].AsString(), metadata);
 
     // A timed-out seed PATCH can commit after its cleanup DELETE. Keep it off the

@@ -4,7 +4,7 @@ using AdamE.Firestore.Peerless.Tests;
 
 // Best-of-5 time per decode and allocation per decode, for frames shaped like the review's regression cases. Host
 // load moves the timings a lot on a shared machine: compare runs taken back to back, not across days.
-var live = new SnapshotMetadata(false, false);
+var live = new FirestoreSnapshotMetadata(false, false);
 
 static FirestoreMap Fields(int count, Func<int, FirestoreValue> value) =>
     new(Enumerable.Range(0, count).Select(index => KeyValuePair.Create($"field-{index:D2}", value(index))));

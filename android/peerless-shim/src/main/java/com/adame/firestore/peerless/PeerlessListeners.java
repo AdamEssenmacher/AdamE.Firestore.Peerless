@@ -113,7 +113,8 @@ public final class PeerlessListeners {
         }
     }
 
-    private static class Encoder {
+    // Package-private for its unit tests.
+    static class Encoder {
         // Buffers above this size are shrunk once frames have been much smaller for a while, so one huge snapshot
         // doesn't pin its memory (the writer's array plus the direct buffer) for the rest of the listener's life.
         static final int SHRINK_ABOVE = 1024 * 1024;
@@ -156,7 +157,7 @@ public final class PeerlessListeners {
             ByteBuffer buffer = direct;
             if (buffer == null || buffer.capacity() < length) {
                 try {
-                    buffer = ByteBuffer.allocateDirect(capacityFor(length)).order(ByteOrder.LITTLE_ENDIAN);
+                    buffer = allocateDirect(capacityFor(length));
                 } catch (RuntimeException | OutOfMemoryError failure) {
                     encodingFailed(failure);
                     return;
@@ -180,7 +181,8 @@ public final class PeerlessListeners {
         // After SHRINK_AFTER_FRAMES frames in a row that each used under a quarter of a buffer above SHRINK_ABOVE,
         // the writer's array is cut to fit the largest of them and the direct buffer is replaced at once by one of the
         // same fitting size, handed to .NET, which releases its reference to the old one then (not at the next frame,
-        // which may never come). If that allocation fails the buffer is only dropped, and the next frame replaces it.
+        // which may never come). The frame has already been delivered, so a failed allocation here must not escape:
+        // whatever couldn't be replaced stays in use, and the next run of small frames tries again.
         private void shrinkIfIdle(int length) {
             int capacity = Math.max(writer.capacity(), direct == null ? 0 : direct.capacity());
             if (capacity <= SHRINK_ABOVE || length >= capacity / 4) {
@@ -192,22 +194,29 @@ public final class PeerlessListeners {
             if (++smallFrames < SHRINK_AFTER_FRAMES)
                 return;
             int fitting = capacityFor(largestRecentFrame);
-            writer.shrinkTo(fitting);
-            if (direct != null && direct.capacity() > SHRINK_ABOVE) {
-                direct = null;
-                ByteBuffer smaller;
-                try {
-                    smaller = ByteBuffer.allocateDirect(fitting).order(ByteOrder.LITTLE_ENDIAN);
-                } catch (RuntimeException | OutOfMemoryError failure) {
-                    smaller = null;
-                }
-                if (smaller != null) {
-                    direct = smaller;
-                    sink.onBuffer(smaller);
-                }
-            }
             smallFrames = 0;
             largestRecentFrame = 0;
+            ByteBuffer smaller = null;
+            try {
+                shrinkWriter(fitting);
+                if (direct != null && direct.capacity() > SHRINK_ABOVE)
+                    smaller = allocateDirect(fitting);
+            } catch (RuntimeException | OutOfMemoryError failure) {
+                return;
+            }
+            if (smaller != null) {
+                direct = smaller;
+                sink.onBuffer(smaller);
+            }
+        }
+
+        // The two allocations a shrink makes, overridden by tests to fail.
+        void shrinkWriter(int capacity) {
+            writer.shrinkTo(capacity);
+        }
+
+        ByteBuffer allocateDirect(int capacity) {
+            return ByteBuffer.allocateDirect(capacity).order(ByteOrder.LITTLE_ENDIAN);
         }
 
         // The next power of two, at least 64 KB, without overflowing: above 2^30 it is exactly the frame's size.

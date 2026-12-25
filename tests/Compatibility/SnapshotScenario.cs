@@ -80,7 +80,7 @@ internal abstract partial class MetadataScenario
         using var ordered = Subscribe(View.Ordered);
         using var first = Subscribe(View.First);
         string other = $"{Collection}/other";
-        var server = new SnapshotMetadata(false, false);
+        var server = new FirestoreSnapshotMetadata(false, false);
 
         async Task<FirestoreDocument> Item(string phase, int? rank, Transition transition = Transition.Strict)
         {
@@ -137,7 +137,7 @@ internal abstract partial class MetadataScenario
         async Task<FirestoreDocument> Check(string phase, bool cache, bool pending, int rank,
             Transition transition = Transition.Strict)
         {
-            var expected = new SnapshotMetadata(cache, pending);
+            var expected = new FirestoreSnapshotMetadata(cache, pending);
             var row = (await document.Expect(transition, phase, expected, Path)).Single();
             var queryRow = (await ordered.Expect(transition, phase, expected, Path)).Single();
             if (!row.Exists || row.Fields["rank"].AsInteger() != rank || !row.Fields.Equals(queryRow.Fields) ||

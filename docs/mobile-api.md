@@ -46,7 +46,7 @@ so use the snapshot as current state rather than counting callbacks as writes.
 Snapshots are ordinary managed objects. Keep them beyond the callback or listener
 lifetime without copying native storage. `FirestoreSnapshot.Metadata` describes the
 snapshot as a whole. Each `FirestoreDocument.Metadata` describes its own source and
-writes. `SnapshotMetadata.IsFromCache` indicates cached data. `HasPendingWrites`
+writes. `FirestoreSnapshotMetadata.IsFromCache` indicates cached data. `HasPendingWrites`
 indicates local changes awaiting acknowledgment. A pending change can be accepted
 or rolled back.
 
@@ -73,7 +73,7 @@ the native cause when available. No registration remains. After successful
 registration a terminal failure stops delivery and calls `onError` at most once.
 A transient network interruption can instead leave the SDK listening from cache.
 
-- Inspect `FirestoreListenException.Code` (`FirestoreErrorCode`) for SDK failures such
+- Inspect `FirestoreListenException.Code` (`FirestoreListenErrorCode`) for SDK failures such
   as permission denial. Native details, including the underlying exception when
   available, remain accessible. Correct the cause and register a fresh listener.
 - `PeerlessFormatException` signals an encoding or decoding problem. Its `Offset`
