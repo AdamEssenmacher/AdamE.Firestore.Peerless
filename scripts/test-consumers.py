@@ -20,13 +20,13 @@ PORT = 8383
 BUNDLE = "com.adame.firestore.peerless.consumer"
 
 
-def run(command, *, cleanup=False, stderr=subprocess.STDOUT, **kwargs):
+def run(command, *, cleanup=False, limit=None, stderr=subprocess.STDOUT, **kwargs):
     # Capture to disk so a verbose logcat or inherited stdout cannot block polling.
     with tempfile.TemporaryFile() as output, compat.process_group(
         command, cleanup=cleanup, grace=0.25, stdout=output, stderr=stderr, **kwargs
     ) as child:
         start = time.monotonic()
-        deadline = start + (15 if cleanup else 100)
+        deadline = start + (limit or (15 if cleanup else 100))
         while child.poll() is None:
             if compat.cancelled:
                 if not cleanup:
@@ -49,7 +49,8 @@ def run(command, *, cleanup=False, stderr=subprocess.STDOUT, **kwargs):
 def uninstall(command):
     active_failure = sys.exc_info()[0] is not None
     try:
-        run(command, cleanup=True)
+        # A busy CI simulator can take over 15 seconds to remove an app.
+        run(command, cleanup=True, limit=60)
     except (OSError, subprocess.SubprocessError) as error:
         if not active_failure and not compat.cancelled:
             raise
