@@ -27,6 +27,24 @@ internal static class PlainValues
         return documents;
     }
 
+    /// <summary>
+    /// Converts only the documents <c>DocumentChanges</c> says were added or modified, as an app that keeps its own list
+    /// does. As on Android, the indexes say what kind each change is.
+    /// </summary>
+    public static void ApplyChanges(QuerySnapshot snapshot, ChangedDocuments documents, ref int peakPeers)
+    {
+        foreach (DocumentChange change in snapshot.DocumentChanges)
+        {
+            int newIndex = Index(change.NewIndex);
+            documents.Apply(Index(change.OldIndex), newIndex,
+                newIndex == ChangedDocuments.None ? null : Document(change.Document));
+            peakPeers = Math.Max(peakPeers, PeerCensus.Count);
+        }
+    }
+
+    // The SDK gives NSNotFound (NSIntegerMax) for a position the change doesn't have.
+    private static int Index(nuint index) => index == (nuint)nint.MaxValue ? ChangedDocuments.None : checked((int)index);
+
     public static PlainDocument Document(DocumentSnapshot snapshot) =>
         new(snapshot.Reference.Path, Fields(snapshot.Data));
 

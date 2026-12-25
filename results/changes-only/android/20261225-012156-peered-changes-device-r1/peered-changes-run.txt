@@ -1,0 +1,19 @@
+mode: peered-changes
+launchId: 4e3f0017e25e48099cdf34347e14a4e2
+traceRace: False
+project: demo-peerless
+emulator: 127.0.0.1:8181
+runtime: .NET 11.0.1
+nativeAot: True
+device: Pixel 9 Pro XL API 37 arm64-v8a
+byteArrayCopy: counted
+sizes: 10,100,500,1000
+updatesPerSize: 20
+singleUpdates: 50
+stopwatchFrequency: 1000000000
+gc: server=False latency=NoGCRegion available=16340099072
+verify: identical (11 documents, 465 values)
+verifyChanges: same as a full conversion (4 snapshots; 6 added, 1 removed, 1 moved, 1 replaced)
+disposeRace: ok (20 disposals from the thread pool while frames arrived, 10 of them while a callback was running; one from inside a callback)
+refusedListen: ok (IllegalStateException: The client has already been terminated); settled GREFs before 82, after 10 refused listens 84
+outcome: completed

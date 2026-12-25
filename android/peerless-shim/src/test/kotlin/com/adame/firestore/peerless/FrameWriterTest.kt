@@ -25,6 +25,56 @@ class FrameWriterTest {
     }
 
     @Test
+    fun theHeaderCarriesTheMinorVersionItIsGiven() {
+        val plain = encode { it.writeHeader(FrameWriter.KIND_QUERY) }.toList()
+        assertEquals(bytes(0x50, 0x4C, 0x53, 0x46, 0x01, 0x00, 0x01, 0x00), plain)
+        assertEquals(plain, encode { it.writeHeader(FrameWriter.KIND_QUERY, FrameWriter.MINOR_VERSION) }.toList())
+        assertEquals(
+            bytes(0x50, 0x4C, 0x53, 0x46, 0x01, 0x01, 0x03, 0x00),
+            encode { it.writeHeader(FrameWriter.KIND_QUERY_CHANGES, FrameWriter.MINOR_CHANGES) }.toList(),
+        )
+    }
+
+    // A sequence past Int.MAX_VALUE is negative as an int, which a varint refuses: it is four fixed bytes.
+    @Test
+    fun aSequenceIsFourBytesWhateverItsValue() {
+        fun section(sequence: Int) = encode { it.writeSequenceSection(sequence) }.toList()
+        assertEquals(bytes(0x03, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00), section(0))
+        assertEquals(bytes(0x03, 0x04, 0x00, 0x00, 0x00, 0x78, 0x56, 0x34, 0x12), section(0x12345678))
+        assertEquals(bytes(0x03, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80), section(Int.MIN_VALUE))
+        assertEquals(bytes(0x03, 0x04, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF), section(-1))
+    }
+
+    @Test
+    fun aChangesPrefixIsTheSequenceThenThreeCounts() {
+        assertEquals(
+            bytes(0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0x01, 0x00, 0xE8, 0x07),
+            encode { it.writeChangesPrefix(-1, 128, 0, 1000) }.toList(),
+        )
+    }
+
+    // Type 0 added, 1 modified, 2 removed; each index is stored plus one, with 0 for none.
+    @Test
+    fun aChangesTypeComesFromWhichIndexesItHas() {
+        assertEquals(bytes(0x00, 0x00, 0x01), encode { it.writeChange(-1, 0) }.toList())
+        assertEquals(bytes(0x00, 0x00, 0x80, 0x01), encode { it.writeChange(-1, 127) }.toList())
+        assertEquals(bytes(0x02, 0x01, 0x00), encode { it.writeChange(0, -1) }.toList())
+        assertEquals(bytes(0x02, 0x06, 0x00), encode { it.writeChange(5, -1) }.toList())
+        assertEquals(bytes(0x01, 0x01, 0x01), encode { it.writeChange(0, 0) }.toList())
+        assertEquals(bytes(0x01, 0x04, 0x02), encode { it.writeChange(3, 1) }.toList())
+        // Any negative index is "none", not only the SDK's -1.
+        assertEquals(bytes(0x00, 0x00, 0x03), encode { it.writeChange(Int.MIN_VALUE, 2) }.toList())
+        assertEquals(bytes(0x02, 0x03, 0x00), encode { it.writeChange(2, -7) }.toList())
+    }
+
+    @Test
+    fun aChangeWithNeitherIndexIsRefusedBeforeAnythingIsWritten() {
+        val writer = FrameWriter()
+        assertThrows(IllegalArgumentException::class.java) { writer.writeChange(-1, -1) }
+        assertEquals(0, writer.length())
+    }
+
+    @Test
     fun integersAndDoublesKeepTheirKinds() {
         assertEquals(FrameWriter.TAG_INTEGER.toInt(), encode { it.writeValue(3L) }[0].toInt())
         assertEquals(FrameWriter.TAG_DOUBLE.toInt(), encode { it.writeValue(3.0) }[0].toInt())

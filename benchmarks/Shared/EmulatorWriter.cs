@@ -84,27 +84,29 @@ internal sealed class EmulatorWriter : IDisposable
     /// </summary>
     public Func<Task> PrepareUpdate(string collection, string documentId, long version)
     {
-        var fields = new Dictionary<string, object?>(StringComparer.Ordinal)
-        {
-            ["version"] = version,
-            ["updatedAt"] = Now(),
-        };
+        Dictionary<string, object?> fields = UpdatedFields(version);
+        byte[] body = Commit(writer => WriteUpdate(writer, collection, documentId, fields));
+        string what = $"The update of {collection}/{documentId} to version {version}";
+        return () => SendAsync(body, what);
+    }
+
+    /// <summary>
+    /// As <see cref="PrepareUpdate"/> for many documents in one commit, which Firestore applies as a whole: a listener
+    /// sees all of them change in one snapshot. Every document gets the same <c>version</c> and <c>updatedAt</c>.
+    /// </summary>
+    /// <remarks>
+    /// The emulator (v1.22.0) took 5,000 such writes in one commit when tried, so it does not apply the 500-write
+    /// limit Firestore once had; the request body is what bounds a commit.
+    /// </remarks>
+    public Func<Task> PrepareUpdates(string collection, IReadOnlyList<string> documentIds, long version)
+    {
+        Dictionary<string, object?> fields = UpdatedFields(version);
         byte[] body = Commit(writer =>
         {
-            writer.WriteStartObject();
-            WriteDocument(writer, "update", collection, documentId, fields);
-            writer.WriteStartObject("updateMask");
-            writer.WriteStartArray("fieldPaths");
-            writer.WriteStringValue("version");
-            writer.WriteStringValue("updatedAt");
-            writer.WriteEndArray();
-            writer.WriteEndObject();
-            writer.WriteStartObject("currentDocument");
-            writer.WriteBoolean("exists", true);
-            writer.WriteEndObject();
-            writer.WriteEndObject();
+            foreach (string documentId in documentIds)
+                WriteUpdate(writer, collection, documentId, fields);
         });
-        string what = $"The update of {collection}/{documentId} to version {version}";
+        string what = $"The update of {documentIds.Count} documents of {collection} to version {version}";
         return () => SendAsync(body, what);
     }
 
@@ -157,6 +159,30 @@ internal sealed class EmulatorWriter : IDisposable
         }
 
         return buffer.WrittenSpan.ToArray();
+    }
+
+    private static Dictionary<string, object?> UpdatedFields(long version) => new(StringComparer.Ordinal)
+    {
+        ["version"] = version,
+        ["updatedAt"] = Now(),
+    };
+
+    // An update write masked to the two fields an update changes, refused if the document is missing.
+    private static void WriteUpdate(
+        Utf8JsonWriter writer, string collection, string documentId, IReadOnlyDictionary<string, object?> fields)
+    {
+        writer.WriteStartObject();
+        WriteDocument(writer, "update", collection, documentId, fields);
+        writer.WriteStartObject("updateMask");
+        writer.WriteStartArray("fieldPaths");
+        writer.WriteStringValue("version");
+        writer.WriteStringValue("updatedAt");
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+        writer.WriteStartObject("currentDocument");
+        writer.WriteBoolean("exists", true);
+        writer.WriteEndObject();
+        writer.WriteEndObject();
     }
 
     // An update write without a mask: replaces the whole document, as the SDKs' Set does.

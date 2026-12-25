@@ -98,6 +98,12 @@ internal sealed class PeeredSampler
             WorkloadSink(sample with { Converted = null }, Latest);
     }
 
+    /// <summary>Set to convert only a query snapshot's <c>DocumentChanges</c>, applied to this list.</summary>
+    public ChangedDocuments? Changes { get; init; }
+
+    /// <summary>For the check only: after measuring, compares <see cref="Changes"/> with a full conversion.</summary>
+    public bool CompareInFull { get; init; }
+
     /// <summary>The most recent conversion, kept alive like an app's view model would keep it.</summary>
     public object? Latest { get; private set; }
 
@@ -118,6 +124,10 @@ internal sealed class PeeredSampler
         {
             switch (snapshot)
             {
+                case QuerySnapshot query when Changes is not null:
+                    PlainValues.ApplyChanges(query, Changes, ref peak);
+                    documents = Changes.Documents;
+                    break;
                 case QuerySnapshot query:
                     documents = PlainValues.Query(query, ref peak);
                     break;
@@ -146,6 +156,11 @@ internal sealed class PeeredSampler
             // A missing document converts to none, so NextAsync doesn't take it for the document it waits for.
             if (snapshot is DocumentSnapshot single && documents is not null && !single.Exists)
                 documents = [];
+            if (CompareInFull && failure is null && Changes is not null && snapshot is QuerySnapshot whole)
+            {
+                int ignored = 0;
+                failure = Changes.Difference(PlainValues.Query(whole, ref ignored));
+            }
         }
         catch (Exception exception)
         {

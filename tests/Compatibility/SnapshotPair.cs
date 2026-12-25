@@ -36,6 +36,50 @@ internal sealed class SnapshotPair(View view, Action<string> log) : IDisposable
         peerless.Writer.TryComplete(error);
     }
 
+    /// <summary>
+    /// Fails if either listener has delivered a snapshot no <see cref="Expect(string, FirestoreSnapshotMetadata, string[])"/>
+    /// has read, or has failed: for a step that must reach neither. The caller first lets whatever the step could
+    /// have caused be delivered.
+    /// </summary>
+    public void AssertQuiet(string phase)
+    {
+        Require(binding.Reader, "binding");
+        Require(peerless.Reader, "Peerless");
+
+        void Require(ChannelReader<FirestoreSnapshot> reader, string source)
+        {
+            if (reader.TryRead(out FirestoreSnapshot? unexpected))
+                throw new InvalidOperationException($"{phase} {source} {view}: unexpected snapshot {unexpected.Metadata}");
+            if (reader.Completion.IsFaulted)
+                throw new InvalidOperationException($"{phase} {source} {view} failed", reader.Completion.Exception);
+        }
+    }
+
+    /// <summary>
+    /// The next snapshot of each listener, which must be equal, whatever its metadata: for a step the SDK may
+    /// deliver in more than one way, where the caller decides afterwards which it was.
+    /// </summary>
+    public async Task<FirestoreSnapshot> Next(string phase)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        async Task<FirestoreSnapshot> Read(ChannelReader<FirestoreSnapshot> reader, string source)
+        {
+            try
+            {
+                FirestoreSnapshot snapshot = await reader.ReadAsync(timeout.Token);
+                log($"{phase} {source} {view}: {snapshot.Metadata}");
+                return snapshot;
+            }
+            catch (Exception error) { throw new InvalidOperationException($"{phase} {source} {view} waiting for a snapshot", error); }
+        }
+
+        FirestoreSnapshot control = await Read(binding.Reader, "binding");
+        FirestoreSnapshot actual = await Read(peerless.Reader, "Peerless");
+        if (SnapshotAssertions.Difference(control, actual) is string difference)
+            throw new InvalidOperationException($"{phase} {view} mismatch: {difference}");
+        return actual;
+    }
+
     public Task<FirestoreDocument[]> Expect(string phase, FirestoreSnapshotMetadata expected, params string[] paths) =>
         Expect(Transition.Strict, phase, expected, paths);
 

@@ -43,6 +43,17 @@ export PEERLESS_COMPAT_FIXTURE=invalid
 check 2 --compat emulator-5554
 export PEERLESS_COMPAT_FIXTURE=0123456789abcdef0123456789abcdef
 check 42 --compat emulator-5554
+# The compatibility pass over changes-only frames is chosen by name; anything else is refused before adb.
+export PEERLESS_COMPAT_FRAMES=change
+check 2 --compat emulator-5554
+export PEERLESS_COMPAT_FRAMES=
+check 42 --compat emulator-5554
+export PEERLESS_COMPAT_FRAMES=changes
+check 42 --compat emulator-5554
+# Receiver tests have no such pass and ignore it.
+check 42 physical-device
+export PEERLESS_COMPAT_FRAMES=full
+check 42 --compat emulator-5554
 
 # An absent serial and a booting emulator must both hit the deadline before any build.
 check 1 --compat emulator-5556

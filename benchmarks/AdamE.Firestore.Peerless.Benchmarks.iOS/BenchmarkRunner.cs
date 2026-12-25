@@ -10,10 +10,14 @@ using Firebase.Core;
 
 namespace AdamE.Firestore.Peerless.Benchmarks;
 
-/// <summary>How a run listens: the ordinary peered binding, or Peerless through the Objective-C shim.</summary>
+/// <summary>
+/// How a run listens: the ordinary peered binding converting every document or only <c>DocumentChanges</c>, or Peerless
+/// through the Objective-C shim.
+/// </summary>
 internal enum ListenMode
 {
     Peered,
+    PeeredChanges,
     Peerless,
 }
 
@@ -31,7 +35,12 @@ internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, 
     // Options are created on the scene's main thread, before the background runner starts.
     public string Idiom { get; } = UIDevice.CurrentDevice.UserInterfaceIdiom.ToString();
 
-    public string ModeName => Mode == ListenMode.Peered ? "peered" : "peerless";
+    public string ModeName => Mode switch
+    {
+        ListenMode.Peered => "peered",
+        ListenMode.PeeredChanges => "peered-changes",
+        _ => "peerless",
+    };
 
     public static BenchmarkOptions FromLaunchArguments()
     {
@@ -46,6 +55,7 @@ internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, 
             (Text("mode") ?? "peered") switch
             {
                 "peered" => ListenMode.Peered,
+                "peered-changes" => ListenMode.PeeredChanges,
                 "peerless" => ListenMode.Peerless,
                 var other => throw new ArgumentException($"Unknown mode '{other}'."),
             },
@@ -204,6 +214,8 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
             if (options.Verify)
             {
                 await VerifyAsync().ConfigureAwait(false);
+                if (options.Mode == ListenMode.PeeredChanges)
+                    await VerifyChangesAsync().ConfigureAwait(false);
                 await DisposeRaceAsync().ConfigureAwait(false);
             }
             else
@@ -213,6 +225,8 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
                 if (!options.Verify || options.Lifecycle || options.StressCycles != 0 ||
                     !Guid.TryParseExact(options.LaunchId, "N", out _))
                     throw new ArgumentException("Workloads require a verified, dedicated runner launch.");
+                if (options.Mode == ListenMode.PeeredChanges)
+                    throw new ArgumentException("Workloads don't support peered-changes.");
                 await RunWorkload(profile, writer).ConfigureAwait(false);
             }
             else
@@ -250,17 +264,19 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
         return firestore;
     }
 
-    private static (IDisposable Registration, PeeredSampler Sampler) Listen(Func<PeeredSampler, IListenerRegistration> listen)
+    private static (IDisposable Registration, PeeredSampler Sampler) Listen(
+        Func<PeeredSampler, IListenerRegistration> listen, ChangedDocuments? changes = null)
     {
-        var sampler = new PeeredSampler();
+        var sampler = new PeeredSampler { Changes = changes };
         return (new Registration(listen(sampler)), sampler);
     }
 
     private (IDisposable Registration, ChannelReader<Sample> Samples, Func<object?> Latest) Listen(Query query)
     {
-        if (options.Mode == ListenMode.Peered)
+        if (options.Mode is ListenMode.Peered or ListenMode.PeeredChanges)
         {
-            (IDisposable registration, PeeredSampler sampler) = Listen(sampler => query.AddSnapshotListener(sampler.OnQuery));
+            (IDisposable registration, PeeredSampler sampler) = Listen(sampler => query.AddSnapshotListener(sampler.OnQuery),
+                options.Mode == ListenMode.PeeredChanges ? new ChangedDocuments() : null);
             return (registration, sampler.Samples, () => sampler.Latest);
         }
 
@@ -271,7 +287,8 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
 
     private (IDisposable Registration, ChannelReader<Sample> Samples, Func<object?> Latest) Listen(DocumentReference document)
     {
-        if (options.Mode == ListenMode.Peered)
+        // A document listener has no DocumentChanges, so both ordinary modes do the same here.
+        if (options.Mode is ListenMode.Peered or ListenMode.PeeredChanges)
         {
             (IDisposable registration, PeeredSampler sampler) = Listen(sampler => document.AddSnapshotListener(sampler.OnDocument));
             return (registration, sampler.Samples, () => sampler.Latest);
@@ -397,6 +414,27 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
                 }
             }
         }
+    }
+
+    // Only for peered-changes runs: the list built from DocumentChanges must equal a full conversion of every snapshot.
+    private async Task VerifyChangesAsync()
+    {
+        Report("verify changes: seeding");
+        string verdict = await ChangedDocumentsCheck.RunAsync(this, (changes, received) =>
+        {
+            Query query = Listening.GetCollection(ChangedDocumentsCheck.Collection)
+                .OrderedBy("version", descending: true)
+                .LimitedTo(ChangedDocumentsCheck.Limit);
+            var sampler = new PeeredSampler
+            {
+                Changes = changes,
+                CompareInFull = true,
+                WorkloadSink = (sample, _) => received(sample.Error),
+            };
+            return new Registration(query.AddSnapshotListener(sampler.OnQuery));
+        }).ConfigureAwait(false);
+        results?.Note("verifyChanges", verdict);
+        Report($"verify changes: {verdict}");
     }
 
     private async Task StressAsync()
