@@ -115,6 +115,47 @@ class RunnerTests(unittest.TestCase):
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0][0], "curl")
 
+    @patch.object(compat.signal, "signal")
+    @patch.object(compat, "run")
+    def test_android_alone_runs_a_second_pass_over_changes_frames(self, run, handlers):
+        for platform, passes in (("android", ["full", "changes"]), ("ios", ["full"])):
+            with self.subTest(platform=platform):
+                run.reset_mock()
+                with patch.object(sys, "argv", ["test-compatibility.py", platform, "device"]):
+                    compat.main()
+                self.assertEqual([call.args[1:] for call in run.call_args_list],
+                                 [(platform, "device", frames) for frames in passes])
+                # Each pass has its own emulator's files, gone before the next starts.
+                work = [call.args[0] for call in run.call_args_list]
+                self.assertEqual(len(set(work)), len(passes))
+                self.assertFalse(any(directory.exists() for directory in work))
+
+    @patch.object(compat, "warm_up")
+    @patch.object(compat, "run_command")
+    @patch.object(compat, "emulator_process")
+    @patch.object(compat.socket, "socket")
+    def test_mobile_launch_is_told_its_fixture_and_frames(self, socket, emulator, run, warm):
+        self.cached.write_bytes(b"valid")
+        emulator.return_value.__enter__.return_value.poll.return_value = None
+        def start(*args, **kwargs):
+            kwargs["stdout"].write(b"Dev App Server is now running")
+            kwargs["stdout"].flush()
+            return emulator.return_value
+
+        emulator.side_effect = start
+        for frames in ("full", "changes"):
+            with self.subTest(frames=frames):
+                run.reset_mock()
+                with patch.dict(os.environ, PEERLESS_COMPAT_FRAMES="inherited"):
+                    compat.run(self.work, "android", "emulator-5554", frames)
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[0][1:], ["--compat", "emulator-5554"])
+                env = run.call_args.kwargs["env"]
+                self.assertEqual(env["PEERLESS_COMPAT_FRAMES"], frames)
+                self.assertEqual(env["PEERLESS_COMPAT_FIXTURE"], warm.call_args.args[0])
+                self.assertIn(f"match /compat_{env['PEERLESS_COMPAT_FIXTURE']}/changes/{{view}}/{{id}}",
+                              (self.work / "compat.rules").read_text())
+
     @patch.object(compat.os, "killpg", side_effect=PermissionError)
     @patch.object(compat.subprocess, "Popen")
     def test_emulator_shutdown_targets_only_owned_jvm(self, popen, killpg):

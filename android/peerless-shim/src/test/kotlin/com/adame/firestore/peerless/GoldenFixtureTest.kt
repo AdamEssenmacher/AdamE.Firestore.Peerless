@@ -100,13 +100,63 @@ class GoldenFixtureTest {
 
     @Test
     fun queryNested() {
+        val writer = FrameWriter()
+        writeQueryNested(writer)
+
+        assertFixture("query-nested", writer)
+    }
+
+    // The base that query-changes.bin applies to: query-nested.bin with a sequence section of 0 after it. Sections
+    // come in any order, so appending one to a finished frame is still a frame.
+    @Test
+    fun queryNestedWithItsSequence() {
+        val section = FrameWriter()
+        section.writeSequenceSection(0)
+        assertEquals("03 04 00 00 00 00 00 00 00", section.toByteArray().toSpacedHex())
+
+        val writer = FrameWriter()
+        writeQueryNested(writer)
+        writer.writeSequenceSection(0)
+        val expected = File(fixtures, "query-nested.bin").readBytes() + section.toByteArray()
+        assertEquals(expected.toHex(), writer.toByteArray().toHex())
+    }
+
+    // Removes items/b from query-nested and adds items/c {n: 1} in front of items/a (fixtures/wire/README.md).
+    @Test
+    fun queryChanges() {
+        val writer = FrameWriter()
+        writer.writeHeader(FrameWriter.KIND_QUERY_CHANGES, FrameWriter.MINOR_CHANGES)
+        writer.writeMetadataSection(false, false)
+        writer.beginSection(FrameWriter.SECTION_DOCUMENTS)
+        writer.writeVarint(1)
+        writer.writeDocument("items/c", true, false, false, linkedMapOf<String, Any?>("n" to 1L))
+        writer.endSection()
+        writer.beginSection(FrameWriter.SECTION_CHANGES)
+        writer.writeChangesPrefix(1, 2, 2, 2)
+        writer.writeChange(1, -1)
+        writer.writeChange(-1, 0)
+        writer.endSection()
+
+        // Written out here as well as read from the file, which the .NET tests can regenerate: the two then can't
+        // move together unnoticed.
+        val expected = listOf(
+            "50 4C 53 46 01 01 03 00",
+            "01 01 00 00 00 00",
+            "02 16 00 00 00 01 07 69 74 65 6D 73 2F 63 01 01 01 6E 03 01 00 00 00 00 00 00 00",
+            "03 0D 00 00 00 01 00 00 00 02 02 02 02 02 00 00 00 01",
+        ).joinToString(" ")
+        assertEquals(59, writer.length())
+        assertEquals(expected, writer.toByteArray().toSpacedHex())
+        assertFixture("query-changes", writer)
+    }
+
+    private fun writeQueryNested(writer: FrameWriter) {
         val nested = linkedMapOf<String, Any?>(
             "level" to 1L,
             "deeper" to linkedMapOf<String, Any?>(
                 "list" to listOf(1L, 2.5, "three", null, true, linkedMapOf("k" to "v"), listOf(listOf<Any?>())),
             ),
         )
-        val writer = FrameWriter()
         writer.writeHeader(FrameWriter.KIND_QUERY)
         writer.writeMetadataSection(false, true)
         writer.beginSection(FrameWriter.SECTION_DOCUMENTS)
@@ -125,8 +175,6 @@ class GoldenFixtureTest {
             linkedMapOf<String, Any?>("count" to 128L, "long-string" to "a".repeat(200)),
         )
         writer.endSection()
-
-        assertFixture("query-nested", writer)
     }
 
     @Test
@@ -163,4 +211,6 @@ class GoldenFixtureTest {
     }
 
     private fun ByteArray.toHex() = joinToString("") { "%02X".format(it) }
+
+    private fun ByteArray.toSpacedHex() = joinToString(" ") { "%02X".format(it) }
 }

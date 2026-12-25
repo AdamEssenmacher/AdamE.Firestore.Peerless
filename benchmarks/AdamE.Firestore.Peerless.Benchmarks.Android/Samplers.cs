@@ -29,7 +29,21 @@ internal sealed record Sample(
     int Gen2Collections,
     double GcPauseMicroseconds,
     JavaSide? Java,
-    string? Error) : IBenchmarkSample;
+    string? Error,
+    FrameCounts? Frames = null,
+    int? ChangesApplied = null,
+    FirestoreQuerySnapshot? Rebuilt = null) : IBenchmarkSample;
+
+/// <summary>
+/// Peerless in changes mode only: the listener's own totals (<see cref="QueryFrameState"/>) once this callback's
+/// frame was applied. Never written to the samples file; the runner checks and notes them. Such a sample also has
+/// <see cref="Sample.Rebuilt"/>, the result this very callback's frame gave, so the runner checks the callback it
+/// measured and not whatever the listener holds by then.
+/// </summary>
+/// <param name="Full">Full frames applied so far.</param>
+/// <param name="Changes">Changes-only frames applied so far.</param>
+/// <param name="Applied">Changes those frames have listed so far: documents added, removed, moved or replaced.</param>
+internal readonly record struct FrameCounts(long Full, long Changes, long Applied);
 
 /// <summary>Peerless only: what happened before .NET was entered.</summary>
 /// <param name="ToDotnetMicroseconds">Java callback entry to .NET entry: encode, copy into the buffer, JNI call.</param>
@@ -73,6 +87,15 @@ internal sealed class PeeredSampler : Java.Lang.Object, IEventListener, ISampler
             WorkloadSink(sample, Latest);
     }
 
+    /// <summary>Set to convert only a query snapshot's <c>DocumentChanges</c>, applied to this list.</summary>
+    public ChangedDocuments? Changes { get; init; }
+
+    /// <summary>For the check only: after measuring, compares <see cref="Changes"/> with a full conversion.</summary>
+    public bool CompareInFull { get; init; }
+
+    // How many changes Changes had applied by the end of the previous callback.
+    private int appliedBefore;
+
     /// <summary>The most recent conversion, kept alive like an app's view model would keep it.</summary>
     public object? Latest { get; private set; }
 
@@ -86,11 +109,16 @@ internal sealed class PeeredSampler : Java.Lang.Object, IEventListener, ISampler
         string? failure = error?.ToString();
         bool fromCache = false;
         int count = 0;
+        int? applied = null;
         List<PlainDocument>? documents = null;
         try
         {
             switch (value)
             {
+                case QuerySnapshot query when Changes is not null:
+                    PlainValues.ApplyChanges(query, Changes, ref peak);
+                    documents = Changes.Documents;
+                    break;
                 case QuerySnapshot query:
                     documents = PlainValues.Query(query, ref peak);
                     break;
@@ -123,6 +151,18 @@ internal sealed class PeeredSampler : Java.Lang.Object, IEventListener, ISampler
             if (value is DocumentSnapshot single && documents is not null && !single.Exists())
                 documents = [];
             count = documents?.Count ?? 0;
+            if (Changes is not null && value is QuerySnapshot)
+            {
+                int total = Changes.Added + Changes.Removed + Changes.Moved + Changes.Replaced;
+                applied = total - appliedBefore;
+                appliedBefore = total;
+            }
+
+            if (CompareInFull && failure is null && Changes is not null && value is QuerySnapshot whole)
+            {
+                int ignored = 0;
+                failure = Changes.Difference(PlainValues.Query(whole, ref ignored));
+            }
         }
         catch (Exception exception)
         {
@@ -136,7 +176,7 @@ internal sealed class PeeredSampler : Java.Lang.Object, IEventListener, ISampler
             documents?.Sum(PlainModel.CountValues) ?? 0,
             before, after, Math.Max(peak, after.GlobalReferences),
             Probes.Microseconds(before.Timestamp, after.Timestamp),
-            (after.ThreadCpuNanos - before.ThreadCpuNanos) / 1000.0, java: null, failure));
+            (after.ThreadCpuNanos - before.ThreadCpuNanos) / 1000.0, java: null, failure, changesApplied: applied));
     }
 }
 
@@ -196,6 +236,13 @@ internal sealed class PeerlessSampler : IFrameObserver, ISampler
     }
 
     public bool TimeDispatch { get; init; }
+
+    /// <summary>
+    /// Set for a query listener in changes mode: the state its frames are decoded against, one per registration. The
+    /// sampler only reads its counters, after the callback's last probe.
+    /// </summary>
+    public QueryFrameState? Frames { get; init; }
+
     private FrameArrival arrival;
     private ProbeReading before;
     private FirestoreSnapshot? pending;
@@ -236,6 +283,14 @@ internal sealed class PeerlessSampler : IFrameObserver, ISampler
             Probes.Microseconds(arrival.ArrivedTimestamp, after.Timestamp),
             arrival.Length,
             TimeDispatch ? (arrival.StartNanos - PeerlessListeners.DispatchStartNanos()) / 1000.0 : null);
+        // Read after the last probe, like everything from here on, so neither the time nor the allocation recorded for
+        // the callback includes it. The frame has been applied by now: decoding commits to the state before the
+        // snapshot is handed over.
+        FrameCounts? frames = Frames is { } state
+            ? new FrameCounts(state.FullFrames, state.ChangesFrames,
+                state.Added + state.Removed + state.Moved + state.Replaced)
+            : null;
+        FirestoreQuerySnapshot? rebuilt = Frames is null ? null : pending as FirestoreQuerySnapshot;
         Latest = pending ?? Latest;
         Publish(Samplers.Build(
             pending?.Metadata.IsFromCache ?? false,
@@ -249,7 +304,7 @@ internal sealed class PeerlessSampler : IFrameObserver, ISampler
             pending is null ? 0 : PeeredConversion.CountValues(pending),
             before, after, after.GlobalReferences, startToDone,
             (after.ThreadCpuNanos - arrival.StartCpuNanos) / 1000.0, java,
-            pending is null ? failure ?? "The frame did not decode." : null));
+            pending is null ? failure ?? "The frame did not decode." : null, frames, rebuilt: rebuilt));
     }
 }
 
@@ -270,7 +325,10 @@ internal static class Samplers
         double wallMicroseconds,
         double threadCpuMicroseconds,
         JavaSide? java,
-        string? error) =>
+        string? error,
+        FrameCounts? frames = null,
+        int? changesApplied = null,
+        FirestoreQuerySnapshot? rebuilt = null) =>
         new(
             fromCache,
             documents,
@@ -290,5 +348,8 @@ internal static class Samplers
             after.Gen2 - before.Gen2,
             (after.GcPause - before.GcPause).TotalMicroseconds,
             java,
-            error);
+            error,
+            frames,
+            changesApplied,
+            rebuilt);
 }

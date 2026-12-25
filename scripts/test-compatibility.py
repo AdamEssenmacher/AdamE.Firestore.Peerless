@@ -16,6 +16,10 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 JAR = "cloud-firestore-emulator-v1.22.0.jar"
 SHA256 = "9b6498b7f62714d67f48f59b3818883cd682dbcd46b9f59511de81c97bb5166c"
+# What query listeners receive in each pass. "full" is what an app gets. Android's shim can also send only what
+# changed since the last snapshot (an internal prototype), so its cases run again that way, each pass with its own
+# emulator and fixture so neither sees the other's documents.
+PASSES = {"android": ("full", "changes"), "ios": ("full",)}
 
 
 # Only record cancellation in the handler. Raising there can interrupt Popen before we
@@ -134,7 +138,7 @@ def warm_up(fixture, response):
         raise RuntimeError("Firestore readiness write did not confirm the expected fixture")
 
 
-def run(work, platform, device):
+def run(work, platform, device, frames="full"):
     # Never reuse a server that might belong to another test or developer.
     with socket.socket() as probe:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -169,6 +173,11 @@ service cloud.firestore {
       allow create, update: if database == '(default)' && validFixture();
       allow delete: if database == '(default)';
     }
+    // One collection for each case of the changes pass, away from the documents the other cases order by rank.
+    match /compat_FIXTURE/changes/{view}/{id} {
+      allow read, delete: if database == '(default)';
+      allow create, update: if database == '(default)' && validFixture();
+    }
   }
 }
 """.replace("FIXTURE", fixture))
@@ -182,7 +191,7 @@ service cloud.firestore {
         try:
             wait_ready(server, log, fixture)
             run_command([ROOT / f"scripts/test-{platform}-managed.sh", "--compat", device],
-                        cwd=ROOT, env=dict(os.environ, PEERLESS_COMPAT_FIXTURE=fixture))
+                        cwd=ROOT, env=dict(os.environ, PEERLESS_COMPAT_FIXTURE=fixture, PEERLESS_COMPAT_FRAMES=frames))
             if server.poll() is not None:
                 raise RuntimeError("Firestore emulator exited during the test")
         except Exception:
@@ -197,8 +206,12 @@ def main():
     parser.add_argument("platform", choices=["android", "ios"])
     parser.add_argument("device", help="Android emulator serial or iOS simulator UDID")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="peerless-compat-") as directory:
-        run(Path(directory), args.platform, args.device)
+    passes = PASSES[args.platform]
+    for frames in passes:
+        if len(passes) > 1:
+            print(f"Compatibility pass: {frames} frames", flush=True)
+        with tempfile.TemporaryDirectory(prefix="peerless-compat-") as directory:
+            run(Path(directory), args.platform, args.device, frames)
     check_cancelled()
 
 

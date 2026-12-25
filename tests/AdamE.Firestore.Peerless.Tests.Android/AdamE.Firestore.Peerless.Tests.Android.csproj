@@ -22,8 +22,11 @@
     <Compile Include="../../benchmarks/AdamE.Firestore.Peerless.Benchmarks.Android/GmsTasks.cs" Link="GmsTasks.cs" />
     <Compile Include="../../benchmarks/AdamE.Firestore.Peerless.Benchmarks.Android/PeeredConversion.cs" Link="PeeredConversion.cs" />
     <Compile Include="../../benchmarks/Shared/SnapshotAssertions.cs" Link="SnapshotAssertions.cs" />
-    <!-- A golden frame for the frame-path test, read with GetManifestResourceStream. -->
+    <!-- Golden frames for the frame-path tests, read with GetManifestResourceStream. The two query frames are a
+         changes-only frame and the full result it applies to (see fixtures/wire/README.md). -->
     <EmbeddedResource Include="../../fixtures/wire/document-scalars.bin" LogicalName="document-scalars.bin" />
+    <EmbeddedResource Include="../../fixtures/wire/query-nested.bin" LogicalName="query-nested.bin" />
+    <EmbeddedResource Include="../../fixtures/wire/query-changes.bin" LogicalName="query-changes.bin" />
   </ItemGroup>
 
   <ItemGroup>

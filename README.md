@@ -221,10 +221,15 @@ scripts/compare-android.py results/android/COMPARISON-devices.md results/android
 scripts/compare-ios.py results/ios/COMPARISON-devices.md results/ios/*-device-r*
 ```
 
-An app that already reads only `DocumentChanges` does less work than this baseline. We haven't measured one, but the
-phone runs suggest it would beat Peerless when a large result changes a little: converting a single document through the
-ordinary binding took about 4 ms on the Pixel and 5 ms on the iPhone, while Peerless took about 47 ms and 24 ms to
-convert all 1000. Peerless has no changes-only API. For such a listener, keep the ordinary binding or measure both.
+An app that already reads only `DocumentChanges` does less work than this baseline, and for small changes to a
+larger result it beats Peerless. When one document of 1,000 changed, such a listener took 2.9 ms per callback on the
+Pixel and 1.7 ms on the iPhone, against 43.7 ms and 25.6 ms for Peerless, which converts all 1,000. Peerless was ahead
+for first loads, results of about ten documents and single-document listeners. Peerless has no changes-only API. See
+the [changes-only comparison](results/changes-only/FINDINGS.md), and measure both for a large, frequently changing
+result. Run that baseline with the `peered-changes` mode. An internal Android
+[prototype](results/changes-only/PROTOTYPE.md), off by default, sends only the changed documents. In later runs on
+the Pixel it took 0.94 ms for that one-document change, against 2.6 ms for the changes-only listener and 47.6 ms for
+Peerless.
 
 Findings: [step 1, peered baseline](results/android-peered/FINDINGS.md) and
 [peered vs Peerless](results/android/FINDINGS.md).

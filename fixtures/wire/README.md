@@ -5,6 +5,11 @@ frames. The decoder reads the checked-in binaries and the generated large frame.
 [GoldenFixtures.cs](../../tests/AdamE.Firestore.Peerless.Tests/GoldenFixtures.cs) for the small fixtures and
 [FrameBoundaryTests.cs](../../tests/AdamE.Firestore.Peerless.Tests/FrameBoundaryTests.cs) for the large one.
 
+One frame is [version 1.1](../../docs/wire-format.md#version-11-changes-only-frames): `query-changes.bin`, a
+changes-only frame. Only the .NET test encoder and the Android writer reconstruct it (changes-only frames are an
+Android-only prototype that is off by default), and only the stateful query decoder reads it. See
+[QueryChangesTests.cs](../../tests/AdamE.Firestore.Peerless.Tests/QueryChangesTests.cs).
+
 Map keys are written in insertion order, so native tests must insert them in the order listed here (on Android, use a
 `LinkedHashMap`).
 
@@ -63,6 +68,23 @@ Query snapshot. Snapshot metadata: not from cache, **has pending writes**. Two d
 ## `query-empty.bin`
 
 Query snapshot with no documents. Snapshot metadata: from cache, no pending writes.
+
+## `query-changes.bin`
+
+Changes-only frame (kind 3, header minor 1), 59 bytes. Its base is `query-nested.bin` decoded as frame 0 of a
+listener in changes mode, which is `query-nested.bin` followed by a sequence section holding `0`, the 9 bytes
+`03 04 00 00 00 00 00 00 00` (sections may come in any order, so appending one is valid).
+
+- Snapshot metadata: not from cache, no pending writes.
+- Carried documents: one, `items/c`, which exists, with metadata not from cache and no pending writes. Fields: `n`:
+  integer 1.
+- Changes section: `sequence` 1, `baseCount` 2, `newCount` 2, and two changes in this order:
+  1. removed, old index 1 (`items/b`)
+  2. added, new index 0 (`items/c`)
+
+Applied to the base, it gives `items/c`, then `items/a`. `items/a` isn't in the frame: it keeps its fields, and its
+metadata goes from has pending writes (in `query-nested.bin`) to no pending writes, like every document of a
+changes-only frame's result.
 
 ## `document-large.sha256`
 

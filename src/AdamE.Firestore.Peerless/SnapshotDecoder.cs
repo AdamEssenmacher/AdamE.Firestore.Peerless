@@ -17,6 +17,14 @@ namespace AdamE.Firestore.Peerless;
 /// moment they stop fitting; otherwise each container is read straight into an array of its declared size. Memory
 /// therefore stays proportional to the frame's size, however hostile its counts: about 48 bytes per frame byte at most,
 /// whether the frame decodes or is rejected after a valid prefix (docs/wire-format.md).
+/// <para>
+/// One internal entry is not stateless: a query listener in changes mode decodes through a
+/// <see cref="QueryFrameState"/>, which keeps its last result so a changes-only frame (kind 3) can be applied to it.
+/// The public entries never read that kind. Applying one costs more than the frame's own bytes account for: an array
+/// slot for each document of the result, and a small object for each kept document whose metadata changes. Both are
+/// bounded by the result the state already holds plus what the frame carries, decoded or rejected ("Memory" under
+/// version 1.1 in docs/wire-format.md).
+/// </para>
 /// </remarks>
 public static class SnapshotDecoder
 {
@@ -103,7 +111,23 @@ public static class SnapshotDecoder
 
     /// <summary>Decodes a query or document snapshot frame.</summary>
     /// <exception cref="PeerlessFormatException">The frame is malformed or uses an unsupported version.</exception>
-    public static FirestoreSnapshot Decode(ReadOnlySpan<byte> frame)
+    public static FirestoreSnapshot Decode(ReadOnlySpan<byte> frame) => Decode(frame, state: null);
+
+    /// <summary>
+    /// Decodes the next frame of a query listener in changes mode: a query snapshot frame carrying its sequence
+    /// number, or a changes-only frame, which is applied to the result <paramref name="state"/> kept from the frame
+    /// before. The state is written only once the whole frame has been accepted.
+    /// </summary>
+    /// <exception cref="PeerlessFormatException">
+    /// The frame is malformed, is not a query frame, is out of sequence or does not fit the last result.
+    /// </exception>
+    internal static FirestoreQuerySnapshot DecodeQuery(ReadOnlySpan<byte> frame, QueryFrameState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        return (FirestoreQuerySnapshot)Decode(frame, state);
+    }
+
+    private static FirestoreSnapshot Decode(ReadOnlySpan<byte> frame, QueryFrameState? state)
     {
         // Taken, not shared: a decode never sees another decode's scratch, even if one somehow nested on this thread.
         Scratch scratch = cachedScratch ?? new Scratch();
@@ -111,7 +135,7 @@ public static class SnapshotDecoder
         scratch.CollideKeyHashes = collideKeyHashesForTesting;
         try
         {
-            var reader = new FrameReader(frame, scratch);
+            var reader = new FrameReader(frame, scratch, state);
             return reader.ReadFrame();
         }
         finally
@@ -143,10 +167,14 @@ public static class SnapshotDecoder
     // DecoderFallbackException, which the reader turns into a PeerlessFormatException.
     private static string Utf8(ReadOnlySpan<byte> bytes) => bytes.IsEmpty ? string.Empty : StrictUtf8.GetString(bytes);
 
-    private ref struct FrameReader(ReadOnlySpan<byte> frame, Scratch scratch)
+    private ref struct FrameReader(ReadOnlySpan<byte> frame, Scratch scratch, QueryFrameState? state)
     {
         private readonly ReadOnlySpan<byte> frame = frame;
         private readonly Scratch scratch = scratch;
+
+        // Null at the stateless entries. With one, this is a query listener in changes mode: section 3 is read, and
+        // kind 3 is accepted and applied to the state's last result.
+        private readonly QueryFrameState? state = state;
         private int position;
         private int limit = frame.Length;
         private bool inSection; // Whether limit is a section's end rather than the frame's (Take's message depends on it).
@@ -154,6 +182,11 @@ public static class SnapshotDecoder
         // The minimum unread bytes the items declared but not yet started still need, across all open containers: one
         // per array item, two per map entry (a key length and a value tag) or document (a path length and its flags).
         private long reserved;
+
+        // In a changes-only frame, where the first carried document with each isFromCache value starts (-1 if none).
+        // Section 1 may come after section 2, so the comparison with the snapshot's own flag waits until both are read.
+        private int cachedDocumentAt = -1;
+        private int liveDocumentAt = -1;
 
         public FirestoreSnapshot ReadFrame()
         {
@@ -163,12 +196,24 @@ public static class SnapshotDecoder
                 throw Fail($"Wire format major version {frame[4]} is not supported (expected {Wire.MajorVersion}).", 4);
 
             byte kind = frame[6];
-            if (kind is not (Wire.FrameKind.Query or Wire.FrameKind.Document))
-                throw Fail($"Frame kind {kind} is not supported.", 6);
+            if (state is null)
+            {
+                if (kind is not (Wire.FrameKind.Query or Wire.FrameKind.Document))
+                    throw Fail($"Frame kind {kind} is not supported.", 6);
+            }
+            else if (kind is not (Wire.FrameKind.Query or Wire.FrameKind.QueryChanges))
+            {
+                throw Fail(kind == Wire.FrameKind.Document ? "The frame is not a query snapshot." : $"Frame kind {kind} is not supported.", 6);
+            }
 
             position = Wire.HeaderLength;
             FirestoreSnapshotMetadata? metadata = null;
             FirestoreDocument[]? documents = null;
+            int metadataStart = 0;
+            uint? sequence = null;
+            int sequenceStart = 0;
+            int changesStart = -1;
+            int changesEnd = 0;
             Span<ulong> sectionsSeen = stackalloc ulong[4]; // one bit per section ID, known or not
             while (position < frame.Length)
             {
@@ -193,10 +238,23 @@ public static class SnapshotDecoder
                 switch (id)
                 {
                     case Wire.Section.Metadata:
+                        metadataStart = contentStart;
                         metadata = ReadMetadata();
                         break;
                     case Wire.Section.Documents:
                         documents = ReadDocuments(kind);
+                        break;
+                    case Wire.Section.Changes when state is not null && kind == Wire.FrameKind.QueryChanges:
+                        // Applied after the loop: it needs the metadata and the documents, which may come later.
+                        changesStart = contentStart;
+                        changesEnd = limit;
+                        position = limit;
+                        break;
+                    case Wire.Section.Changes when state is not null:
+                        // A full frame's section 3 is its sequence number and nothing else; the check below rejects
+                        // a longer section, and ReadUInt32 a shorter one.
+                        sequenceStart = contentStart;
+                        sequence = ReadUInt32();
                         break;
                     default:
                         position = limit; // A section from a newer minor version.
@@ -214,9 +272,200 @@ public static class SnapshotDecoder
             if (documents is null)
                 throw Fail("The frame has no documents section.");
 
-            if (kind == Wire.FrameKind.Query)
+            if (kind == Wire.FrameKind.Document)
+                return new FirestoreDocumentSnapshot(snapshotMetadata, documents[0]);
+            if (state is null)
                 return FirestoreQuerySnapshot.Owning(snapshotMetadata, documents);
-            return new FirestoreDocumentSnapshot(snapshotMetadata, documents[0]);
+
+            if (kind == Wire.FrameKind.QueryChanges)
+            {
+                if (changesStart < 0)
+                    throw Fail("The frame has no changes section.");
+                return ApplyChanges(state, snapshotMetadata, documents, metadataStart, changesStart, changesEnd);
+            }
+
+            if (sequence is not { } number)
+                throw Fail("The frame has no sequence section.");
+
+            // Compared as a signed distance, so the count may wrap around 2^32. A full frame ahead of the expected one
+            // is accepted (a frame was lost, and this one brings the listener back in step); one behind is a replay.
+            if ((int)(number - state.Applied) < 0)
+                throw Fail($"Frame {number} is older than the frame expected next, {state.Applied}.", sequenceStart);
+
+            // The commit comes last, so a frame that fails anywhere above leaves the state as it was.
+            FirestoreQuerySnapshot snapshot = FirestoreQuerySnapshot.Owning(snapshotMetadata, documents);
+            state.CommitFull(documents, number);
+            return snapshot;
+        }
+
+        // Rebuilds the complete result from the previous one and a changes-only frame. `carried` is section 2: the
+        // added and modified documents, in the order the changes use them.
+        //
+        // What a frame can make this allocate is bounded before anything is allocated: the working list is as long as
+        // the larger of the previous result and the new one, and the new one can't be larger than the previous result
+        // plus the documents the frame really carries. Nothing is allocated per declared change. The previous
+        // result's array belongs to the snapshot the app already has, so it is only read.
+        private FirestoreQuerySnapshot ApplyChanges(
+            QueryFrameState state, FirestoreSnapshotMetadata metadata, FirestoreDocument[] carried,
+            int metadataStart, int changesStart, int changesEnd)
+        {
+            if (state.Documents is not { } previous)
+                throw Fail("A changes-only frame arrived before any full query frame.", 6);
+
+            // Every document of the result gets the metadata (isFromCache as in section 1, no pending writes), so the
+            // snapshot can't have pending writes and no carried document may say otherwise. Carried documents with
+            // pending writes were already rejected as they were read.
+            if (metadata.HasPendingWrites)
+                throw Fail("A changes-only frame's snapshot has pending writes.", metadataStart);
+            int contradicting = metadata.IsFromCache ? liveDocumentAt : cachedDocumentAt;
+            if (contradicting >= 0)
+                throw Fail("A changes-only frame carries a document whose isFromCache differs from the snapshot's.", contradicting);
+
+            position = changesStart;
+            limit = changesEnd;
+            inSection = true;
+
+            int start = position;
+            uint sequence = ReadUInt32();
+            if (sequence != state.Applied)
+                throw Fail($"Changes-only frame {sequence} does not follow the last applied frame; frame {state.Applied} is expected.", start);
+
+            // The list bounds these two and the indexes below, not the bytes left in the section, so they are read as
+            // plain varints and checked against the list.
+            start = position;
+            int baseCount = ReadVarint();
+            if (baseCount != previous.Length)
+                throw Fail($"The changes are against a result of {baseCount} documents, but the previous result has {previous.Length}.", start);
+
+            start = position;
+            int newCount = ReadVarint();
+            if (newCount > (long)previous.Length + carried.Length)
+                throw Fail($"A result of {newCount} documents can't come from {previous.Length} documents and {carried.Length} carried ones.", start);
+
+            // A change takes at least three bytes (its type and two indexes), and each can shift the whole list, so
+            // their number is capped as well.
+            start = position;
+            int changeCount = ReadCount(minimumBytesEach: 3);
+            if (changeCount > Wire.MaxChanges)
+                throw Fail($"A changes-only frame lists {changeCount} changes; the format's limit is {Wire.MaxChanges}.", start);
+
+            int capacity = Math.Max(previous.Length, newCount);
+            var work = new FirestoreDocument[capacity];
+            Array.Copy(previous, work, previous.Length);
+            int length = previous.Length;
+            int used = 0;
+            int added = 0, removed = 0, moved = 0, replaced = 0;
+            for (int change = 0; change < changeCount; change++)
+            {
+                start = position;
+                byte type = ReadByte();
+                int oldIndex = ReadVarint() - 1; // Stored +1, so -1 is "none".
+                int newIndex = ReadVarint() - 1;
+                if (type > Wire.ChangeType.Removed)
+                    throw Fail($"Change type {type} is not supported.", start);
+                if ((type == Wire.ChangeType.Added) != (oldIndex < 0) || (type == Wire.ChangeType.Removed) != (newIndex < 0))
+                    throw Fail("A change's indexes don't fit its type: only an added document has no old index, and only a removed one no new index.", start);
+                if (oldIndex >= length)
+                    throw Fail($"A change's old index {oldIndex} is past the end of a result of {length} documents.", start);
+
+                if (type == Wire.ChangeType.Removed)
+                {
+                    RemoveAt(work, oldIndex, ref length);
+                    removed++;
+                    continue;
+                }
+
+                if (used == carried.Length)
+                    throw Fail($"The changes need more than the {carried.Length} documents the frame carries.", start);
+                FirestoreDocument document = carried[used++];
+                if (type == Wire.ChangeType.Modified)
+                {
+                    // A modification that names another document's place means the two sides disagree about the result.
+                    // The paths are compared as they arrived, char for char: two that only read the same are two
+                    // documents to Firestore.
+                    if (!string.Equals(work[oldIndex].Path, document.Path, StringComparison.Ordinal))
+                        throw Fail($"A change modifies \"{document.Path}\", but the document at index {oldIndex} is \"{StartOf(work[oldIndex].Path)}\".", start);
+                    if (oldIndex == newIndex)
+                    {
+                        work[oldIndex] = document;
+                        replaced++;
+                        continue;
+                    }
+
+                    RemoveAt(work, oldIndex, ref length);
+                    moved++;
+                }
+                else
+                {
+                    added++;
+                }
+
+                if (newIndex > length)
+                    throw Fail($"A change's new index {newIndex} is past the end of a result of {length} documents.", start);
+
+                // Both SDKs list removals before additions, so a list that follows them never outgrows the larger of
+                // the two results. One that would is refused rather than given more room.
+                if (length == capacity)
+                    throw Fail($"A change adds a document to a result that already holds {capacity}, the most this frame's counts allow.", start);
+                Array.Copy(work, newIndex, work, newIndex + 1, length - newIndex);
+                work[newIndex] = document;
+                length++;
+            }
+
+            if (position != limit)
+            {
+                throw Fail(
+                    $"Section {Wire.Section.Changes} declared {changesEnd - changesStart} bytes but its content used only {position - changesStart}.",
+                    changesStart - 5);
+            }
+
+            if (used != carried.Length)
+                throw Fail($"The frame carries {carried.Length} documents but its changes use only {used}.", changesStart);
+            if (length != newCount)
+                throw Fail($"The changes leave {length} documents, but the frame declares a result of {newCount}.", changesStart);
+
+            if (capacity != newCount)
+                work = work.AsSpan(0, newCount).ToArray(); // The result shrank; the snapshot owns an array of its exact size.
+
+            // Documents kept from the previous result keep their path and fields but take the new metadata, since a
+            // document that did not change is not in the frame to say so itself. When the previous result is known to
+            // carry this metadata throughout (every result of a changes-only frame is), there is nothing to look at.
+            int rewrapped = 0;
+            if (state.Uniform != metadata)
+            {
+                for (int index = 0; index < work.Length; index++)
+                {
+                    FirestoreDocument document = work[index];
+                    if (document.Metadata != metadata)
+                    {
+                        work[index] = new FirestoreDocument(document.Path, true, metadata, document.Fields, validated: true);
+                        rewrapped++;
+                    }
+                }
+            }
+
+            // The commit comes last, so a frame that fails anywhere above leaves the state as it was.
+            FirestoreQuerySnapshot snapshot = FirestoreQuerySnapshot.Owning(metadata, work);
+            state.CommitChanges(work, metadata, sequence, added, removed, moved, replaced, rewrapped);
+            return snapshot;
+
+            static void RemoveAt(FirestoreDocument[] work, int index, ref int length)
+            {
+                length--;
+                Array.Copy(work, index + 1, work, index, length - index);
+            }
+
+            // A path from the previous result, as a message quotes it. It is the one thing a rejection reads that
+            // didn't come in the frame being rejected, so the frame's size doesn't bound it; quoted whole, a small
+            // frame could make the decoder allocate as much again as the longest path it holds.
+            static string StartOf(string path)
+            {
+                const int most = 256;
+                if (path.Length <= most)
+                    return path;
+                int length = char.IsHighSurrogate(path[most - 1]) ? most - 1 : most; // Don't cut a character in two.
+                return string.Concat(path.AsSpan(0, length), "...");
+            }
         }
 
         private FirestoreSnapshotMetadata ReadMetadata()
@@ -247,12 +496,28 @@ public static class SnapshotDecoder
 
                 byte flags = ReadByte();
                 bool exists = (flags & Wire.DocumentFlags.Exists) != 0;
-                if (!exists && kind == Wire.FrameKind.Query)
+                if (!exists && kind != Wire.FrameKind.Document)
                     throw Fail("A query snapshot holds a document that does not exist.", start);
 
                 var metadata = new FirestoreSnapshotMetadata(
                     (flags & Wire.DocumentFlags.FromCache) != 0,
                     (flags & Wire.DocumentFlags.HasPendingWrites) != 0);
+                if (kind == Wire.FrameKind.QueryChanges)
+                {
+                    // Checked before the fields are read (see ApplyChanges for why these flags are fixed).
+                    if (metadata.HasPendingWrites)
+                        throw Fail("A changes-only frame carries a document with pending writes.", start);
+                    if (metadata.IsFromCache)
+                    {
+                        if (cachedDocumentAt < 0)
+                            cachedDocumentAt = start;
+                    }
+                    else if (liveDocumentAt < 0)
+                    {
+                        liveDocumentAt = start;
+                    }
+                }
+
                 FirestoreMap fields = exists ? ReadMapBody(depth: 1) : FirestoreMap.Empty;
                 documents[index] = new FirestoreDocument(path, exists, metadata, fields, validated: true);
             }
@@ -431,6 +696,17 @@ public static class SnapshotDecoder
         private int ReadCount(int minimumBytesEach)
         {
             int start = position;
+            int value = ReadVarint();
+            if ((uint)value > (uint)(limit - position) / (uint)minimumBytesEach)
+                throw Fail($"Length {value} runs past the end of the section.", start);
+            return value;
+        }
+
+        // A varint in its only accepted shape. On its own it says nothing about how much data follows, so only a
+        // number that something else bounds (an index or a size checked against a list) is read without ReadCount.
+        private int ReadVarint()
+        {
+            int start = position;
             uint value = 0;
             for (int index = 0; ; index++)
             {
@@ -449,8 +725,7 @@ public static class SnapshotDecoder
                 }
             }
 
-            if (value > int.MaxValue || value > (uint)(limit - position) / (uint)minimumBytesEach)
-                throw Fail($"Length {value} runs past the end of the section.", start);
+            // At most 2^31-1: a fifth byte above 0x07 was refused.
             return (int)value;
         }
 

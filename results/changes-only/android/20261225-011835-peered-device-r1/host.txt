@@ -1,0 +1,8 @@
+launchId: f07f1230c7ad450f9fd3277664bdcb13
+commit: 2aa34355ce5db489cf8fd0ae55325cb99aee53bb
+mode: peered
+emulator: 127.0.0.1:8181
+outcome: failed (failed)
+build args: -m:1
+host load before:  1:18  up 6 days,  4:40, 2 users, load averages: 35.23 48.41 46.35
+host load after:  1:21  up 6 days,  4:43, 2 users, load averages: 106.79 66.73 53.53
