@@ -174,8 +174,9 @@ the app. See the [mobile API contract](https://github.com/AdamEssenmacher/AdamE.
   processing of your own off the callback thread.
   Measure real update frequency and allocation on your devices using the
   [workload guide](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/blob/main/docs/mobile-workloads.md).
-- **Out of memory on Android.** Encoding a result can need up to about five times
-  its encoded size in the app's Java heap, so results of tens of megabytes can fail.
-  `onError` then receives a `PeerlessFormatException` and the listener stops.
-  Listening again to the same result fails the same way. Limit the query, or split
-  large strings and blobs into documents you load separately.
+- **Out of memory on Android.** While its buffers grow, encoding a result can
+  briefly need around five times its encoded size in the app's Java heap. That is
+  a rough estimate, and results of tens of megabytes can fail. A failure caught
+  during encoding reaches `onError` as a `PeerlessFormatException` and the listener
+  stops. Listening again to the same result can fail the same way. Limit the query,
+  or split large strings and blobs into documents you load separately.

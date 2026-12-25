@@ -82,9 +82,12 @@ A transient network interruption can instead leave the SDK listening from cache.
   available, remain accessible. Correct the cause and register a fresh listener.
 - `PeerlessFormatException` signals an encoding or decoding problem. Its `Offset`
   locates a decoding failure in a frame. Other decoder exceptions can also reach
-  `onError`. On Android, encoding can need up to about five times the result's encoded
-  size in Java heap. Running out arrives as this exception with an `OutOfMemoryError`
-  inside it. Use a smaller query, because listening again repeats the same allocation.
+  `onError`. On Android, encoding can briefly need around five times the result's
+  encoded size in Java heap while its buffers grow. That is a rough estimate. An
+  `OutOfMemoryError` caught during encoding arrives inside this exception. Use a
+  smaller query, because listening again can fail the same way. An allocation
+  failure after a frame is delivered is not caught and can end the process
+  ([#156](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/156)).
 - Handle application exceptions inside both callbacks. Exceptions escaping a native
   callback can terminate the process.
 

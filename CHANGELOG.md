@@ -26,8 +26,8 @@ before enabling the replacement. Review [listener ownership and threading](docs/
   activity-scoped listeners. The [migration guide](src/MobileREADME.md#what-peerless-does-not-support) lists the
   alternatives.
 - Vector values arrive as `Unsupported`, with only their type name.
-- On Android, encoding a very large result can run out of memory where the ordinary listener would not. The listener
-  then stops with an error.
+- On Android, encoding a very large result can run out of memory where the ordinary listener would not. A
+  failure caught during encoding stops the listener with an error.
 - Metadata-only callbacks still transfer full snapshots. Query size and update rate affect callback cost.
   The [workload guide](docs/mobile-workloads.md) describes how to measure this in your environment.
 - The mobile shims and managed assemblies must match. Manually substituted binaries or excluded NuGet

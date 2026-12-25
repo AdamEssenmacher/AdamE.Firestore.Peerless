@@ -64,8 +64,9 @@ internal enum FrameDelivery
 /// snapshot or .NET could not decode it. One encoding failure is data-dependent: two keys of one map that differ only
 /// in lone UTF-16 surrogates can't both be written (UTF-8 can't carry a lone surrogate), so that snapshot fails. (So
 /// would an array or map nested 100 deep, which Firestore's own 20-level limit rules out.) Another is a very large
-/// result: encoding can need up to about five times its encoded size in the app's Java heap, and an
-/// <c>OutOfMemoryError</c> then arrives inside the <see cref="PeerlessFormatException"/>. If decoding fails some
+/// result: while its buffers grow, encoding can briefly need around five times the result's encoded size in the app's
+/// Java heap (a rough estimate), and an <c>OutOfMemoryError</c> caught during encoding arrives inside the
+/// <see cref="PeerlessFormatException"/>. If decoding fails some
 /// other way (for example, <see cref="OutOfMemoryException"/> on a very large snapshot), <c>onError</c> receives that
 /// exception. Either way the listener has stopped and nothing more arrives. It is
 /// required, so a failing listener can't go silent. The Java exception behind a Firestore or encoding failure is the
