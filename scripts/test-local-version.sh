@@ -24,6 +24,29 @@ squashed="$(version)"
 [[ "$before" < "$amended" && "$amended" < "$squashed" ]] || fail "$before, $amended and $squashed are out of order"
 [[ "$squashed" < "0.1.0-preview.1" ]] || fail "$squashed sorts above a public preview"
 
+# With log.showSignature set, git puts what the verifier says about a signed commit before the time it was asked for.
+cat > "$scratch/gpg" <<'STUB'
+#!/usr/bin/env bash
+# Stands in for gpg: signs with a fixed block and, asked to verify, talks on stderr as gpg does.
+for arg in "$@"; do
+  if [[ $arg == --verify ]]; then
+    echo "gpg: Signature made by a stand-in" >&2
+    echo "[GNUPG:] GOODSIG 0000000000000000 stand-in"
+    exit 0
+  fi
+done
+cat > /dev/null
+echo "[GNUPG:] SIG_CREATED D 1 8 00 0 0000000000000000000000000000000000000000" >&2
+printf '%s\n' "-----BEGIN PGP SIGNATURE-----" "" "c3RhbmQtaW4=" "-----END PGP SIGNATURE-----"
+STUB
+chmod +x "$scratch/gpg"
+git -C "$repo" config gpg.program "$scratch/gpg"
+git -C "$repo" config log.showSignature true
+commit "2026-01-04T00:00:00+00:00" -S -m signed
+[[ "$(git -C "$repo" log -1 --format=%cd)" == *stand-in* ]] || fail "the stand-in verifier was not run"
+signed="$(version)"
+[[ "$signed" == "0.1.0-local.20260104000000.g$(git -C "$repo" rev-parse --short=8 HEAD)" ]] || fail "unexpected version of a signed commit: $signed"
+
 # pack-local.sh points out packages from the old naming, which it would otherwise lose to.
 bin="$scratch/bin"
 mkdir "$bin" "$scratch/feed"
@@ -37,10 +60,19 @@ chmod +x "$bin/dotnet"
 pack() { PATH="$bin:$PATH" NUGET_PACKAGES="$scratch/cache" "$root/scripts/pack-local.sh" "$scratch/feed" "$1" 2>&1; }
 log="$(pack 0.1.0-local.1)"
 [[ "$log" != *warning* ]] || fail "warned about a feed with nothing old in it: $log"
+# An explicit version that only looks like the old naming, or is in it, is not reported back to whoever just chose it.
+for chosen in 0.1.0-preview.green 0.1.0-preview.gabcdef12; do
+  log="$(pack "$chosen")"
+  [[ "$log" != *warning* ]] || fail "said to delete the packages it had just packed as $chosen: $log"
+done
+rm "$scratch"/feed/*-preview.gabcdef12.nupkg
 old="$scratch/feed/AdamE.Firestore.Peerless.Android.0.1.0-preview.gabc12345.nupkg"
-touch "$old" "$scratch/feed/AdamE.Firestore.Peerless.Android.0.1.0-preview.3.nupkg"
+other="$scratch/feed/AdamE.Firestore.Peerless.Tools.0.1.0-preview.gabc12345.nupkg"
+touch "$old" "$other" "$scratch/feed/AdamE.Firestore.Peerless.Android.0.1.0-preview.3.nupkg"
 log="$(pack 0.1.0-local.2)"
 [[ "$log" == *warning* && "$log" == *"$old"* ]] || fail "did not name $old: $log"
 [[ "$log" != *preview.3.nupkg* ]] || fail "called a public preview old: $log"
+[[ "$log" != *preview.green* ]] || fail "called an explicit version old: $log"
+[[ "$log" != *"$other"* ]] || fail "called a package that is not one of Peerless's old: $log"
 [[ -f "$scratch/feed/AdamE.Firestore.Peerless.iOS.0.1.0-local.2.nupkg" ]] || fail "the warning stopped the pack"
 echo "test-local-version: passed"
