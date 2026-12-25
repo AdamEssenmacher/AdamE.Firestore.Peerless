@@ -35,12 +35,12 @@ internal static class ReceiverTests
             StopBeforeDeliveryDisposesEncodingCause),
         new("stop before delivery keeps a dropped Firestore error's cause", StopBeforeDeliveryKeepsFirestoreCause),
         new("stop before attach keeps a dropped OutOfMemoryError cause", StopBeforeAttachKeepsOutOfMemoryCause),
-        new("timed frame reports its arrival before onSnapshot", TimedFrameReportsArrival),
-        new("a frame after Stop is dropped and its Java array released", FrameAfterStopIsReleased),
-        new("a frame with a bad length fails the listener and its Java array is released", BadLengthFrameIsReleased),
         new("a stopped receiver lets go of its callbacks", StoppedReceiverLetsCallbacksGo),
         new("a failed receiver lets go of its callbacks", FailedReceiverLetsCallbacksGo),
         new("a receiver stopped inside onSnapshot lets go of its callbacks", SelfStoppedReceiverLetsCallbacksGo),
+        new("timed frame reports its arrival before onSnapshot", TimedFrameReportsArrival),
+        new("a frame after Stop is dropped and its Java array released", FrameAfterStopIsReleased),
+        new("a frame with a bad length fails the listener and its Java array is released", BadLengthFrameIsReleased),
     ];
 
     private const int PermissionDenied = (int)FirestoreErrorCode.PermissionDenied;
@@ -349,70 +349,6 @@ internal static class ReceiverTests
         Check.That(registration.Removes == 1, $"removed {registration.Removes} times");
     }
 
-    // The Android side of #38: a timed frame's arrival reaches the observer, with the shim's timings, before
-    // onSnapshot; nothing is looked up through a handle that may not be stored yet.
-    private static Task TimedFrameReportsArrival()
-    {
-        byte[] frame = ReadFixture("document-scalars.bin");
-        var observer = new RecordingObserver();
-        bool arrivedFirst = false;
-        var snapshots = new List<FirestoreSnapshot>();
-        var receiver = new FrameReceiver(
-            static bytes => SnapshotDecoder.DecodeDocument(bytes),
-            snapshot =>
-            {
-                arrivedFirst = observer.Arrivals.Count == 1;
-                snapshots.Add(snapshot);
-            },
-            error => throw new TestFailure($"onError: {error}"),
-            observer);
-
-        // As the shim sends it in byte-array delivery: a Java byte[], which the receiver copies and then releases.
-        Java.Lang.Object javaFrame = NewJavaFrame(frame);
-        receiver.OnTimedFrame(javaFrame, frame.Length, 11, 22, 33, 44);
-        Check.That(javaFrame.Handle == IntPtr.Zero, "the receiver kept the Java frame's reference");
-
-        Check.That(snapshots.Count == 1, $"{snapshots.Count} snapshots");
-        Check.That(arrivedFirst, "onSnapshot ran before the arrival was observed");
-        Check.That(observer.Arrivals.Count == 1, $"{observer.Arrivals.Count} arrivals");
-        FrameArrival arrival = observer.Arrivals[0];
-        Check.That(arrival is { StartNanos: 11, StartCpuNanos: 22, EncodeNanos: 33, EncodeCpuNanos: 44 }
-            && arrival.Length == frame.Length && arrival.ArrivedTimestamp != 0, $"arrival {arrival}");
-        Check.That(observer.Completions == 1, $"{observer.Completions} completions");
-        receiver.Stop();
-        return Task.CompletedTask;
-    }
-
-    // The gate turns the frame away, so Deliver itself has to release it.
-    private static Task FrameAfterStopIsReleased()
-    {
-        FrameReceiver receiver = NewReceiver(static error => throw new TestFailure($"onError: {error}"));
-        receiver.Stop();
-        Java.Lang.Object javaFrame = NewJavaFrame(ReadFixture("document-scalars.bin"));
-        receiver.OnFrame(javaFrame, 1);
-        Check.That(javaFrame.Handle == IntPtr.Zero, "the receiver kept the Java frame's reference");
-        return Task.CompletedTask;
-    }
-
-    // Both ways a length can be wrong, each on its own listener, since the first failure stops one.
-    private static Task BadLengthFrameIsReleased()
-    {
-        byte[] frame = ReadFixture("document-scalars.bin");
-        foreach (int length in (int[])[-1, frame.Length + 1])
-        {
-            var errors = new List<Exception>();
-            FrameReceiver receiver = NewReceiver(errors.Add);
-            receiver.Attach(new FakeRegistration());
-            Java.Lang.Object javaFrame = NewJavaFrame(frame);
-            receiver.OnFrame(javaFrame, length);
-            Check.That(errors is [PeerlessFormatException], $"length {length}: errors {string.Join("; ", errors)}");
-            Check.That(javaFrame.Handle == IntPtr.Zero, $"length {length}: the Java frame's reference was kept");
-            receiver.Stop();
-        }
-
-        return Task.CompletedTask;
-    }
-
     // The app can keep its handle, and so the receiver, long after the listener ended. What onSnapshot and onError
     // captured must not stay with it.
     private static Task StoppedReceiverLetsCallbacksGo() => EndedReceiverLetsCallbacksGo(
@@ -482,6 +418,70 @@ internal static class ReceiverTests
         }
 
         Check.That(!target.IsAlive, "the stopped receiver still keeps what its callbacks captured alive");
+    }
+
+    // The Android side of #38: a timed frame's arrival reaches the observer, with the shim's timings, before
+    // onSnapshot; nothing is looked up through a handle that may not be stored yet.
+    private static Task TimedFrameReportsArrival()
+    {
+        byte[] frame = ReadFixture("document-scalars.bin");
+        var observer = new RecordingObserver();
+        bool arrivedFirst = false;
+        var snapshots = new List<FirestoreSnapshot>();
+        var receiver = new FrameReceiver(
+            static bytes => SnapshotDecoder.DecodeDocument(bytes),
+            snapshot =>
+            {
+                arrivedFirst = observer.Arrivals.Count == 1;
+                snapshots.Add(snapshot);
+            },
+            error => throw new TestFailure($"onError: {error}"),
+            observer);
+
+        // As the shim sends it in byte-array delivery: a Java byte[], which the receiver copies and then releases.
+        Java.Lang.Object javaFrame = NewJavaFrame(frame);
+        receiver.OnTimedFrame(javaFrame, frame.Length, 11, 22, 33, 44);
+        Check.That(javaFrame.Handle == IntPtr.Zero, "the receiver kept the Java frame's reference");
+
+        Check.That(snapshots.Count == 1, $"{snapshots.Count} snapshots");
+        Check.That(arrivedFirst, "onSnapshot ran before the arrival was observed");
+        Check.That(observer.Arrivals.Count == 1, $"{observer.Arrivals.Count} arrivals");
+        FrameArrival arrival = observer.Arrivals[0];
+        Check.That(arrival is { StartNanos: 11, StartCpuNanos: 22, EncodeNanos: 33, EncodeCpuNanos: 44 }
+            && arrival.Length == frame.Length && arrival.ArrivedTimestamp != 0, $"arrival {arrival}");
+        Check.That(observer.Completions == 1, $"{observer.Completions} completions");
+        receiver.Stop();
+        return Task.CompletedTask;
+    }
+
+    // The gate turns the frame away, so Deliver itself has to release it.
+    private static Task FrameAfterStopIsReleased()
+    {
+        FrameReceiver receiver = NewReceiver(static error => throw new TestFailure($"onError: {error}"));
+        receiver.Stop();
+        Java.Lang.Object javaFrame = NewJavaFrame(ReadFixture("document-scalars.bin"));
+        receiver.OnFrame(javaFrame, 1);
+        Check.That(javaFrame.Handle == IntPtr.Zero, "the receiver kept the Java frame's reference");
+        return Task.CompletedTask;
+    }
+
+    // Both ways a length can be wrong, each on its own listener, since the first failure stops one.
+    private static Task BadLengthFrameIsReleased()
+    {
+        byte[] frame = ReadFixture("document-scalars.bin");
+        foreach (int length in (int[])[-1, frame.Length + 1])
+        {
+            var errors = new List<Exception>();
+            FrameReceiver receiver = NewReceiver(errors.Add);
+            receiver.Attach(new FakeRegistration());
+            Java.Lang.Object javaFrame = NewJavaFrame(frame);
+            receiver.OnFrame(javaFrame, length);
+            Check.That(errors is [PeerlessFormatException], $"length {length}: errors {string.Join("; ", errors)}");
+            Check.That(javaFrame.Handle == IntPtr.Zero, $"length {length}: the Java frame's reference was kept");
+            receiver.Stop();
+        }
+
+        return Task.CompletedTask;
     }
 
     private static Java.Lang.Object NewJavaFrame(byte[] frame) =>
