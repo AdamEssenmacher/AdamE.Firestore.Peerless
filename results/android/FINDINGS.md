@@ -212,7 +212,7 @@ It was taken at a host load of 62 rather than 12–32, so its timings aren't com
   `DocumentReference`, `Timestamp`), so an unsupported value's type name stays readable in an app that minifies. A
   value class added by a future SDK and not listed would be reported under its obfuscated name.
 - **Public API:** `PeerlessListener.Listen(query | document, onSnapshot, onError)`. `FirestoreListenException.Code`
-  is a `FirestoreErrorCode` enum (gRPC numbering). The delivery choice and the timing hook are internal.
+  is a `FirestoreListenErrorCode` enum (gRPC numbering). The delivery choice and the timing hook are internal.
 - **Production frames don't pay for timing.** The shim reads its clocks and calls `FrameSink.onTimedFrame` only for a
   listener registered with the benchmark's internal observer; everyone else gets `onFrame(frame, length)`: no clock
   reads, two arguments.

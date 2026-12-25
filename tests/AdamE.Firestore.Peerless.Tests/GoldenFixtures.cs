@@ -13,15 +13,15 @@ internal static class GoldenFixtures
     {
         ["document-scalars"] = DocumentScalars(),
         ["document-missing"] = new FirestoreDocumentSnapshot(
-            new SnapshotMetadata(IsFromCache: true, HasPendingWrites: false),
-            new FirestoreDocument("fixtures/missing", exists: false, new SnapshotMetadata(true, false), FirestoreMap.Empty)),
+            new FirestoreSnapshotMetadata(IsFromCache: true, HasPendingWrites: false),
+            new FirestoreDocument("fixtures/missing", exists: false, new FirestoreSnapshotMetadata(true, false), FirestoreMap.Empty)),
         ["query-nested"] = QueryNested(),
-        ["query-empty"] = new FirestoreQuerySnapshot(new SnapshotMetadata(IsFromCache: true, HasPendingWrites: false), []),
+        ["query-empty"] = new FirestoreQuerySnapshot(new FirestoreSnapshotMetadata(IsFromCache: true, HasPendingWrites: false), []),
     };
 
     private static FirestoreDocumentSnapshot DocumentScalars() => new(
-        new SnapshotMetadata(IsFromCache: false, HasPendingWrites: false),
-        new FirestoreDocument("fixtures/scalars", exists: true, new SnapshotMetadata(false, false), Map(
+        new FirestoreSnapshotMetadata(IsFromCache: false, HasPendingWrites: false),
+        new FirestoreDocument("fixtures/scalars", exists: true, new FirestoreSnapshotMetadata(false, false), Map(
             ("null", FirestoreValue.Null),
             ("false", FirestoreValue.FromBoolean(false)),
             ("true", FirestoreValue.FromBoolean(true)),
@@ -60,14 +60,14 @@ internal static class GoldenFixtures
             ("deeper", FirestoreValue.FromMap(Map(("list", list))))));
 
         return new FirestoreQuerySnapshot(
-            new SnapshotMetadata(IsFromCache: false, HasPendingWrites: true),
+            new FirestoreSnapshotMetadata(IsFromCache: false, HasPendingWrites: true),
             [
-                new FirestoreDocument("items/a", exists: true, new SnapshotMetadata(false, true), Map(
+                new FirestoreDocument("items/a", exists: true, new FirestoreSnapshotMetadata(false, true), Map(
                     ("tags", Array(FirestoreValue.FromString("x"), FirestoreValue.FromString("y"))),
                     ("empty-array", Array()),
                     ("empty-map", FirestoreValue.FromMap(FirestoreMap.Empty)),
                     ("nested", nested))),
-                new FirestoreDocument("items/b", exists: true, new SnapshotMetadata(false, false), Map(
+                new FirestoreDocument("items/b", exists: true, new FirestoreSnapshotMetadata(false, false), Map(
                     ("count", FirestoreValue.FromInteger(128)),
                     ("long-string", FirestoreValue.FromString(new string('a', 200))))),
             ]);

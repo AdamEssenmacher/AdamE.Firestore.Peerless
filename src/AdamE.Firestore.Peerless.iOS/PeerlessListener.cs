@@ -69,7 +69,7 @@ namespace AdamE.Firestore.Peerless.iOS;
 /// required, so a failing listener can't go silent. The native error behind a Firestore or encoding failure is the
 /// <see cref="Exception.InnerException"/>: an <c>NSErrorException</c> wrapping Firestore's <c>NSError</c> (domain,
 /// code and <c>UserInfo</c> intact, including errors from outside Firestore's domain, which report
-/// <see cref="FirestoreErrorCode.Unknown"/>), or an <c>ObjCException</c> wrapping what the encoder raised.
+/// <see cref="FirestoreListenErrorCode.Unknown"/>), or an <c>ObjCException</c> wrapping what the encoder raised.
 /// </para>
 /// <para>
 /// <b>Exceptions from your callbacks</b> are not caught: one thrown out of <c>onSnapshot</c> or <c>onError</c> can't

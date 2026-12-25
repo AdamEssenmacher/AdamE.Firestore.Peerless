@@ -193,9 +193,9 @@ The second review moved the iOS .NET side onto the core's `ListenerGate`, the pl
 Android's listener uses, with its tests in the core. That brought the rest of Android's behaviour: an error that
 arrives before `Listen` returns is held and posted to the main queue afterwards, production frames are untimed (the
 shim takes no clock reads unless the benchmark's observer asks), and `FirestoreListenException.Code` is the
-`FirestoreErrorCode` enum. The shim's lock stays underneath the gate, for native safety only: one writer per listener
-on a concurrent queue, and a context release that can't race a native callback. The lock order is always shim, then
-gate, and nothing waits for the shim while holding the gate.
+`FirestoreListenErrorCode` enum. The shim's lock stays underneath the gate, for native safety only: one writer per
+listener on a concurrent queue, and a context release that can't race a native callback. The lock order is always
+shim, then gate, and nothing waits for the shim while holding the gate.
 
 **A deadlock, found and fixed.** The first smoke run after these changes hung in the dispose race. A thread-pool
 `Dispose` held the shim's lock and called `-[FIRListenerRegistration remove]`, which takes Firestore's own listener

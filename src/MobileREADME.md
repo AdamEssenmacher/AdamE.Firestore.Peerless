@@ -38,6 +38,35 @@ Firestore instance to the helpers below. If your app already initializes Firebas
 reuse that instance. The [runnable consumers](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/tree/main/tests/consumers)
 show setup for both platforms with a disposable emulator and no cloud credentials.
 
+### In a .NET MAUI app
+
+Reference each package only for its own platform. Add this to the app project with
+the preview version you chose. Peerless has no Mac Catalyst or Windows package.
+
+```xml
+<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">
+  <PackageReference Include="AdamE.Firestore.Peerless.Android" Version="PEERLESS_VERSION" />
+  <PackageReference Include="Xamarin.AndroidX.Fragment.Ktx" Version="1.9.1" />
+</ItemGroup>
+<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">
+  <PackageReference Include="AdamE.Firestore.Peerless.iOS" Version="PEERLESS_VERSION" />
+</ItemGroup>
+```
+
+The `Xamarin.AndroidX.Fragment.Ktx` reference resolves a conflict between MAUI 11 and
+the Firebase bindings, with or without Peerless. The bindings bring in AndroidX Fragment
+1.9 while MAUI keeps Fragment.Ktx 1.8, and both contain the same classes. Without the
+reference, restore reports NU1608 and the Android build stops with
+`JAVA0000: Type androidx.fragment.app.FragmentKt is defined multiple times`.
+
+Fragment.Ktx must match the Fragment version your other packages need. Version 1.9.1
+works with Firestore bindings 126.0.2.4 and 126.0.2.5. If restore later fails with NU1107
+for `Xamarin.AndroidX.Fragment`, raise Fragment.Ktx to the highest Fragment version named
+in that error.
+
+If the app also targets Mac Catalyst or Windows, wrap the sample below and any other
+code that uses Peerless in `#if ANDROID || IOS`.
+
 ## Listen to a collection and one document
 
 Save this as `ItemListeners.cs` in the mobile app. Both methods request metadata
@@ -141,6 +170,8 @@ the app. See the [mobile API contract](https://github.com/AdamEssenmacher/AdamE.
 - **Android JNI or Java errors.** Confirm the Android shim AAR and binding
   dependencies are present. Keep Xamarin.Grpc.Core 1.82.0.2 for the tested
   NativeAOT graph. An older binding can generate a broken ServerListener stub.
+  If a class such as `FragmentKt` is defined multiple times, see
+  [.NET MAUI](#in-a-net-maui-app).
 - **iOS linker errors.** Check that the iOS package includes its resources archive
   and that the Firebase binding supplies the linked frameworks. Remove duplicate
   manually embedded shims. Clean stale build products after changing versions.

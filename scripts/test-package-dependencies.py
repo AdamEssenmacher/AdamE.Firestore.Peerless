@@ -66,7 +66,8 @@ def check_repack(root, platform, package, feed):
         validate(root, built, package, VERSION)
 
     with ZipFile(feed / f"{package}.{VERSION}.nupkg") as archive:
-        for defect in ("missing native asset", "version drift", "stale README", "wrong license"):
+        for defect in ("missing native asset", "version drift", "stale README", "wrong license",
+                       "unscoped guard"):
             broken = BytesIO()
             with ZipFile(broken, "w") as output:
                 for name in archive.namelist():
@@ -79,6 +80,8 @@ def check_repack(root, platform, package, feed):
                         data = b"outdated"
                     if defect == "wrong license" and name.endswith(".nuspec"):
                         data = data.replace(b">MIT</license>", b">Apache-2.0</license>")
+                    if defect == "unscoped guard" and name.startswith("buildTransitive/"):
+                        name = f"buildTransitive/{package}.targets"
                     output.writestr(name, data)
             with ZipFile(broken) as candidate:
                 try:
@@ -154,10 +157,10 @@ def check(root, platform, feed):
     # as an error must be able to detect either conflict before they build the app.
     project = feed / "Consumer.csproj"
 
-    def restore(extra="", strict=True):
+    def restore(extra="", strict=True, framework=f"net11.0-{platform.lower()}"):
         project.write_text(f"""<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net11.0-{platform.lower()}</TargetFramework>
+    <TargetFramework>{framework}</TargetFramework>
     <WarningsAsErrors>{"NU1608" if strict else ""}</WarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
@@ -175,6 +178,12 @@ def check(root, platform, feed):
 
     cache = subprocess.check_output(["dotnet", "nuget", "locals", "global-packages", "--list", "--force-english-output"],
                                     cwd=ROOT, text=True).strip().split(": ", 1)[1]
+    # Plain net11.0 stands in for any unsupported framework. Its reference pack ships with the SDK. The macOS package
+    # still installs anywhere, because its build/ props aren't in a framework folder.
+    if platform != "macOS":
+        result = restore(framework="net11.0")
+        if result.returncode == 0 or not any("NU1202" in line and package in line for line in result.stdout.splitlines()):
+            sys.exit(f"Expected NU1202 when {package} is installed for an unsupported framework")
     restore().check_returncode()
 
     def resolve():

@@ -107,7 +107,7 @@ internal sealed class FrameReceiver : Java.Lang.Object, IFrameSink
         Exception error = code < 0
             ? new PeerlessFormatException($"The shim could not encode the snapshot: {message}", 0, cause)
             : new FirestoreListenException(
-                (FirestoreErrorCode)code, message, cause, causeType,
+                (FirestoreListenErrorCode)code, message, cause, causeType,
                 nativeErrorDomain: null, nativeErrorCode: codeName);
         if (!gate.Run((gate, error), static state => state.gate.Fail(state.error)))
             DisposeOwnCause(error);

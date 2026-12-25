@@ -40,7 +40,7 @@ internal static class PeeredConversion
             exists ? Fields(snapshot.Data) : FirestoreMap.Empty);
     }
 
-    private static SnapshotMetadata Metadata(Firebase.Firestore.SnapshotMetadata metadata) =>
+    private static FirestoreSnapshotMetadata Metadata(Firebase.Firestore.SnapshotMetadata metadata) =>
         new(metadata.IsFromCache, metadata.HasPendingWrites);
 
     private static FirestoreMap Fields(IDictionary<string, Java.Lang.Object>? data)

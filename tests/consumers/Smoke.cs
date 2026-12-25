@@ -140,7 +140,7 @@ internal static class Smoke
             if (!snapshot.Metadata.IsFromCache) Fail(new InvalidOperationException("Unexpected access"));
         }, error =>
         {
-            if (error is FirestoreListenException { Code: FirestoreErrorCode.PermissionDenied })
+            if (error is FirestoreListenException { Code: FirestoreListenErrorCode.PermissionDenied })
                 rejected.TrySetResult();
             else Fail(error);
         });

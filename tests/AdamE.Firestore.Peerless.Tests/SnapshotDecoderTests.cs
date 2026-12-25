@@ -5,7 +5,7 @@ namespace AdamE.Firestore.Peerless.Tests;
 
 public sealed class SnapshotDecoderTests
 {
-    private static readonly SnapshotMetadata Live = new(false, false);
+    private static readonly FirestoreSnapshotMetadata Live = new(false, false);
 
     [Fact]
     public void A_frame_from_a_newer_minor_version_with_an_unknown_section_decodes()

@@ -51,8 +51,8 @@ public sealed class RoundTripProperties
             (1, value.Array[0, 5].Select(static items => FirestoreValue.FromArray(new FirestoreArray(items)))),
             (1, Fields(value).Select(FirestoreValue.FromMap))));
 
-    private static readonly Gen<SnapshotMetadata> Metadata =
-        Gen.Select(Gen.Bool, Gen.Bool, static (cache, pending) => new SnapshotMetadata(cache, pending));
+    private static readonly Gen<FirestoreSnapshotMetadata> Metadata =
+        Gen.Select(Gen.Bool, Gen.Bool, static (cache, pending) => new FirestoreSnapshotMetadata(cache, pending));
 
     private static readonly Gen<FirestoreDocument> ExistingDocument =
         Gen.Select(Path, Metadata, Fields(Value), static (path, metadata, fields) =>
@@ -76,8 +76,8 @@ public sealed class RoundTripProperties
         Value.Sample(static value =>
         {
             var snapshot = new FirestoreDocumentSnapshot(
-                new SnapshotMetadata(false, false),
-                new FirestoreDocument("a/1", true, new SnapshotMetadata(false, false), new FirestoreMap([KeyValuePair.Create("v", value)])));
+                new FirestoreSnapshotMetadata(false, false),
+                new FirestoreDocument("a/1", true, new FirestoreSnapshotMetadata(false, false), new FirestoreMap([KeyValuePair.Create("v", value)])));
 
             FirestoreValue decoded = SnapshotDecoder.DecodeDocument(TestFrameEncoder.Encode(snapshot)).Document.Fields["v"];
 

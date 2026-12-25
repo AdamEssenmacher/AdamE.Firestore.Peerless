@@ -6,7 +6,7 @@ namespace AdamE.Firestore.Peerless.Tests;
 public sealed class TerminalTraceTests
 {
     private static FirestoreListenException Denial() =>
-        new(FirestoreErrorCode.PermissionDenied, "access denied");
+        new(FirestoreListenErrorCode.PermissionDenied, "access denied");
 
     [Theory]
     [InlineData(true)]
@@ -40,7 +40,7 @@ public sealed class TerminalTraceTests
     public async Task Connectivity_errors_cannot_satisfy_a_permission_denial()
     {
         var trace = new TerminalTrace("document", _ => { });
-        trace.Error(new FirestoreListenException(FirestoreErrorCode.Unavailable, "offline"));
+        trace.Error(new FirestoreListenException(FirestoreListenErrorCode.Unavailable, "offline"));
         await Assert.ThrowsAsync<InvalidOperationException>(trace.Denied);
     }
 }

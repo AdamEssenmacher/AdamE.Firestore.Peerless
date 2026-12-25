@@ -18,7 +18,7 @@ internal sealed class TestFrameEncoder
         _ => throw new ArgumentException("Unknown snapshot type.", nameof(snapshot)),
     };
 
-    public static byte[] Encode(byte kind, SnapshotMetadata metadata, IReadOnlyList<FirestoreDocument> documents)
+    public static byte[] Encode(byte kind, FirestoreSnapshotMetadata metadata, IReadOnlyList<FirestoreDocument> documents)
     {
         var encoder = new TestFrameEncoder();
         encoder.Header(kind);
@@ -32,7 +32,7 @@ internal sealed class TestFrameEncoder
         return [.. encoder.bytes];
     }
 
-    public static byte MetadataFlags(SnapshotMetadata metadata) => (byte)(
+    public static byte MetadataFlags(FirestoreSnapshotMetadata metadata) => (byte)(
         (metadata.IsFromCache ? Wire.MetadataFlags.FromCache : 0)
         | (metadata.HasPendingWrites ? Wire.MetadataFlags.HasPendingWrites : 0));
 

@@ -36,11 +36,11 @@ internal sealed class SnapshotPair(View view, Action<string> log) : IDisposable
         peerless.Writer.TryComplete(error);
     }
 
-    public Task<FirestoreDocument[]> Expect(string phase, SnapshotMetadata expected, params string[] paths) =>
+    public Task<FirestoreDocument[]> Expect(string phase, FirestoreSnapshotMetadata expected, params string[] paths) =>
         Expect(Transition.Strict, phase, expected, paths);
 
     public async Task<FirestoreDocument[]> Expect(
-        Transition transition, string phase, SnapshotMetadata expected, params string[] paths)
+        Transition transition, string phase, FirestoreSnapshotMetadata expected, params string[] paths)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         async Task<FirestoreSnapshot> Next(ChannelReader<FirestoreSnapshot> reader, string source)
@@ -73,7 +73,7 @@ internal sealed class SnapshotPair(View view, Action<string> log) : IDisposable
             // Overlapping query targets can briefly return to cache while resolving a deletion.
             // Demand an exact pair for every such event before the final server snapshot.
             if (actual.Metadata != expected &&
-                (expected != default || actual.Metadata != new SnapshotMetadata(true, false)))
+                (expected != default || actual.Metadata != new FirestoreSnapshotMetadata(true, false)))
                 throw new InvalidOperationException($"{phase} {view} expected {expected}, got {actual.Metadata}");
         } while (actual.Metadata != expected);
 

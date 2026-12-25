@@ -1,7 +1,7 @@
 namespace AdamE.Firestore.Peerless;
 
 /// <summary>Firestore's error codes, numbered as gRPC numbers them (and as Firestore's SDKs report them).</summary>
-public enum FirestoreErrorCode
+public enum FirestoreListenErrorCode
 {
     /// <summary>Not an error.</summary>
     Ok = 0,
@@ -70,7 +70,7 @@ public enum FirestoreErrorCode
 /// (<c>com.google.firebase.firestore.FirebaseFirestoreException</c>) / <c>NSError</c>.</description></item>
 /// <item><term><see cref="NativeErrorDomain"/></term><description><see langword="null"/> /
 /// the error's domain (<c>FIRFirestoreErrorDomain</c>, or another domain, whose errors report
-/// <see cref="FirestoreErrorCode.Unknown"/> as <see cref="Code"/>).</description></item>
+/// <see cref="FirestoreListenErrorCode.Unknown"/> as <see cref="Code"/>).</description></item>
 /// <item><term><see cref="NativeErrorCode"/></term><description>The Java code's name (<c>PERMISSION_DENIED</c>) /
 /// the <c>FIRFirestoreErrorCode</c> name (<c>PermissionDenied</c>), or the number for a code outside the enum or
 /// another domain.</description></item>
@@ -85,7 +85,7 @@ public enum FirestoreErrorCode
 public sealed class FirestoreListenException : Exception
 {
     /// <summary>Creates the exception, with no native error.</summary>
-    public FirestoreListenException(FirestoreErrorCode code, string message)
+    public FirestoreListenException(FirestoreListenErrorCode code, string message)
         : this(code, message, innerException: null, nativeExceptionTypeName: null)
     {
     }
@@ -99,7 +99,7 @@ public sealed class FirestoreListenException : Exception
     /// <param name="nativeErrorCode">The native error code, if available.</param>
     /// <param name="nativeErrorMessage">The native message; <paramref name="message"/> when omitted.</param>
     public FirestoreListenException(
-        FirestoreErrorCode code,
+        FirestoreListenErrorCode code,
         string message,
         Exception? innerException,
         string? nativeExceptionTypeName,
@@ -116,7 +116,7 @@ public sealed class FirestoreListenException : Exception
     }
 
     /// <summary>Firestore's error code. A value outside the enum is a code a newer SDK added.</summary>
-    public FirestoreErrorCode Code { get; }
+    public FirestoreListenErrorCode Code { get; }
 
     /// <summary>The native error's type name, or <see langword="null"/> when there was none.</summary>
     public string? NativeExceptionTypeName { get; }

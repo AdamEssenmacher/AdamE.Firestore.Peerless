@@ -1,5 +1,4 @@
 using Firebase.CloudFirestore;
-using PeerlessMetadata = AdamE.Firestore.Peerless.SnapshotMetadata;
 
 namespace AdamE.Firestore.Peerless.Benchmarks;
 
@@ -32,7 +31,7 @@ internal static class PeeredConversion
             exists ? Map(snapshot.Data) : FirestoreMap.Empty);
     }
 
-    private static PeerlessMetadata Metadata(Firebase.CloudFirestore.SnapshotMetadata metadata) =>
+    private static FirestoreSnapshotMetadata Metadata(Firebase.CloudFirestore.SnapshotMetadata metadata) =>
         new(metadata.IsFromCache, metadata.HasPendingWrites);
 
     private static FirestoreMap Map(NSDictionary? map)

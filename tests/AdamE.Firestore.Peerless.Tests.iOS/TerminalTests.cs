@@ -26,7 +26,7 @@ internal sealed partial class MetadataTests
             NativeErrorCode: "PermissionDenied",
             InnerException: NSErrorException cause,
         } && cause.Error.Domain == error.NativeErrorDomain &&
-            cause.Error.Code == (int)FirestoreErrorCode.PermissionDenied &&
+            cause.Error.Code == (int)FirestoreListenErrorCode.PermissionDenied &&
             cause.Error.LocalizedDescription == error.NativeErrorMessage, $"Incorrect iOS error details: {error}");
     }
 

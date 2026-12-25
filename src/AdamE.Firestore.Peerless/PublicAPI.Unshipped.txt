@@ -12,31 +12,13 @@ AdamE.Firestore.Peerless.FirestoreArray.this[int index].get -> AdamE.Firestore.P
 AdamE.Firestore.Peerless.FirestoreDocument
 AdamE.Firestore.Peerless.FirestoreDocument.Exists.get -> bool
 AdamE.Firestore.Peerless.FirestoreDocument.Fields.get -> AdamE.Firestore.Peerless.FirestoreMap!
-AdamE.Firestore.Peerless.FirestoreDocument.FirestoreDocument(string! path, bool exists, AdamE.Firestore.Peerless.SnapshotMetadata metadata, AdamE.Firestore.Peerless.FirestoreMap! fields) -> void
+AdamE.Firestore.Peerless.FirestoreDocument.FirestoreDocument(string! path, bool exists, AdamE.Firestore.Peerless.FirestoreSnapshotMetadata metadata, AdamE.Firestore.Peerless.FirestoreMap! fields) -> void
 AdamE.Firestore.Peerless.FirestoreDocument.Id.get -> string!
-AdamE.Firestore.Peerless.FirestoreDocument.Metadata.get -> AdamE.Firestore.Peerless.SnapshotMetadata
+AdamE.Firestore.Peerless.FirestoreDocument.Metadata.get -> AdamE.Firestore.Peerless.FirestoreSnapshotMetadata
 AdamE.Firestore.Peerless.FirestoreDocument.Path.get -> string!
 AdamE.Firestore.Peerless.FirestoreDocumentSnapshot
 AdamE.Firestore.Peerless.FirestoreDocumentSnapshot.Document.get -> AdamE.Firestore.Peerless.FirestoreDocument!
-AdamE.Firestore.Peerless.FirestoreDocumentSnapshot.FirestoreDocumentSnapshot(AdamE.Firestore.Peerless.SnapshotMetadata metadata, AdamE.Firestore.Peerless.FirestoreDocument! document) -> void
-AdamE.Firestore.Peerless.FirestoreErrorCode
-AdamE.Firestore.Peerless.FirestoreErrorCode.Aborted = 10 -> AdamE.Firestore.Peerless.FirestoreErrorCode
-AdamE.Firestore.Peerless.FirestoreErrorCode.AlreadyExists = 6 -> AdamE.Firestore.Peerless.FirestoreErrorCode
-AdamE.Firestore.Peerless.FirestoreErrorCode.Cancelled = 1 -> AdamE.Firestore.Peerless.FirestoreErrorCode
-AdamE.Firestore.Peerless.FirestoreErrorCode.DataLoss = 15 -> AdamE.Firestore.Peerless.FirestoreErrorCode
-AdamE.Firestore.Peerless.FirestoreErrorCode.DeadlineExceeded = 4 -> AdamE.Firestore.Peerless.FirestoreErrorCode
-AdamE.Firestore.Peerless.FirestoreErrorCode.FailedPrecondition = 9 -> AdamE.Firestore.Peerless.FirestoreErrorCode
-AdamE.Firestore.Peerless.FirestoreErrorCode.Internal = 13 -> AdamE.Firestore.Peerless.FirestoreErrorCode
-AdamE.Firestore.Peerless.FirestoreErrorCode.InvalidArgument = 3 -> AdamE.Firestore.Peerless.FirestoreErrorCode
-AdamE.Firestore.Peerless.FirestoreErrorCode.NotFound = 5 -> AdamE.Firestore.Peerless.FirestoreErrorCode
-AdamE.Firestore.Peerless.FirestoreErrorCode.Ok = 0 -> AdamE.Firestore.Peerless.FirestoreErrorCode
-AdamE.Firestore.Peerless.FirestoreErrorCode.OutOfRange = 11 -> AdamE.Firestore.Peerless.FirestoreErrorCode
-AdamE.Firestore.Peerless.FirestoreErrorCode.PermissionDenied = 7 -> AdamE.Firestore.Peerless.FirestoreErrorCode
-AdamE.Firestore.Peerless.FirestoreErrorCode.ResourceExhausted = 8 -> AdamE.Firestore.Peerless.FirestoreErrorCode
-AdamE.Firestore.Peerless.FirestoreErrorCode.Unauthenticated = 16 -> AdamE.Firestore.Peerless.FirestoreErrorCode
-AdamE.Firestore.Peerless.FirestoreErrorCode.Unavailable = 14 -> AdamE.Firestore.Peerless.FirestoreErrorCode
-AdamE.Firestore.Peerless.FirestoreErrorCode.Unimplemented = 12 -> AdamE.Firestore.Peerless.FirestoreErrorCode
-AdamE.Firestore.Peerless.FirestoreErrorCode.Unknown = 2 -> AdamE.Firestore.Peerless.FirestoreErrorCode
+AdamE.Firestore.Peerless.FirestoreDocumentSnapshot.FirestoreDocumentSnapshot(AdamE.Firestore.Peerless.FirestoreSnapshotMetadata metadata, AdamE.Firestore.Peerless.FirestoreDocument! document) -> void
 AdamE.Firestore.Peerless.FirestoreGeoPoint
 AdamE.Firestore.Peerless.FirestoreGeoPoint.Deconstruct(out double latitude, out double longitude) -> void
 AdamE.Firestore.Peerless.FirestoreGeoPoint.Equals(AdamE.Firestore.Peerless.FirestoreGeoPoint other) -> bool
@@ -44,10 +26,28 @@ AdamE.Firestore.Peerless.FirestoreGeoPoint.FirestoreGeoPoint() -> void
 AdamE.Firestore.Peerless.FirestoreGeoPoint.FirestoreGeoPoint(double latitude, double longitude) -> void
 AdamE.Firestore.Peerless.FirestoreGeoPoint.Latitude.get -> double
 AdamE.Firestore.Peerless.FirestoreGeoPoint.Longitude.get -> double
+AdamE.Firestore.Peerless.FirestoreListenErrorCode
+AdamE.Firestore.Peerless.FirestoreListenErrorCode.Aborted = 10 -> AdamE.Firestore.Peerless.FirestoreListenErrorCode
+AdamE.Firestore.Peerless.FirestoreListenErrorCode.AlreadyExists = 6 -> AdamE.Firestore.Peerless.FirestoreListenErrorCode
+AdamE.Firestore.Peerless.FirestoreListenErrorCode.Cancelled = 1 -> AdamE.Firestore.Peerless.FirestoreListenErrorCode
+AdamE.Firestore.Peerless.FirestoreListenErrorCode.DataLoss = 15 -> AdamE.Firestore.Peerless.FirestoreListenErrorCode
+AdamE.Firestore.Peerless.FirestoreListenErrorCode.DeadlineExceeded = 4 -> AdamE.Firestore.Peerless.FirestoreListenErrorCode
+AdamE.Firestore.Peerless.FirestoreListenErrorCode.FailedPrecondition = 9 -> AdamE.Firestore.Peerless.FirestoreListenErrorCode
+AdamE.Firestore.Peerless.FirestoreListenErrorCode.Internal = 13 -> AdamE.Firestore.Peerless.FirestoreListenErrorCode
+AdamE.Firestore.Peerless.FirestoreListenErrorCode.InvalidArgument = 3 -> AdamE.Firestore.Peerless.FirestoreListenErrorCode
+AdamE.Firestore.Peerless.FirestoreListenErrorCode.NotFound = 5 -> AdamE.Firestore.Peerless.FirestoreListenErrorCode
+AdamE.Firestore.Peerless.FirestoreListenErrorCode.Ok = 0 -> AdamE.Firestore.Peerless.FirestoreListenErrorCode
+AdamE.Firestore.Peerless.FirestoreListenErrorCode.OutOfRange = 11 -> AdamE.Firestore.Peerless.FirestoreListenErrorCode
+AdamE.Firestore.Peerless.FirestoreListenErrorCode.PermissionDenied = 7 -> AdamE.Firestore.Peerless.FirestoreListenErrorCode
+AdamE.Firestore.Peerless.FirestoreListenErrorCode.ResourceExhausted = 8 -> AdamE.Firestore.Peerless.FirestoreListenErrorCode
+AdamE.Firestore.Peerless.FirestoreListenErrorCode.Unauthenticated = 16 -> AdamE.Firestore.Peerless.FirestoreListenErrorCode
+AdamE.Firestore.Peerless.FirestoreListenErrorCode.Unavailable = 14 -> AdamE.Firestore.Peerless.FirestoreListenErrorCode
+AdamE.Firestore.Peerless.FirestoreListenErrorCode.Unimplemented = 12 -> AdamE.Firestore.Peerless.FirestoreListenErrorCode
+AdamE.Firestore.Peerless.FirestoreListenErrorCode.Unknown = 2 -> AdamE.Firestore.Peerless.FirestoreListenErrorCode
 AdamE.Firestore.Peerless.FirestoreListenException
-AdamE.Firestore.Peerless.FirestoreListenException.Code.get -> AdamE.Firestore.Peerless.FirestoreErrorCode
-AdamE.Firestore.Peerless.FirestoreListenException.FirestoreListenException(AdamE.Firestore.Peerless.FirestoreErrorCode code, string! message) -> void
-AdamE.Firestore.Peerless.FirestoreListenException.FirestoreListenException(AdamE.Firestore.Peerless.FirestoreErrorCode code, string! message, System.Exception? innerException, string? nativeExceptionTypeName, string? nativeErrorDomain = null, string? nativeErrorCode = null, string? nativeErrorMessage = null) -> void
+AdamE.Firestore.Peerless.FirestoreListenException.Code.get -> AdamE.Firestore.Peerless.FirestoreListenErrorCode
+AdamE.Firestore.Peerless.FirestoreListenException.FirestoreListenException(AdamE.Firestore.Peerless.FirestoreListenErrorCode code, string! message) -> void
+AdamE.Firestore.Peerless.FirestoreListenException.FirestoreListenException(AdamE.Firestore.Peerless.FirestoreListenErrorCode code, string! message, System.Exception? innerException, string? nativeExceptionTypeName, string? nativeErrorDomain = null, string? nativeErrorCode = null, string? nativeErrorMessage = null) -> void
 AdamE.Firestore.Peerless.FirestoreListenException.NativeErrorCode.get -> string?
 AdamE.Firestore.Peerless.FirestoreListenException.NativeErrorDomain.get -> string?
 AdamE.Firestore.Peerless.FirestoreListenException.NativeErrorMessage.get -> string!
@@ -70,9 +70,18 @@ AdamE.Firestore.Peerless.FirestoreMap.TryGetValue(string! key, out AdamE.Firesto
 AdamE.Firestore.Peerless.FirestoreMap.Values.get -> System.Collections.Generic.IEnumerable<AdamE.Firestore.Peerless.FirestoreValue>!
 AdamE.Firestore.Peerless.FirestoreQuerySnapshot
 AdamE.Firestore.Peerless.FirestoreQuerySnapshot.Documents.get -> System.Collections.Generic.IReadOnlyList<AdamE.Firestore.Peerless.FirestoreDocument!>!
-AdamE.Firestore.Peerless.FirestoreQuerySnapshot.FirestoreQuerySnapshot(AdamE.Firestore.Peerless.SnapshotMetadata metadata, System.Collections.Generic.IEnumerable<AdamE.Firestore.Peerless.FirestoreDocument!>! documents) -> void
+AdamE.Firestore.Peerless.FirestoreQuerySnapshot.FirestoreQuerySnapshot(AdamE.Firestore.Peerless.FirestoreSnapshotMetadata metadata, System.Collections.Generic.IEnumerable<AdamE.Firestore.Peerless.FirestoreDocument!>! documents) -> void
 AdamE.Firestore.Peerless.FirestoreSnapshot
-AdamE.Firestore.Peerless.FirestoreSnapshot.Metadata.get -> AdamE.Firestore.Peerless.SnapshotMetadata
+AdamE.Firestore.Peerless.FirestoreSnapshot.Metadata.get -> AdamE.Firestore.Peerless.FirestoreSnapshotMetadata
+AdamE.Firestore.Peerless.FirestoreSnapshotMetadata
+AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.Deconstruct(out bool IsFromCache, out bool HasPendingWrites) -> void
+AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.Equals(AdamE.Firestore.Peerless.FirestoreSnapshotMetadata other) -> bool
+AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.FirestoreSnapshotMetadata() -> void
+AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.FirestoreSnapshotMetadata(bool IsFromCache, bool HasPendingWrites) -> void
+AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.HasPendingWrites.get -> bool
+AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.HasPendingWrites.init -> void
+AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.IsFromCache.get -> bool
+AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.IsFromCache.init -> void
 AdamE.Firestore.Peerless.FirestoreTimestamp
 AdamE.Firestore.Peerless.FirestoreTimestamp.Deconstruct(out long seconds, out int nanoseconds) -> void
 AdamE.Firestore.Peerless.FirestoreTimestamp.Equals(AdamE.Firestore.Peerless.FirestoreTimestamp other) -> bool
@@ -125,15 +134,6 @@ AdamE.Firestore.Peerless.PeerlessFormatException.Offset.get -> int
 AdamE.Firestore.Peerless.PeerlessFormatException.PeerlessFormatException(string! message, int offset) -> void
 AdamE.Firestore.Peerless.PeerlessFormatException.PeerlessFormatException(string! message, int offset, System.Exception? innerException) -> void
 AdamE.Firestore.Peerless.SnapshotDecoder
-AdamE.Firestore.Peerless.SnapshotMetadata
-AdamE.Firestore.Peerless.SnapshotMetadata.Deconstruct(out bool IsFromCache, out bool HasPendingWrites) -> void
-AdamE.Firestore.Peerless.SnapshotMetadata.Equals(AdamE.Firestore.Peerless.SnapshotMetadata other) -> bool
-AdamE.Firestore.Peerless.SnapshotMetadata.HasPendingWrites.get -> bool
-AdamE.Firestore.Peerless.SnapshotMetadata.HasPendingWrites.init -> void
-AdamE.Firestore.Peerless.SnapshotMetadata.IsFromCache.get -> bool
-AdamE.Firestore.Peerless.SnapshotMetadata.IsFromCache.init -> void
-AdamE.Firestore.Peerless.SnapshotMetadata.SnapshotMetadata() -> void
-AdamE.Firestore.Peerless.SnapshotMetadata.SnapshotMetadata(bool IsFromCache, bool HasPendingWrites) -> void
 const AdamE.Firestore.Peerless.FirestoreTimestamp.MaxSeconds = 253402300799 -> long
 const AdamE.Firestore.Peerless.FirestoreTimestamp.MinSeconds = -62135596800 -> long
 override AdamE.Firestore.Peerless.FirestoreArray.Equals(object? obj) -> bool
@@ -145,16 +145,18 @@ override AdamE.Firestore.Peerless.FirestoreGeoPoint.ToString() -> string!
 override AdamE.Firestore.Peerless.FirestoreMap.Equals(object? obj) -> bool
 override AdamE.Firestore.Peerless.FirestoreMap.GetHashCode() -> int
 override AdamE.Firestore.Peerless.FirestoreMap.ToString() -> string!
+override AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.GetHashCode() -> int
 override AdamE.Firestore.Peerless.FirestoreTimestamp.GetHashCode() -> int
 override AdamE.Firestore.Peerless.FirestoreTimestamp.ToString() -> string!
 override AdamE.Firestore.Peerless.FirestoreValue.Equals(object? obj) -> bool
 override AdamE.Firestore.Peerless.FirestoreValue.GetHashCode() -> int
 override AdamE.Firestore.Peerless.FirestoreValue.ToString() -> string!
-override AdamE.Firestore.Peerless.SnapshotMetadata.GetHashCode() -> int
 static AdamE.Firestore.Peerless.FirestoreArray.Empty.get -> AdamE.Firestore.Peerless.FirestoreArray!
 static AdamE.Firestore.Peerless.FirestoreGeoPoint.operator !=(AdamE.Firestore.Peerless.FirestoreGeoPoint left, AdamE.Firestore.Peerless.FirestoreGeoPoint right) -> bool
 static AdamE.Firestore.Peerless.FirestoreGeoPoint.operator ==(AdamE.Firestore.Peerless.FirestoreGeoPoint left, AdamE.Firestore.Peerless.FirestoreGeoPoint right) -> bool
 static AdamE.Firestore.Peerless.FirestoreMap.Empty.get -> AdamE.Firestore.Peerless.FirestoreMap!
+static AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.operator !=(AdamE.Firestore.Peerless.FirestoreSnapshotMetadata left, AdamE.Firestore.Peerless.FirestoreSnapshotMetadata right) -> bool
+static AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.operator ==(AdamE.Firestore.Peerless.FirestoreSnapshotMetadata left, AdamE.Firestore.Peerless.FirestoreSnapshotMetadata right) -> bool
 static AdamE.Firestore.Peerless.FirestoreTimestamp.operator !=(AdamE.Firestore.Peerless.FirestoreTimestamp left, AdamE.Firestore.Peerless.FirestoreTimestamp right) -> bool
 static AdamE.Firestore.Peerless.FirestoreTimestamp.operator ==(AdamE.Firestore.Peerless.FirestoreTimestamp left, AdamE.Firestore.Peerless.FirestoreTimestamp right) -> bool
 static AdamE.Firestore.Peerless.FirestoreValue.FromArray(AdamE.Firestore.Peerless.FirestoreArray! value) -> AdamE.Firestore.Peerless.FirestoreValue
@@ -174,9 +176,7 @@ static AdamE.Firestore.Peerless.FirestoreValue.Unsupported(string! typeName) -> 
 static AdamE.Firestore.Peerless.SnapshotDecoder.Decode(System.ReadOnlySpan<byte> frame) -> AdamE.Firestore.Peerless.FirestoreSnapshot!
 static AdamE.Firestore.Peerless.SnapshotDecoder.DecodeDocument(System.ReadOnlySpan<byte> frame) -> AdamE.Firestore.Peerless.FirestoreDocumentSnapshot!
 static AdamE.Firestore.Peerless.SnapshotDecoder.DecodeQuery(System.ReadOnlySpan<byte> frame) -> AdamE.Firestore.Peerless.FirestoreQuerySnapshot!
-static AdamE.Firestore.Peerless.SnapshotMetadata.operator !=(AdamE.Firestore.Peerless.SnapshotMetadata left, AdamE.Firestore.Peerless.SnapshotMetadata right) -> bool
-static AdamE.Firestore.Peerless.SnapshotMetadata.operator ==(AdamE.Firestore.Peerless.SnapshotMetadata left, AdamE.Firestore.Peerless.SnapshotMetadata right) -> bool
 ~override AdamE.Firestore.Peerless.FirestoreGeoPoint.Equals(object obj) -> bool
+~override AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.Equals(object obj) -> bool
+~override AdamE.Firestore.Peerless.FirestoreSnapshotMetadata.ToString() -> string
 ~override AdamE.Firestore.Peerless.FirestoreTimestamp.Equals(object obj) -> bool
-~override AdamE.Firestore.Peerless.SnapshotMetadata.Equals(object obj) -> bool
-~override AdamE.Firestore.Peerless.SnapshotMetadata.ToString() -> string

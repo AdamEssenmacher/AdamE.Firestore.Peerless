@@ -209,7 +209,7 @@ internal sealed unsafe class FrameReceiver : IDisposable
         _ = receiver.gate.Run(() => receiver.gate.Fail(code == Native.EncodeFailed
             ? new PeerlessFormatException($"The shim could not encode the snapshot: {text}", 0, inner)
             : new FirestoreListenException(
-                (FirestoreErrorCode)code,
+                (FirestoreListenErrorCode)code,
                 text,
                 inner,
                 nsError is null ? null : nameof(NSError),
@@ -225,8 +225,8 @@ internal sealed unsafe class FrameReceiver : IDisposable
         long value = (long)error.Code;
         return error.Domain == FirestoreErrorDomain
             && value is >= int.MinValue and <= int.MaxValue
-            && Enum.IsDefined((FirestoreErrorCode)(int)value)
-                ? ((FirestoreErrorCode)(int)value).ToString()
+            && Enum.IsDefined((FirestoreListenErrorCode)(int)value)
+                ? ((FirestoreListenErrorCode)(int)value).ToString()
                 : value.ToString(CultureInfo.InvariantCulture);
     }
 

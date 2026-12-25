@@ -3,7 +3,7 @@ namespace AdamE.Firestore.Peerless;
 /// <summary>Where a snapshot's data came from, as Firestore reports it.</summary>
 /// <param name="IsFromCache">The data came from the local cache and may not match the server yet.</param>
 /// <param name="HasPendingWrites">The data includes local writes the server has not acknowledged.</param>
-public readonly record struct SnapshotMetadata(bool IsFromCache, bool HasPendingWrites);
+public readonly record struct FirestoreSnapshotMetadata(bool IsFromCache, bool HasPendingWrites);
 
 /// <summary>One document, decoded.</summary>
 public sealed class FirestoreDocument
@@ -13,12 +13,12 @@ public sealed class FirestoreDocument
     /// <paramref name="path"/> is not a document path: it is empty, has an empty segment (a leading, trailing or doubled
     /// <c>/</c>), or has an odd number of segments (a collection path).
     /// </exception>
-    public FirestoreDocument(string path, bool exists, SnapshotMetadata metadata, FirestoreMap fields)
+    public FirestoreDocument(string path, bool exists, FirestoreSnapshotMetadata metadata, FirestoreMap fields)
         : this(path, exists, metadata, fields, validated: false)
     {
     }
 
-    internal FirestoreDocument(string path, bool exists, SnapshotMetadata metadata, FirestoreMap fields, bool validated)
+    internal FirestoreDocument(string path, bool exists, FirestoreSnapshotMetadata metadata, FirestoreMap fields, bool validated)
     {
         ArgumentNullException.ThrowIfNull(path);
         ArgumentNullException.ThrowIfNull(fields);
@@ -49,7 +49,7 @@ public sealed class FirestoreDocument
     public bool Exists { get; }
 
     /// <summary>This document's own metadata.</summary>
-    public SnapshotMetadata Metadata { get; }
+    public FirestoreSnapshotMetadata Metadata { get; }
 
     /// <summary>The document's fields; empty when it does not exist.</summary>
     public FirestoreMap Fields { get; }
@@ -61,10 +61,10 @@ public sealed class FirestoreDocument
 /// <summary>A decoded snapshot: either a <see cref="FirestoreQuerySnapshot"/> or a <see cref="FirestoreDocumentSnapshot"/>.</summary>
 public abstract class FirestoreSnapshot
 {
-    private protected FirestoreSnapshot(SnapshotMetadata metadata) => Metadata = metadata;
+    private protected FirestoreSnapshot(FirestoreSnapshotMetadata metadata) => Metadata = metadata;
 
     /// <summary>The snapshot's metadata.</summary>
-    public SnapshotMetadata Metadata { get; }
+    public FirestoreSnapshotMetadata Metadata { get; }
 }
 
 /// <summary>The result of a query listener: every matching document, in query order.</summary>
@@ -72,7 +72,7 @@ public sealed class FirestoreQuerySnapshot : FirestoreSnapshot
 {
     /// <summary>Creates a query snapshot from <paramref name="documents"/>, which are copied.</summary>
     /// <exception cref="ArgumentException">A document is null or does not exist; a query only returns existing documents.</exception>
-    public FirestoreQuerySnapshot(SnapshotMetadata metadata, IEnumerable<FirestoreDocument> documents)
+    public FirestoreQuerySnapshot(FirestoreSnapshotMetadata metadata, IEnumerable<FirestoreDocument> documents)
         : this(metadata, Validated([.. documents ?? throw new ArgumentNullException(nameof(documents))]), false)
     {
     }
@@ -90,12 +90,12 @@ public sealed class FirestoreQuerySnapshot : FirestoreSnapshot
         return documents;
     }
 
-    private FirestoreQuerySnapshot(SnapshotMetadata metadata, FirestoreDocument[] documents, bool _)
+    private FirestoreQuerySnapshot(FirestoreSnapshotMetadata metadata, FirestoreDocument[] documents, bool _)
         : base(metadata) =>
         Documents = Array.AsReadOnly(documents);
 
     // Takes ownership of an array nothing else holds, already checked by the decoder.
-    internal static FirestoreQuerySnapshot Owning(SnapshotMetadata metadata, FirestoreDocument[] documents) =>
+    internal static FirestoreQuerySnapshot Owning(FirestoreSnapshotMetadata metadata, FirestoreDocument[] documents) =>
         new(metadata, documents, false);
 
     /// <summary>The documents, in query order.</summary>
@@ -106,7 +106,7 @@ public sealed class FirestoreQuerySnapshot : FirestoreSnapshot
 public sealed class FirestoreDocumentSnapshot : FirestoreSnapshot
 {
     /// <summary>Creates a document snapshot.</summary>
-    public FirestoreDocumentSnapshot(SnapshotMetadata metadata, FirestoreDocument document)
+    public FirestoreDocumentSnapshot(FirestoreSnapshotMetadata metadata, FirestoreDocument document)
         : base(metadata) =>
         Document = document ?? throw new ArgumentNullException(nameof(document));
 

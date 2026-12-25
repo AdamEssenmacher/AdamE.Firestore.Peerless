@@ -10,7 +10,7 @@ public sealed class ErrorTests
     {
         var native = new InvalidOperationException("native");
         var exception = new FirestoreListenException(
-            FirestoreErrorCode.PermissionDenied,
+            FirestoreListenErrorCode.PermissionDenied,
             "denied",
             native,
             "NSError",
@@ -18,7 +18,7 @@ public sealed class ErrorTests
             nativeErrorCode: "PermissionDenied",
             nativeErrorMessage: "Missing or insufficient permissions.");
 
-        Assert.Equal(FirestoreErrorCode.PermissionDenied, exception.Code);
+        Assert.Equal(FirestoreListenErrorCode.PermissionDenied, exception.Code);
         Assert.Equal("denied", exception.Message);
         Assert.Same(native, exception.InnerException);
         Assert.Equal("NSError", exception.NativeExceptionTypeName);
@@ -31,7 +31,7 @@ public sealed class ErrorTests
     public void NativeMessageDefaultsToTheMessage()
     {
         var exception = new FirestoreListenException(
-            FirestoreErrorCode.Unavailable, "offline", new InvalidOperationException(), "java.lang.Exception");
+            FirestoreListenErrorCode.Unavailable, "offline", new InvalidOperationException(), "java.lang.Exception");
 
         Assert.Equal("offline", exception.NativeErrorMessage);
         Assert.Null(exception.NativeErrorDomain);
@@ -41,7 +41,7 @@ public sealed class ErrorTests
     [Fact]
     public void ListenExceptionWithoutANativeErrorHasNoNativeFields()
     {
-        var exception = new FirestoreListenException(FirestoreErrorCode.Unknown, "neither");
+        var exception = new FirestoreListenException(FirestoreListenErrorCode.Unknown, "neither");
 
         Assert.Null(exception.InnerException);
         Assert.Null(exception.NativeExceptionTypeName);
@@ -64,7 +64,7 @@ public sealed class ErrorTests
     [Fact]
     public void CodesKeepGrpcNumbering()
     {
-        Assert.Equal(7, (int)FirestoreErrorCode.PermissionDenied);
-        Assert.Equal(16, (int)FirestoreErrorCode.Unauthenticated);
+        Assert.Equal(7, (int)FirestoreListenErrorCode.PermissionDenied);
+        Assert.Equal(16, (int)FirestoreListenErrorCode.Unauthenticated);
     }
 }

@@ -4,7 +4,7 @@ namespace AdamE.Firestore.Peerless.Tests.Compatibility;
 
 /// <summary>Normalize a single-document fixture across bindings. Each listener owns an ordered
 /// queue so an unexpected default metadata callback fails the next assertion without a sleep.</summary>
-internal sealed record Observation(string Path, string? Value, SnapshotMetadata Metadata);
+internal sealed record Observation(string Path, string? Value, FirestoreSnapshotMetadata Metadata);
 
 internal sealed class MetadataTrace(string name, Action<string> log)
 {
