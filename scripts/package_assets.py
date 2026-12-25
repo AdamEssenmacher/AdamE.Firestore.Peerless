@@ -10,6 +10,8 @@ from zipfile import ZipFile
 
 AAR = Path("android/peerless-shim/build/outputs/aar/peerless-shim-release.aar")
 XC = Path("ios/build/PeerlessShim.xcframework")
+# Every folder NuGet reads build assets from. It matches these names without regard to case.
+BUILD_FOLDERS = ("build/", "buildtransitive/", "buildmultitargeting/", "buildcrosstargeting/")
 
 
 def require(condition, detail):
@@ -91,10 +93,18 @@ def validate(root, archive, package, version):
     require(len(folders) == 1 and re.fullmatch(re.escape(tfm) + suffix, next(iter(folders))),
             f"expected one lib/{tfm} folder for {package}, found {sorted(folders)}")
     framework = folders.pop()
+    # A guard outside lib's framework folder makes NuGet accept unsupported frameworks.
+    guards = [name for name in archive.namelist() if name.startswith("buildTransitive/")]
+    expected = [f"buildTransitive/{framework}/{package}.targets"] if platform in ("Android", "iOS") else []
+    require(guards == expected, f"wrong dependency guard for {package}: expected {expected}, found {guards}")
     prefix = f"lib/{framework}/"
     assembly = archive.read(prefix + package + ".dll")
     built = root / "src" / package / "bin/Release" / tfm / f"{package}.dll"
     require(assembly == built.read_bytes(), f"wrong managed assembly in {package}")
+    if platform != "macOS":
+        # NuGet reads the other build folders too. A file there can also make it accept unsupported frameworks.
+        build = [name for name in archive.namelist() if name.lower().startswith(BUILD_FOLDERS)]
+        require(build == expected, f"unexpected build assets in {package}: expected {expected}, found {build}")
     with tempfile.TemporaryDirectory() as directory:
         if platform == "Android":
             check_android(root, archive.read(prefix + AAR.name), assembly, Path(directory))

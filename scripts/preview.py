@@ -79,7 +79,6 @@ def build(directory, version, commit):
             if name != CORE:
                 deps = {d.get("id"): d.get("version") for d in metadata.findall(".//{*}dependency")}
                 check(deps.get(CORE) == f"[{version}]", "Wrong core dependency")
-                check(f"buildTransitive/{name}.targets" in archive.namelist(), "Missing dependency guard")
         with ZipFile(directory / f"{name}.{version}.snupkg") as symbols:
             check(any(p.endswith("/" + name + ".pdb") for p in symbols.namelist()), "Missing symbols")
     manifest = {"commit": commit, "version": version, "sdk": output("dotnet", "--version"),
