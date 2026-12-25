@@ -132,7 +132,7 @@ Keep the ordinary listener where you depend on one of these.
 
 | Ordinary listener option | With Peerless |
 | --- | --- |
-| `DocumentChanges` | Each callback has the full result. Compare documents by `Path` and `Fields` to find changes. This misses a change inside a vector or other unsupported value. |
+| `DocumentChanges` | Each callback has the full result. To find changes, match documents by `Path` and call `previous.Fields.Equals(current.Fields)`. Do not use `==` or `!=` on `Fields`. They compare references, so every document looks changed. Compare `Metadata` as well if you ask for metadata-only updates. A change inside a vector or other unsupported value is not detected. |
 | `ListenSource` (cache only) | Always uses the default source, which also listens to the server. |
 | `ServerTimestampBehavior` | An unresolved server timestamp is null, the SDK default. Use `TryGetTimestamp`, because `AsTimestamp` throws. |
 | Android executor | Conversion and callbacks run on the main thread. |

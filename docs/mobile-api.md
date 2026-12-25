@@ -64,7 +64,9 @@ or rolled back.
 Query constructors copy the document sequence. `FirestoreArray` and `FirestoreMap`
 copy input collections and expose read-only access, including their enumerators.
 `FirestoreValue` equality is structural. Array order matters, map key order does not,
-and double equality compares bits. `FromBytes` copies the input. `AsBytes` and
+and double equality compares bits. `FirestoreArray` and `FirestoreMap` are classes
+with no equality operators, so `==` on them compares references. Call `Equals`.
+`FirestoreDocument` has reference equality only. `FromBytes` copies the input. `AsBytes` and
 `TryGetBytes` share read-only memory with the value. Copy it before editing. Mutating
 the backing array through interop can corrupt equality and hash-based lookups.
 
