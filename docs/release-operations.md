@@ -47,7 +47,9 @@ which attempt ran each job.
 
 `scripts/test-preview-source.sh` reads the job names and labels from `.github/workflows/ci.yml`.
 When it fails after a CI change, update the job list in the check script in the same pull
-request. Keep the independent runner inventory check above.
+request. It also fails on a job it cannot read exactly, such as a matrix or a list of runner
+labels. Extend the test and the check together before adding one. Keep the independent runner
+inventory check above.
 
 Keep **Require approval for all external contributors** enabled. Review workflow files, local
 actions, scripts and build targets before approving external contributions. Only the protected
