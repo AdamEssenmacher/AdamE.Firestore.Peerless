@@ -349,6 +349,28 @@ benchmark_build
 if [ ! -e "$project/obj/diagnostic/kept" ] || [ ! -e "$project/bin/kept" ] || [ ! -d "$project/obj/package" ]; then
   fail "a source build removed build output"
 fi
+
+# Cleanup never leaves the two package directories the runners own.
+mkdir -p "$project/saved-package" "$project/obj/memory-trace-package" "$work/outside-package"
+touch "$project/saved-package/kept" "$work/outside-package/kept"
+for isolation in ../saved ../../outside memory-trace/../../saved "" memory-trace; do
+  for target in "ios ios-arm64" "ios iossimulator-arm64" "android android-arm64"; do
+    # shellcheck disable=SC2086 # platform and RID are separate arguments
+    (benchmark_isolation="$isolation" BUILD_ARGS=-p:BenchmarkPeerlessVersion=1.2.3 benchmark_build_options $target &&
+      BUILD_ARGS=-p:BenchmarkPeerlessVersion=1.2.3 benchmark_build) >/dev/null 2>&1 || true
+  done
+done
+if [ ! -e "$project/saved-package/kept" ] || [ ! -e "$work/outside-package/kept" ]; then
+  fail "package cleanup left the runner-owned directories"
+fi
+if [ -e "$project/obj/memory-trace-package" ]; then fail "Android package trace directory was not emptied"; fi
+benchmark_package=1.2.3
+for unexpected in "$project/saved-package" "$project/obj/../saved-package" "$project/obj/package/../../saved-package" "$project/obj" ""; do
+  result=0
+  (benchmark_artifacts="$unexpected" benchmark_build) >/dev/null 2>&1 || result=$?
+  expect "cleanup refuses '$unexpected'" 2 "$result"
+done
+if [ ! -e "$project/saved-package/kept" ] || [ ! -d "$project/obj" ]; then fail "refused cleanup still deleted"; fi
 unset -f dotnet
 project=/tmp/project
 
@@ -482,6 +504,9 @@ BUILD_ARGS="-p:BenchmarkPeerlessVersion= -p:BenchmarkPeerlessVersion=2.0.0" reje
 BUILD_ARGS=-p:BenchmarkPeerlessVersion=../../bin reject_options "one exact package version" ios ios-arm64
 BUILD_ARGS='-p:BenchmarkPeerlessVersion="1.0.0"' reject_options "one exact package version" ios ios-arm64
 benchmarkpeerlessversion=1.0.0 reject_options "not the environment" android android-arm64
+benchmark_isolation=../saved reject_options "Unsupported benchmark_isolation" ios ios-arm64
+benchmark_isolation=../saved reject_options "Unsupported benchmark_isolation" android android-arm64
+benchmark_isolation=memory-trace reject_options "Unsupported benchmark_isolation" ios iossimulator-arm64
 reject_options "failRace requires traceRace" android android-arm64 --ez failRace true
 reject_options "failRace requires traceRace" ios ios-arm64 -failRace YES
 reject_options "failRace requires traceRace" ios ios-arm64 -failRace YES -traceRace YES -verify NO

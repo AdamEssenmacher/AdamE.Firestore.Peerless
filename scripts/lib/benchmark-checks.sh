@@ -99,10 +99,15 @@ check_run_file() {
 # Build the native diagnostic variant only for an explicit race trace. Separate .NET intermediate
 # and output directories prevent a diagnostic shim from leaking into a subsequent ordinary build.
 # A package candidate (BenchmarkPeerlessVersion in BUILD_ARGS) and a caller's benchmark_isolation
-# get their own directories for the same reason.
+# get their own directories for the same reason. Every caller assigns benchmark_isolation first.
 # shellcheck disable=SC2154,SC2034 # project is set by the caller, which consumes the benchmark_* results
 benchmark_build_options() {
   local platform="$1" rid="$2" diagnostic=false inject=false verify=true key value enabled variant
+  # The name becomes a build directory that a package build empties, so it is never free text.
+  case "$platform:${benchmark_isolation:-}" in
+    *:|android:memory-trace) ;;
+    *) echo "Unsupported benchmark_isolation for $platform." >&2; exit 2 ;;
+  esac
   if grep -Eiq '(^|[[:space:]:;,])PeerlessDiagnostics[[:space:]]*=' <<<"${BUILD_ARGS:-}"; then
     echo "The runner controls PeerlessDiagnostics. Use traceRace instead of setting PeerlessDiagnostics in BUILD_ARGS." >&2
     exit 2
@@ -177,7 +182,13 @@ benchmark_build_options() {
 # newer file replaces it, so an older package restored later would stay linked to the previous one.
 # shellcheck disable=SC2154,SC2086 # project is set by the caller; BUILD_ARGS holds separate arguments
 benchmark_build() {
-  if [ -n "$benchmark_package" ]; then rm -rf -- "${benchmark_artifacts:?}"; fi
+  if [ -n "$benchmark_package" ]; then
+    # Delete only the two package directories the runners own, whatever the variables hold.
+    case "$benchmark_artifacts" in
+      "${project:?}/obj/package"|"${project:?}/obj/memory-trace-package") rm -rf -- "$benchmark_artifacts" ;;
+      *) echo "Refusing to empty an unexpected package build directory: $benchmark_artifacts" >&2; exit 2 ;;
+    esac
+  fi
   dotnet build "$project" -c Release "$@" ${BUILD_ARGS:-} "${benchmark_args[@]}"
 }
 
