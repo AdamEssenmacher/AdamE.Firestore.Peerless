@@ -34,6 +34,11 @@ dotnet package add AdamE.Firestore.Peerless.Android --prerelease
 dotnet package add AdamE.Firestore.Peerless.iOS --prerelease
 ```
 
+`--prerelease` picks the highest version in any enabled feed. To install a local
+build, replace it with `--version` and the version that `scripts/pack-local.sh`
+printed. That script is in the repository. See
+[build a local feed](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/blob/main/README.md#build-a-local-feed).
+
 Initialize Firebase once using your app's normal binding setup. Pass its configured
 Firestore instance to the helpers below. If your app already initializes Firebase,
 reuse that instance. The [runnable consumers](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/tree/main/tests/consumers)
