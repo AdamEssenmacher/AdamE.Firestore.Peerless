@@ -56,6 +56,26 @@ public sealed class FrameBoundaryTests
         SnapshotAssert.Equal(GoldenFixtures.All[name], SnapshotDecoder.Decode(bytes));
     }
 
+    // The mutations above accept a refusal, so they can't show that these bits are ignored. The known bits are checked
+    // first, to prove that the offset is the right byte.
+    [Theory]
+    // The header's reserved byte, the metadata section's flags and the document's flags.
+    [InlineData(Wire.HeaderLength - 1, 0, 0xFF)]
+    [InlineData(Wire.HeaderLength + 5, Wire.MetadataFlags.FromCache, 0xFC)]
+    [InlineData(Wire.HeaderLength + 16, Wire.DocumentFlags.Exists | Wire.DocumentFlags.HasPendingWrites, 0xF8)]
+    public void Reserved_and_unknown_flag_bits_are_ignored(int offset, int known, int unknown)
+    {
+        var fields = new FirestoreMap([KeyValuePair.Create("n", FirestoreValue.FromInteger(5))]);
+        var document = new FirestoreDocument("a/1", true, new(false, true), fields);
+        var snapshot = new FirestoreDocumentSnapshot(new(true, false), document);
+        byte[] frame = TestFrameEncoder.Encode(snapshot);
+        Assert.Equal(known, frame[offset]);
+
+        frame[offset] |= (byte)unknown;
+
+        SnapshotAssert.Equal(snapshot, SnapshotDecoder.Decode(frame));
+    }
+
     [Theory]
     [InlineData(0x7fffffffU)]
     [InlineData(0x80000000U)]
