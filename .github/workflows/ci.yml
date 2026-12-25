@@ -66,7 +66,7 @@ jobs:
       # gradlew runs this jar, and the jar is what checks the distribution's checksum. Compared with Gradle's published
       # wrapper checksums before anything runs it.
       - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: "21"
@@ -109,7 +109,7 @@ jobs:
       # gradlew runs this jar, and the jar is what checks the distribution's checksum. Compared with Gradle's published
       # wrapper checksums before anything runs it.
       - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: "21"
@@ -232,7 +232,9 @@ jobs:
           xcrun simctl bootstatus "$udid" -b
       - name: Objective-C shim tests
         run: scripts/test-ios-shim.sh "${{ steps.simulator.outputs.udid }}"
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      # Held at v5: v6 looks for the runner's JDK under aarch64, the macOS image keeps it under arm64, and the
+      # miss sends every run to Adoptium's API for a download. See .github/dependabot.yml.
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: "21"
