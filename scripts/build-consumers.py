@@ -10,6 +10,7 @@ import tempfile
 from xml.sax.saxutils import escape
 from zipfile import ZipFile
 
+from local_version import local_version
 from package_assets import validate
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,8 +45,8 @@ def build(platform, out, work, emulator, dependencies, candidate=None, *, signed
         from preview import check_version
         check_version(version)
     else:
-        version = "0.1.0-preview.g" + subprocess.check_output(
-            ["git", "rev-parse", "--short=12", "HEAD"], cwd=ROOT, text=True).strip()
+        # Named as scripts/pack-local.sh names a build, so a package copied to a feed sorts below public previews.
+        version = local_version()
         feed = work / "feed"
         for name in (CORE, package):
             subprocess.run(["dotnet", "pack", "-m:1", f"src/{name}", "-c", "Release",

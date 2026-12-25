@@ -35,6 +35,7 @@ jobs:
           python3 -B scripts/test-release-preflight.py
           python3 -B scripts/test-preview.py
           scripts/test-preview-source.sh
+          scripts/test-local-version.sh
       - name: Test
         run: dotnet test tests/AdamE.Firestore.Peerless.Tests -c Release
       - name: Check listener stress and lifecycle coordination
