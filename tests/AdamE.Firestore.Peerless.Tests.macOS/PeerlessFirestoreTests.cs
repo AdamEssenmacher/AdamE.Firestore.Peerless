@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using AdamE.Firestore.Peerless.macOS;
 using Xunit;
 
@@ -155,17 +156,27 @@ public sealed class PeerlessFirestoreTests
         {
             const int calls = 50;
             long growth = 0;
+            ExceptionDispatchInfo? failure = null;
             // A new thread has no autorelease pool, so what a call leaves autoreleased stays until the thread ends.
             var thread = new Thread(() =>
             {
-                Assert.Throws<InvalidOperationException>(call);
-                var before = Host.NativeBytes();
-                for (var i = 0; i < calls; i++)
+                // An exception that leaves this thread would end the test process, not fail the test.
+                try
+                {
                     Assert.Throws<InvalidOperationException>(call);
-                growth = Host.NativeBytes() - before;
+                    var before = Host.NativeBytes();
+                    for (var i = 0; i < calls; i++)
+                        Assert.Throws<InvalidOperationException>(call);
+                    growth = Host.NativeBytes() - before;
+                }
+                catch (Exception error)
+                {
+                    failure = ExceptionDispatchInfo.Capture(error);
+                }
             });
             thread.Start();
             thread.Join();
+            failure?.Throw();
             // Keeping one payload per call would take 10 MB.
             Assert.True(growth < calls * payload.Length / 4, $"The native heap grew by {growth:N0} bytes.");
         }

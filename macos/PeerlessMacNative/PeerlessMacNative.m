@@ -123,6 +123,10 @@ MacExport void *adame_peerless_mac_listen(const char *path, const char *json, vo
     int32_t includeMetadata, char *error, size_t capacity) {
     @autoreleasepool {
         MacListener *listener = malloc(sizeof *listener);
+        if (!listener) {
+            WriteError(error, capacity, @"Out of memory.");
+            return NULL;
+        }
         *listener = (MacListener){context, onFrame, onError, release};
         void *created = NULL;
         @try {
