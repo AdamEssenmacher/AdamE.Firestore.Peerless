@@ -28,7 +28,8 @@ public sealed unsafe class PeerlessFirestore
     /// first.</summary>
     /// <param name="hostLibrary">The absolute path of the dynamic library or executable that links the
     /// PeerlessMacNative Swift package product.</param>
-    /// <exception cref="ArgumentException">The path is empty or contains a NUL character.</exception>
+    /// <exception cref="ArgumentException">The path is empty, or contains a NUL character or an unpaired
+    /// surrogate.</exception>
     /// <exception cref="DllNotFoundException">The image could not be loaded.</exception>
     /// <exception cref="EntryPointNotFoundException">The image doesn't contain the native adapter.</exception>
     /// <exception cref="InvalidOperationException">The image was built from the Swift package of an incompatible
@@ -68,7 +69,8 @@ public sealed unsafe class PeerlessFirestore
     /// <summary>Configure the default Firebase app's Firestore emulator before starting listeners or writes.</summary>
     /// <param name="host">The emulator's host name or address, without a port.</param>
     /// <param name="port">The emulator's port.</param>
-    /// <exception cref="ArgumentException">The host is empty or contains a NUL character.</exception>
+    /// <exception cref="ArgumentException">The host is empty, or contains a NUL character or an unpaired
+    /// surrogate.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The port is outside 1 to 65535.</exception>
     /// <exception cref="InvalidOperationException">Firestore refused the change, for example because it has already
     /// started.</exception>
@@ -101,7 +103,8 @@ public sealed unsafe class PeerlessFirestore
     /// <param name="includeMetadataChanges">Also deliver snapshots in which only the metadata changed.</param>
     /// <returns>The listener. Dispose it to stop: once <see cref="IDisposable.Dispose"/> returns, no callback is
     /// running or will start, unless it was called from inside a callback, which is then the last one.</returns>
-    /// <exception cref="ArgumentException">The path is empty or contains a NUL character.</exception>
+    /// <exception cref="ArgumentException">The path is empty, or contains a NUL character or an unpaired
+    /// surrogate.</exception>
     /// <exception cref="InvalidOperationException">Firestore refused to listen, for example because the path names a
     /// collection.</exception>
     public IDisposable ListenToDocument(string documentPath, Action<FirestoreDocumentSnapshot> onSnapshot,
@@ -121,8 +124,8 @@ public sealed unsafe class PeerlessFirestore
     /// <see cref="ListenToDocument"/>.</param>
     /// <param name="includeMetadataChanges">Also deliver snapshots in which only the metadata changed.</param>
     /// <returns>The listener. Dispose it to stop, as for <see cref="ListenToDocument"/>.</returns>
-    /// <exception cref="ArgumentException">The path is empty or contains a NUL character, or the query is
-    /// invalid.</exception>
+    /// <exception cref="ArgumentException">The path is empty or contains a NUL character, the path, a field name or
+    /// a string value contains an unpaired surrogate, or the query is invalid.</exception>
     /// <exception cref="NotSupportedException">A filter value is of a kind that can't be sent.</exception>
     /// <exception cref="InvalidOperationException">Firestore refused to listen, for example because the path names a
     /// document.</exception>
@@ -140,8 +143,9 @@ public sealed unsafe class PeerlessFirestore
     /// <param name="onCompleted">Receives <see langword="null"/> once the server accepts the batch, or a
     /// <see cref="FirestoreListenException"/> when it is rejected. While the app is offline the batch stays queued and
     /// this isn't called, but local listeners already see the writes.</param>
-    /// <exception cref="ArgumentException">The batch is empty, a document path contains a NUL character, a field is
-    /// supplied more than once, or a delete has fields.</exception>
+    /// <exception cref="ArgumentException">The batch is empty, a document path contains a NUL character, a document
+    /// path, field name or string value contains an unpaired surrogate, a field is supplied more than once, or a delete
+    /// has fields.</exception>
     /// <exception cref="NotSupportedException">A field value is of a kind that can't be sent.</exception>
     /// <exception cref="InvalidOperationException">Firestore refused the batch, for example because of an invalid
     /// document path. Nothing was queued.</exception>

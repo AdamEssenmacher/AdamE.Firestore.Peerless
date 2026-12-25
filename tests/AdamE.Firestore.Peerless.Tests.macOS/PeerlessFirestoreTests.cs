@@ -119,6 +119,58 @@ public sealed class PeerlessFirestoreTests
             Assert.Equal(parameter, Assert.Throws<ArgumentException>(call).ParamName);
     }
 
+    // Encoded as UTF-8, half of a surrogate pair becomes U+FFFD, which names another document or collection.
+    [Fact]
+    public void Rejects_an_unpaired_surrogate_before_calling_native_code()
+    {
+        AssertRejected("path", () => Host.Client.ListenToDocument("rooms/a\uD800", static _ => { }, static _ => { }));
+        AssertRejected("path", () => Host.Client.ListenToQuery("rooms\uDC00", new FirestoreQuery([]), static _ => { },
+            static _ => { }));
+        AssertRejected("writes", () => Host.Client.Commit([Write("rooms/a\uD800", "open")], static _ => { }));
+
+        static void AssertRejected(string parameter, Action call) =>
+            Assert.Equal(parameter, Assert.Throws<ArgumentException>(call).ParamName);
+    }
+
+    // The case from the report: deleting "rooms/a" + U+D800 used to delete the document "rooms/a" + U+FFFD.
+    [Fact]
+    public async Task A_delete_with_an_unpaired_surrogate_leaves_the_replacement_character_document()
+    {
+        const string path = "rooms/a\uFFFD\uD83D\uDE00";
+        Host.Client.Commit([Write(path, "open")], static _ => { });
+        Assert.Throws<ArgumentException>(() => Host.Client.Commit(
+            [new FirestoreWrite("rooms/a\uD800\uD83D\uDE00", FirestoreWriteKind.Delete)], static _ => { }));
+
+        var document = Pending<FirestoreDocumentSnapshot>();
+        using var listener = Host.Client.ListenToDocument(path, snapshot => document.TrySetResult(snapshot),
+            error => document.TrySetException(error));
+        var room = (await document.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken)).Document;
+        Assert.True(room.Exists);
+        Assert.Equal(path, room.Path);
+    }
+
+    // French writes 1,75. The adapter must still read the "1.75" that .NET sends, as a write and as a filter.
+    [Fact]
+    public async Task Sends_a_fraction_under_a_decimal_comma_locale()
+    {
+        Assert.True(Host.SetNumericLocale("fr_FR.UTF-8"), "This Mac has no fr_FR.UTF-8 locale.");
+        try
+        {
+            var price = KeyValuePair.Create("price", FirestoreValue.FromDouble(1.75));
+            Host.Client.Commit([new FirestoreWrite("prices/tea", FirestoreWriteKind.Set, [price])], static _ => { });
+
+            var query = Pending<FirestoreQuerySnapshot>();
+            using var listener = Host.Client.ListenToQuery("prices", new FirestoreQuery([price]),
+                snapshot => query.TrySetResult(snapshot), error => query.TrySetException(error));
+            var prices = await query.Task.WaitAsync(Timeout, TestContext.Current.CancellationToken);
+            Assert.Equal(1.75, Assert.Single(prices.Documents).Fields["price"].AsDouble());
+        }
+        finally
+        {
+            Host.SetNumericLocale("C");
+        }
+    }
+
     [Fact]
     public void Names_the_fix_for_a_host_image_built_from_another_version()
     {
