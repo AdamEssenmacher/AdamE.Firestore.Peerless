@@ -28,17 +28,18 @@ namespace AdamE.Firestore.Peerless;
 internal sealed class ListenerGate
 {
     private readonly object sync = new();
-    private readonly Action<Exception> onError;
     private readonly Action release;
     private readonly Action<Exception>? onDropped;
 
+    // Both are cleared once nothing can call them again: an app may keep its handle long after disposing it, and that
+    // must not keep what they captured alive.
+    private Action<Exception>? onError;
     private Action? removeRegistration;
     private Exception? pendingError;
     private bool attached;
     private bool closed;
     private bool inCallback;
     private bool released;
-    private int removed;
 
     /// <param name="onError">The app's error callback.</param>
     /// <param name="release">Frees the listener's resources; called exactly once.</param>
@@ -119,7 +120,7 @@ internal sealed class ListenerGate
         }
 
         RemoveOnce();
-        onError(error);
+        onError!(error); // still set: only leaving the outermost callback of a closed listener clears it
     }
 
     /// <summary>
@@ -138,7 +139,7 @@ internal sealed class ListenerGate
             remove = attached;
             closed = true;
             if (!inCallback)
-                ReleaseOnce();
+                Finish();
         }
 
         if (remove)
@@ -153,7 +154,7 @@ internal sealed class ListenerGate
         Exception? error = pendingError;
         pendingError = null;
         if (error is not null)
-            onError(error);
+            onError!(error); // still set: Finish keeps it while an error is held
     }
 
     private bool RunCore<TState>(TState state, Action<TState> callback, bool evenIfClosed)
@@ -175,7 +176,7 @@ internal sealed class ListenerGate
                 {
                     inCallback = false;
                     if (closed)
-                        ReleaseOnce();
+                        Finish();
                 }
             }
 
@@ -183,8 +184,12 @@ internal sealed class ListenerGate
         }
     }
 
-    private void ReleaseOnce()
+    // Under the lock, with the listener closed and no callback running. It runs again when a held error is delivered or
+    // dropped: until then that error still needs onError. Nothing else can, since Run turns every later callback away.
+    private void Finish()
     {
+        if (pendingError is null)
+            onError = null;
         if (released)
             return;
         released = true;
@@ -195,8 +200,11 @@ internal sealed class ListenerGate
     {
         Action? remove;
         lock (sync)
+        {
             remove = removeRegistration;
-        if (remove is not null && Interlocked.Exchange(ref removed, 1) == 0)
-            remove();
+            removeRegistration = null; // taken, so whoever comes next finds nothing to call
+        }
+
+        remove?.Invoke();
     }
 }

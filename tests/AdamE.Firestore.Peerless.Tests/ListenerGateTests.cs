@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Xunit;
 
 namespace AdamE.Firestore.Peerless.Tests;
@@ -389,6 +390,181 @@ public sealed class ListenerGateTests
         Assert.True(lockFree);
     }
 
+    // The remover may wait on a lock of the native SDK's whose holder is waiting for the gate, so Stop leaves the gate
+    // first. (From inside a callback the gate is necessarily held.)
+    [Fact]
+    public void Stop_outside_a_callback_removes_the_registration_outside_the_gates_lock()
+    {
+        bool lockFree = false;
+        var gate = new ListenerGate(static _ => Assert.Fail("delivered"), static () => { });
+        gate.Attach(
+            () => lockFree = Task.Run(() => gate.IsClosed).Wait(Wait, TestContext.Current.CancellationToken),
+            static _ => Assert.Fail("posted"));
+
+        gate.Stop();
+
+        Assert.True(lockFree);
+    }
+
+    [Theory]
+    [MemberData(nameof(Overloads))]
+    public void The_registration_is_removed_before_the_failure_is_reported(RunOverload overload)
+    {
+        int removedWhenReported = -1;
+        Harness? harness = null;
+        harness = new Harness(overload, onError: (_, _) => removedWhenReported = harness!.Removed);
+        harness.Gate.Attach(harness.Remove, harness.Posted.Add);
+
+        harness.Run(() => harness.Gate.Fail(new InvalidOperationException("boom")));
+
+        Assert.Equal(1, removedWhenReported);
+    }
+
+    [Theory]
+    [MemberData(nameof(Overloads))]
+    public void Only_the_first_failure_in_one_callback_is_reported(RunOverload overload)
+    {
+        var harness = new Harness(overload);
+        harness.Gate.Attach(harness.Remove, harness.Posted.Add);
+        var first = new InvalidOperationException("first");
+
+        harness.Run(() =>
+        {
+            harness.Gate.Fail(first);
+            harness.Gate.Fail(new InvalidOperationException("second"));
+        });
+
+        Assert.Same(first, Assert.Single(harness.Errors));
+        Assert.Equal(1, harness.Removed);
+        Assert.Equal(1, harness.Released);
+    }
+
+    [Theory]
+    [MemberData(nameof(Overloads))]
+    public void Stopping_inside_a_nested_callback_releases_only_after_the_outer_one(RunOverload overload)
+    {
+        var harness = new Harness(overload);
+        harness.Gate.Attach(harness.Remove, harness.Posted.Add);
+        int releasedAfterInner = -1;
+
+        harness.Run(() =>
+        {
+            Assert.True(harness.Run(harness.Gate.Stop));
+            releasedAfterInner = harness.Released;
+        });
+
+        Assert.Equal(0, releasedAfterInner);
+        Assert.Equal(1, harness.Released);
+        Assert.Equal(1, harness.Removed);
+    }
+
+    [Theory]
+    [MemberData(nameof(Overloads))]
+    public void A_throwing_callback_leaves_the_listener_open_and_stop_still_releases(RunOverload overload)
+    {
+        var harness = new Harness(overload);
+        harness.Gate.Attach(harness.Remove, harness.Posted.Add);
+
+        Assert.Throws<InvalidOperationException>(() => harness.Run(() => throw new InvalidOperationException("app")));
+        Assert.Equal(0, harness.Released);
+        harness.Gate.Stop();
+
+        Assert.Equal(1, harness.Released);
+        Assert.Equal(1, harness.Removed);
+    }
+
+    [Fact]
+    public async Task Stopping_from_another_thread_waits_for_the_delivery_of_an_early_failure()
+    {
+        CancellationToken cancel = TestContext.Current.CancellationToken;
+        using var started = new ManualResetEventSlim();
+        using var proceed = new ManualResetEventSlim();
+        var harness = new Harness(RunOverload.Action, onError: (_, _) =>
+        {
+            started.Set();
+            proceed.Wait(Wait, cancel);
+        });
+        harness.Run(() => harness.Gate.Fail(new InvalidOperationException("early")));
+        harness.Gate.Attach(harness.Remove, harness.Posted.Add);
+
+        Task delivery = Task.Run(harness.RunPosted, cancel);
+        Assert.True(started.Wait(Wait, cancel));
+        Task stop = Task.Run(harness.Gate.Stop, cancel);
+        Task first = await Task.WhenAny(stop, Task.Delay(200, cancel));
+        Assert.NotSame(stop, first); // Stop must still be waiting for the running callback
+
+        proceed.Set();
+        await stop.WaitAsync(Wait, cancel);
+        await delivery.WaitAsync(Wait, cancel);
+        Assert.Single(harness.Errors);
+        Assert.Empty(harness.Dropped);
+    }
+
+    /// <summary>The ways a listener ends, for the tests of what its gate still keeps alive afterwards.</summary>
+    public enum Ending
+    {
+        Stop,
+        StopBeforeAttach,
+        StopInsideCallback,
+        Failure,
+        StopInsideErrorCallback,
+        EarlyFailureDelivered,
+        EarlyFailureDropped,
+    }
+
+    public static TheoryData<Ending> Endings => [.. Enum.GetValues<Ending>()];
+
+    // An app can keep its handle, and so the gate, long after the listener ended. What the callbacks captured (often a
+    // whole page) must not stay with it.
+    [Theory]
+    [MemberData(nameof(Endings))]
+    public void An_ended_listener_keeps_none_of_its_callbacks_alive_while_the_gate_is_held(Ending ending)
+    {
+        CallbackTargets targets = NewTargets(stopInOnError: ending == Ending.StopInsideErrorCallback);
+
+        End(targets, ending);
+
+        Collect();
+        Assert.False(targets.OnErrorIsAlive, "onError's target is still reachable");
+        Assert.False(targets.RemoverIsAlive, "the remover's target is still reachable");
+        bool reported = ending is Ending.Failure or Ending.StopInsideErrorCallback or Ending.EarlyFailureDelivered;
+        Assert.Equal(reported ? 1 : 0, targets.Calls.Errors);
+        Assert.Equal(1, targets.Calls.Removes);
+        GC.KeepAlive(targets);
+    }
+
+    // The other side: neither is let go while the listener can still call it.
+    [Fact]
+    public void An_open_listener_keeps_its_callbacks_alive()
+    {
+        CallbackTargets targets = NewTargets(stopInOnError: false);
+        AttachTargets(targets);
+        Assert.True(targets.Gate.Run(static () => { }));
+
+        Collect();
+        Assert.True(targets.OnErrorIsAlive);
+        Assert.True(targets.RemoverIsAlive);
+        GC.KeepAlive(targets);
+    }
+
+    [Fact]
+    public void A_held_early_failure_keeps_its_error_callback_alive_until_delivered()
+    {
+        CallbackTargets targets = NewTargets(stopInOnError: false);
+        FailTargets(targets);
+        AttachTargets(targets);
+
+        Collect();
+        Assert.True(targets.OnErrorIsAlive);
+        Assert.False(targets.RemoverIsAlive); // Attach has already called it
+        RunPosted(targets);
+
+        Collect();
+        Assert.False(targets.OnErrorIsAlive);
+        Assert.Equal(1, targets.Calls.Errors);
+        GC.KeepAlive(targets);
+    }
+
     [Fact]
     public void Fail_outside_a_callback_is_a_programming_error()
     {
@@ -439,6 +615,73 @@ public sealed class ListenerGateTests
         Assert.Equal(4L * Calls * ((long)Calls - 1) / 2, sink.Total); // every call ran, both ways, warm-up included
     }
 
+    // Not inlined, like every helper below that touches a target, so that no local or temporary of the test itself
+    // keeps one alive (a debug build keeps those until the method returns).
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static CallbackTargets NewTargets(bool stopInOnError)
+    {
+        var calls = new CallCounts();
+        var onError = new CallbackTarget(calls);
+        var gate = new ListenerGate(onError.OnError, static () => { });
+        if (stopInOnError)
+            onError.StopOnError = gate;
+        return new CallbackTargets(gate, calls, new WeakReference(onError));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void AttachTargets(CallbackTargets targets)
+    {
+        var remover = new CallbackTarget(targets.Calls);
+        targets.Remover = new WeakReference(remover);
+        targets.Gate.Attach(remover.Remove, targets.Posted.Add);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void FailTargets(CallbackTargets targets) =>
+        Assert.True(targets.Gate.Run(targets.Gate, static gate => gate.Fail(new InvalidOperationException("failed"))));
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void RunPosted(CallbackTargets targets)
+    {
+        Assert.Single(targets.Posted)();
+        targets.Posted.Clear();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void End(CallbackTargets targets, Ending ending)
+    {
+        bool early = ending is Ending.EarlyFailureDelivered or Ending.EarlyFailureDropped;
+        if (early)
+            FailTargets(targets);
+        if (ending == Ending.StopBeforeAttach)
+            targets.Gate.Stop();
+        AttachTargets(targets);
+
+        switch (ending)
+        {
+            case Ending.Stop or Ending.EarlyFailureDropped:
+                targets.Gate.Stop();
+                break;
+            case Ending.StopInsideCallback:
+                Assert.True(targets.Gate.Run(targets.Gate, static gate => gate.Stop()));
+                break;
+            case Ending.Failure or Ending.StopInsideErrorCallback:
+                FailTargets(targets);
+                break;
+            case Ending.EarlyFailureDelivered:
+                RunPosted(targets);
+                break;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Collect()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+    }
+
     // The platforms' pattern: Attach, and on any exception Stop (which must remove exactly once) and rethrow.
     private static void AttachLikeThePlatforms(ListenerGate gate, Action remove, Action<Action> postToCallbackThread)
     {
@@ -460,6 +703,44 @@ public sealed class ListenerGateTests
         long before = GC.GetAllocatedBytesForCurrentThread();
         run();
         return GC.GetAllocatedBytesForCurrentThread() - before;
+    }
+
+    private sealed class CallCounts
+    {
+        public int Errors { get; set; }
+
+        public int Removes { get; set; }
+    }
+
+    // Stands in for what an app's callback captures. The delegates are method groups on it, so nothing else (such as a
+    // closure shared with another lambda) holds it.
+    private sealed class CallbackTarget(CallCounts calls)
+    {
+        public ListenerGate? StopOnError { get; set; }
+
+        public void OnError(Exception error)
+        {
+            calls.Errors++;
+            StopOnError?.Stop();
+        }
+
+        public void Remove() => calls.Removes++;
+    }
+
+    // Everything a test keeps: the gate, but the callbacks' targets only weakly.
+    private sealed class CallbackTargets(ListenerGate gate, CallCounts calls, WeakReference onError)
+    {
+        public ListenerGate Gate { get; } = gate;
+
+        public CallCounts Calls { get; } = calls;
+
+        public List<Action> Posted { get; } = [];
+
+        public WeakReference? Remover { get; set; }
+
+        public bool OnErrorIsAlive => onError.IsAlive;
+
+        public bool RemoverIsAlive => Remover!.IsAlive;
     }
 
     private sealed class Counter
