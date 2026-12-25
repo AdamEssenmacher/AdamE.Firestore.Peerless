@@ -76,23 +76,27 @@ cd "$root"
 for project in "${pending[@]}"; do
   dotnet pack "src/$project/$project.csproj" -c Release -p:Version="$version" -o "$out"
 done
+# NuGet names a file by the normalized version, which for one drops build metadata (+test1), so the names of what was
+# packed are read from the files and not made from $version.
+packed="/$(cd "$out" && printf '%s/' *.nupkg)"
 mv "$out"/*.nupkg "$feed"/
 echo "pack-local: packed $version into $feed"
 
-# Older scripts named local builds 0.1.0-preview.g<commit>, which sorts above every version packed here and above
+# Older scripts named local builds 0.1.0-preview.g<commit>, which sorts above every 0.1.0-local.* build and above
 # every public preview, so '--prerelease' would keep installing them. Said last, where the pack output can't bury it.
-# Only that exact shape of name counts (the scripts used 8 and 12 hex digits), and never the version just packed:
-# an explicit version such as 0.1.0-preview.green is the caller's own choice.
+# Only that exact shape of name counts (the scripts used 8 and 12 hex digits), and never a package just packed:
+# an explicit version such as 0.1.0-preview.green is the caller's own choice. The warning doesn't compare them with
+# the version just packed, which an explicit version such as 1.0.0 can outrank.
 old_name='^AdamE\.Firestore\.Peerless(\.Android|\.iOS|\.macOS)?\.0\.1\.0-preview\.g[0-9a-f]{7,40}\.nupkg$'
 stale=()
 for package in "$feed"/AdamE.Firestore.Peerless*-preview.g*.nupkg; do
   name="$(basename "$package")"
-  [[ -e "$package" && "$name" =~ $old_name && "$name" != *".$version.nupkg" ]] && stale+=("$package")
+  [[ -e "$package" && "$name" =~ $old_name && "$packed" != *"/$name/"* ]] && stale+=("$package")
 done
 if [[ ${#stale[@]} -gt 0 ]]; then
   {
-    echo "pack-local: warning: $feed holds packages from an older naming that '--prerelease' picks over $version"
-    echo "pack-local: and over every public preview. Delete them:"
+    echo "pack-local: warning: $feed holds packages from an older naming that '--prerelease' picks over every"
+    echo "pack-local: 0.1.0-local.* build and every public 0.1.0-preview.N. Delete them:"
     printf '  %s\n' "${stale[@]}"
   } >&2
 fi

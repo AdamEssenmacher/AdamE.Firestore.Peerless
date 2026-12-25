@@ -16,13 +16,17 @@ def local_version(root=ROOT):
 
     Two commits made in the same second tie on the time and are ordered by their hashes, which is arbitrary: the
     older build can sort higher. Then only a pinned version picks the newer one.
+
+    A tree with uncommitted changes (untracked files count, as they do for scripts/pack-local.sh) gets ".dirty" on
+    the end, so a build of it never shares a name with a build of the commit itself. It sorts just above that build.
     """
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=root, text=True,
                                        env=dict(os.environ, TZ="UTC")).strip()
     # With log.showSignature set, git writes the verifier's output for a signed commit before the formatted line.
     stamp = git("log", "-1", "--no-show-signature", "--format=%cd", "--date=format-local:%Y%m%d%H%M%S", "HEAD")
-    return f"0.1.0-local.{stamp}.g{git('rev-parse', '--short=8', 'HEAD')}"
+    dirty = ".dirty" if git("status", "--porcelain") else ""
+    return f"0.1.0-local.{stamp}.g{git('rev-parse', '--short=8', 'HEAD')}{dirty}"
 
 
 if __name__ == "__main__":
