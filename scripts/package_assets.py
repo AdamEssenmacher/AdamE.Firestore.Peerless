@@ -72,8 +72,10 @@ def check_ios(root, payload, assembly, scratch):
 def check_macos(root, archive):
     # The app compiles these sources into its own host image, so they must match the managed assembly.
     folders = ("ios/PeerlessShim/src", "ios/PeerlessShim/include", "macos/PeerlessMacNative")
+    # The package leaves out dotfiles such as a stray .DS_Store, and anything in a dot folder.
     sources = [root / "Package.swift", *(path for folder in folders for path in (root / folder).rglob("*")
-                                         if path.is_file())]
+                                         if path.is_file()
+                                         and not any(part.startswith(".") for part in path.relative_to(root).parts))]
     expected = {f"swift/PeerlessMacNative/{path.relative_to(root).as_posix()}": path.read_bytes() for path in sources}
     packaged = {name: archive.read(name) for name in archive.namelist() if name.startswith("swift/")}
     require(packaged == expected, "packaged Swift package differs from its sources")
