@@ -79,7 +79,9 @@ that the account may publish. Publication still requires the independent #93 app
 2. **Secure.** Confirm hosted CI. Inspect effective protection for main and version tags, including
    exceptions and force updates. A protected-branch flag alone cannot prove the rules are sufficient.
    Verify the environment and [trusted publishing policy](mobile-preview.md#configure-once-before-staging)
-   for the correct account, repository, workflow and environment. Run offline checks with
+   for the correct account, repository, workflow and environment. Enable GitHub's
+   [private vulnerability reporting](https://docs.github.com/en/code-security/security-advisories/working-with-repository-security-advisories/configuring-private-vulnerability-reporting-for-a-repository)
+   so consumers have a private way to report a security problem. Run offline checks with
    `python3 -B scripts/test-preview.py`, `scripts/test-preview-source.sh` and
    `python3 -B scripts/test-release-preflight.py`. Resolve every preflight blocker.
 3. **Stage.** Wait for successful push CI on the exact reviewed main commit. Follow the
@@ -101,7 +103,8 @@ that the account may publish. Publication still requires the independent #93 app
 Record the first bad and last good versions, platform and OS, .NET and Firebase versions, configuration,
 listener type, cache and metadata options, workload size and rate, reproduction seed or steps, expected
 and observed results, frequency, sanitized stack or timing summary and whether rollback restored behavior.
-Report suspected vulnerabilities privately to the maintainer. Keep raw logs in restricted storage.
+Report suspected vulnerabilities with **Report a vulnerability** on the repository's Security tab, never in
+a public issue. Keep raw logs in restricted storage.
 
 Stop rollout and alert affected consumers. Switch affected listeners to the ordinary binding or pin the
 previous good package set and rebuild the app. Dispose registrations before switching, invalidate stale
