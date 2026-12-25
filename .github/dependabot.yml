@@ -1,0 +1,18 @@
+# The workflows pin every action to a commit, so nothing moves a pin unless someone proposes it. Dependabot does,
+# and rewrites the version comment beside the commit.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      # setup-java v6 renames arm64 to aarch64 before it looks in the runner's tool cache. The macOS image keeps its
+      # JDK under arm64, so v6 never finds it and asks Adoptium's API for a download on every run: slower, and red
+      # whenever that API is down. v5 finds it, as it does on Linux. Drop this once a v6 release looks under arm64.
+      - dependency-name: actions/setup-java
+        update-types: ["version-update:semver-major"]
