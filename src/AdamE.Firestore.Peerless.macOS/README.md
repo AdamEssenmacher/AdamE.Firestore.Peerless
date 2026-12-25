@@ -108,12 +108,15 @@ Intel. Without it, a Release build covers both kinds and stops with a `lipo` err
 
 ## 5. Listen and write
 
-Configure Firebase once, before you create `PeerlessFirestore`. Give it the full path of the host image.
+Configure Firebase once, before you create `PeerlessFirestore`. Give it the full path of the host image, which the
+build puts in the app bundle's `Contents/MonoBundle` folder. Don't build the path from `AppContext.BaseDirectory`: in a
+NativeAOT app that is a different folder.
 
 ```csharp
 using System.Runtime.InteropServices;
 using AdamE.Firestore.Peerless;
 using AdamE.Firestore.Peerless.macOS;
+using Foundation;
 
 static class Rooms
 {
@@ -123,7 +126,8 @@ static class Rooms
     public static PeerlessFirestore Open()
     {
         firestore_host_configure();
-        return new PeerlessFirestore(Path.Combine(AppContext.BaseDirectory, "libFirestoreHost.dylib"));
+        return new PeerlessFirestore(
+            Path.Combine(NSBundle.MainBundle.BundlePath, "Contents/MonoBundle/libFirestoreHost.dylib"));
     }
 
     public static IDisposable Watch(PeerlessFirestore firestore) => firestore.ListenToDocument("rooms/lobby",
@@ -153,7 +157,8 @@ Things to know:
 
 ## When something fails
 
-- **`DllNotFoundException`**: the host image is not at the path you passed. Check step 4.
+- **`DllNotFoundException`**: the host image is not at the path you passed. Check that it is in the app bundle's
+  `Contents/MonoBundle` folder (step 4) and that your path points there (step 5).
 - **`EntryPointNotFoundException`**: the library doesn't contain the adapter. Check the call to
   `adame_peerless_mac_abi_version()` in step 2.
 - **`InvalidOperationException` that names an adapter version**: the host image is from another version of this
