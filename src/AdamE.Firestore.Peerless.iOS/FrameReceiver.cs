@@ -49,8 +49,8 @@ internal interface IFrameObserver
 /// <para>
 /// The gate's "remove the registration" is <c>adame_peerless_listener_remove</c>. <see cref="ListenerGate.Stop"/> calls
 /// it after leaving the gate's lock, so it never holds the gate while waiting for the shim's. From inside a callback
-/// (<see cref="ListenerGate.Fail"/>), the shim sees its own thread and doesn't wait. The gate has nothing of its own to
-/// release: the handle is the shim's to free.
+/// (<see cref="ListenerGate.Fail"/>), the shim sees its own thread and doesn't wait. What the gate
+/// releases is only the app's snapshot callback and the observer: the handle is the shim's to free.
 /// </para>
 /// </remarks>
 internal sealed unsafe class FrameReceiver : IDisposable
@@ -59,8 +59,10 @@ internal sealed unsafe class FrameReceiver : IDisposable
 
     private readonly ListenerGate gate;
     private readonly FrameDecoder decode;
-    private readonly Action<FirestoreSnapshot> onSnapshot;
-    private readonly IFrameObserver? observer;
+
+    // Used only inside the gate, which clears them through ReleaseCallbacks once the listener has stopped.
+    private Action<FirestoreSnapshot>? onSnapshot;
+    private IFrameObserver? observer;
 
     // Internal, not private, only so the iOS test host can build a receiver no shim listener holds and drive its
     // native entry points and Attach directly.
@@ -73,7 +75,7 @@ internal sealed unsafe class FrameReceiver : IDisposable
         this.decode = decode;
         this.onSnapshot = onSnapshot;
         this.observer = observer;
-        gate = new ListenerGate(onError, release: static () => { });
+        gate = new ListenerGate(onError, ReleaseCallbacks);
     }
 
     // callbackQueue returns the queue Firestore delivers target's callbacks on. It is called only when an early error
@@ -287,9 +289,16 @@ internal sealed unsafe class FrameReceiver : IDisposable
             return;
         }
 
-        onSnapshot(snapshot);
+        onSnapshot!(snapshot);
         if (arrived)
             observer!.Completed();
+    }
+
+    // The app may keep its handle long after disposing it; that must not keep what the callbacks captured alive.
+    private void ReleaseCallbacks()
+    {
+        onSnapshot = null;
+        observer = null;
     }
 
     // Its own method, not a lambda inside Start: there it would share a closure with the remove lambda, which the gate

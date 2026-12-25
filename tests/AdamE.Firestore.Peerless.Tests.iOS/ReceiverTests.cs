@@ -24,6 +24,9 @@ internal static class ReceiverTests
         new("an NSError keeps its domain and code", NSErrorKeepsDomainAndCode),
         new("an error with another native object is still delivered", OtherNativeObjectStillDelivers),
         new("dispose is idempotent and stops later callbacks", DisposeIsIdempotentAndFinal),
+        new("a disposed receiver lets go of its callbacks", DisposedReceiverLetsCallbacksGo),
+        new("a failed receiver lets go of its callbacks", FailedReceiverLetsCallbacksGo),
+        new("a receiver disposed inside onSnapshot lets go of its callbacks", SelfDisposedReceiverLetsCallbacksGo),
     ];
 
     private const int PermissionDenied = (int)FirestoreErrorCode.PermissionDenied;
@@ -215,6 +218,76 @@ internal static class ReceiverTests
         return Task.CompletedTask;
     }
 
+    // The app can keep its handle, and so the receiver, long after the listener ended. What onSnapshot and onError
+    // captured must not stay with it.
+    private static Task DisposedReceiverLetsCallbacksGo() => EndedReceiverLetsCallbacksGo(
+        disposeInSnapshot: false, static harness => harness.Receiver.Dispose());
+
+    private static Task FailedReceiverLetsCallbacksGo() => EndedReceiverLetsCallbacksGo(
+        disposeInSnapshot: false, static harness => RaiseError(harness.Context, PermissionDenied, "denied"));
+
+    private static unsafe Task SelfDisposedReceiverLetsCallbacksGo() => EndedReceiverLetsCallbacksGo(
+        disposeInSnapshot: true,
+        static harness =>
+        {
+            byte[] frame = Fixture("document-scalars.bin");
+            var timing = new FrameTiming { StartNanos = 11 };
+            fixed (byte* data = frame)
+                FrameReceiver.OnFrameEntry(harness.Context, data, (nuint)frame.Length, &timing);
+        });
+
+    private static Task EndedReceiverLetsCallbacksGo(bool disposeInSnapshot, Action<Harness> end)
+    {
+        (Harness harness, WeakReference target) = OnEndedThread(() =>
+        {
+            // One target behind both callbacks and the observer, so it goes only once all three are let go.
+            var target = new CallbackTarget();
+            var harness = new Harness(target.OnError, target.OnSnapshot, target);
+            if (disposeInSnapshot)
+                target.DisposeInSnapshot = harness.Receiver;
+            harness.Receiver.Attach(static () => { }, static () => DispatchQueue.MainQueue);
+            end(harness);
+            return (harness, new WeakReference(target));
+        });
+
+        using (harness)
+            CheckCollected(target);
+        return Task.CompletedTask;
+    }
+
+    // On a thread of its own, which has ended by the time of the collection, so nothing left on a stack keeps the
+    // target alive.
+    private static T OnEndedThread<T>(Func<T> run)
+    {
+        T result = default!;
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                result = run();
+            }
+            catch (Exception exception)
+            {
+                failure = exception;
+            }
+        });
+        thread.Start();
+        thread.Join();
+        return failure is null ? result : throw new TestFailure(failure.ToString());
+    }
+
+    private static void CheckCollected(WeakReference target)
+    {
+        for (int attempt = 0; attempt < 5 && target.IsAlive; attempt++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        Check.That(!target.IsAlive, "the stopped receiver still keeps what its callbacks captured alive");
+    }
+
     private static void CheckListenError(Exception error, int code, string message) =>
         Check.That(
             error is FirestoreListenException listen && (int)listen.Code == code && listen.Message == message,
@@ -276,6 +349,26 @@ internal static class ReceiverTests
     {
         public static Delivery Now(Exception error, bool handleStored) =>
             new(error, DispatchQueue.CurrentQueueLabel ?? "", NSThread.IsMain, handleStored);
+    }
+
+    /// <summary>Stands in for the page an app's callbacks capture.</summary>
+    private sealed class CallbackTarget : IFrameObserver
+    {
+        public FrameReceiver? DisposeInSnapshot { get; set; }
+
+        public void OnSnapshot(FirestoreSnapshot snapshot) => DisposeInSnapshot?.Dispose();
+
+        public void OnError(Exception error)
+        {
+        }
+
+        public void Arrived(in FrameArrival arrival)
+        {
+        }
+
+        public void Completed()
+        {
+        }
     }
 
     private sealed class RecordingObserver : IFrameObserver

@@ -43,8 +43,11 @@ internal sealed class FrameReceiver : Java.Lang.Object, IFrameSink
 
     private readonly ListenerGate gate;
     private readonly FrameDecoder decode;
-    private readonly Action<FirestoreSnapshot> onSnapshot;
-    private readonly IFrameObserver? observer;
+
+    // Used only inside the gate (but for Timed, which Listen reads before registering), which clears them through
+    // Release once the listener has stopped.
+    private Action<FirestoreSnapshot>? onSnapshot;
+    private IFrameObserver? observer;
 
     // The current direct buffer, touched only inside the gate. Its peer is kept so the Java object (and the native
     // memory) stays alive while .NET may read it.
@@ -58,7 +61,7 @@ internal sealed class FrameReceiver : Java.Lang.Object, IFrameSink
         this.decode = decode;
         this.onSnapshot = onSnapshot;
         this.observer = observer;
-        gate = new ListenerGate(onError, ReleaseBuffer, onDropped: DisposeOwnCause);
+        gate = new ListenerGate(onError, Release, onDropped: DisposeOwnCause);
     }
 
     public bool Timed => observer is not null;
@@ -158,7 +161,7 @@ internal sealed class FrameReceiver : Java.Lang.Object, IFrameSink
             return;
         }
 
-        onSnapshot(snapshot);
+        onSnapshot!(snapshot);
         observer?.Completed();
     }
 
@@ -207,8 +210,12 @@ internal sealed class FrameReceiver : Java.Lang.Object, IFrameSink
         capacity = newBuffer.Capacity();
     }
 
-    private void ReleaseBuffer()
+    // The callbacks too: the app may keep its handle long after disposing it, and that must not keep what they captured
+    // alive.
+    private void Release()
     {
+        onSnapshot = null;
+        observer = null;
         buffer?.Dispose();
         buffer = null;
         address = 0;

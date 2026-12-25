@@ -170,10 +170,20 @@ public sealed unsafe class PeerlessFirestore
 
     private delegate FirestoreSnapshot DecodeFrame(ReadOnlySpan<byte> frame);
 
-    private sealed class Receiver(DecodeFrame decode, Action<FirestoreSnapshot> onSnapshot, Action<Exception> onError)
-        : IDisposable
+    private sealed class Receiver : IDisposable
     {
-        public ListenerGate Gate { get; } = new(onError, release: static () => { });
+        private readonly DecodeFrame decode;
+        private Action<FirestoreSnapshot>? onSnapshot;
+
+        public Receiver(DecodeFrame decode, Action<FirestoreSnapshot> onSnapshot, Action<Exception> onError)
+        {
+            this.decode = decode;
+            this.onSnapshot = onSnapshot;
+            // The app may keep its handle long after disposing it; that must not keep what the callback captured alive.
+            Gate = new ListenerGate(onError, release: () => this.onSnapshot = null);
+        }
+
+        public ListenerGate Gate { get; }
 
         public void Dispose() => Gate.Stop();
 
@@ -191,7 +201,7 @@ public sealed unsafe class PeerlessFirestore
                 Gate.Fail(failure);
                 return;
             }
-            onSnapshot(snapshot);
+            onSnapshot!(snapshot);
         }
     }
 

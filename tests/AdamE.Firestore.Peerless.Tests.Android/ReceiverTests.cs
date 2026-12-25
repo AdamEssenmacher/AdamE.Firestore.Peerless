@@ -38,6 +38,9 @@ internal static class ReceiverTests
         new("timed frame reports its arrival before onSnapshot", TimedFrameReportsArrival),
         new("a frame after Stop is dropped and its Java array released", FrameAfterStopIsReleased),
         new("a frame with a bad length fails the listener and its Java array is released", BadLengthFrameIsReleased),
+        new("a stopped receiver lets go of its callbacks", StoppedReceiverLetsCallbacksGo),
+        new("a failed receiver lets go of its callbacks", FailedReceiverLetsCallbacksGo),
+        new("a receiver stopped inside onSnapshot lets go of its callbacks", SelfStoppedReceiverLetsCallbacksGo),
     ];
 
     private const int PermissionDenied = (int)FirestoreErrorCode.PermissionDenied;
@@ -410,6 +413,77 @@ internal static class ReceiverTests
         return Task.CompletedTask;
     }
 
+    // The app can keep its handle, and so the receiver, long after the listener ended. What onSnapshot and onError
+    // captured must not stay with it.
+    private static Task StoppedReceiverLetsCallbacksGo() => EndedReceiverLetsCallbacksGo(
+        stopInSnapshot: false, static receiver => receiver.Stop());
+
+    private static Task FailedReceiverLetsCallbacksGo() => EndedReceiverLetsCallbacksGo(
+        stopInSnapshot: false,
+        static receiver => receiver.OnError(
+            PermissionDenied, "denied", cause: null, causeType: null, "PERMISSION_DENIED"));
+
+    private static Task SelfStoppedReceiverLetsCallbacksGo() => EndedReceiverLetsCallbacksGo(
+        stopInSnapshot: true,
+        static receiver =>
+        {
+            byte[] frame = ReadFixture("document-scalars.bin");
+            receiver.OnTimedFrame(NewJavaFrame(frame), frame.Length, 11, 22, 33, 44);
+        });
+
+    private static Task EndedReceiverLetsCallbacksGo(bool stopInSnapshot, Action<FrameReceiver> end)
+    {
+        (FrameReceiver receiver, WeakReference target) = OnEndedThread(() =>
+        {
+            // One target behind both callbacks and the observer, so it goes only once all three are let go.
+            var target = new CallbackTarget();
+            var receiver = new FrameReceiver(
+                static bytes => SnapshotDecoder.DecodeDocument(bytes), target.OnSnapshot, target.OnError, target);
+            if (stopInSnapshot)
+                target.StopInSnapshot = receiver;
+            receiver.Attach(new FakeRegistration());
+            end(receiver);
+            return (receiver, new WeakReference(target));
+        });
+
+        CheckCollected(target);
+        GC.KeepAlive(receiver);
+        return Task.CompletedTask;
+    }
+
+    // On a thread of its own, which has ended by the time of the collection, so nothing left on a stack keeps the
+    // target alive.
+    private static T OnEndedThread<T>(Func<T> run)
+    {
+        T result = default!;
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                result = run();
+            }
+            catch (Exception exception)
+            {
+                failure = exception;
+            }
+        });
+        thread.Start();
+        thread.Join();
+        return failure is null ? result : throw new TestFailure(failure.ToString());
+    }
+
+    private static void CheckCollected(WeakReference target)
+    {
+        for (int attempt = 0; attempt < 5 && target.IsAlive; attempt++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        Check.That(!target.IsAlive, "the stopped receiver still keeps what its callbacks captured alive");
+    }
+
     private static Java.Lang.Object NewJavaFrame(byte[] frame) =>
         new(JNIEnv.NewArray(frame), JniHandleOwnership.TransferLocalRef);
 
@@ -480,6 +554,26 @@ internal static class ReceiverTests
         public int Removes => Volatile.Read(ref removes);
 
         public void Remove() => Interlocked.Increment(ref removes);
+    }
+
+    /// <summary>Stands in for the page an app's callbacks capture.</summary>
+    private sealed class CallbackTarget : IFrameObserver
+    {
+        public FrameReceiver? StopInSnapshot { get; set; }
+
+        public void OnSnapshot(FirestoreSnapshot snapshot) => StopInSnapshot?.Stop();
+
+        public void OnError(Exception error)
+        {
+        }
+
+        public void Arrived(in FrameArrival arrival)
+        {
+        }
+
+        public void Completed()
+        {
+        }
     }
 
     private sealed class RecordingObserver : IFrameObserver
