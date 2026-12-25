@@ -5,7 +5,30 @@
 # Start the Firestore emulator first, from the repo root (alternate ports; see firebase.json):
 #   firebase emulators:start --only firestore --project demo-peerless
 #
-# Usage: scripts/run-ios-benchmark.sh <simulator-udid> [peered|peered-changes|peerless] [extra launch arguments, e.g. -sizes 10,100]
+# Usage: scripts/run-ios-benchmark.sh <simulator-udid> [peered|peered-changes|peerless|peerless-changes]
+#        [extra launch arguments, e.g. -sizes 10,100]
+#   peered-changes is the ordinary binding converting only DocumentChanges.
+#   peerless-changes is Peerless with the internal, off-by-default changes-only frames: a query snapshot is sent as
+#   only its changed documents. After a snapshot whose change list was large (for documents changed in place: more
+#   than half of its result changed), the shim sends the next few in full without asking Firestore what changed,
+#   whatever they hold: one, then 2, 4, 8 and at most 16 each time it happens again. The first snapshot it does ask
+#   about whose list is not large ends that. Its run file has a "frames:" line per query size, and the run fails
+#   unless every one-document update arrived as a changes-only frame. Two things make the shim back off there by
+#   its own rule, and so fail the run: a size of 1 (its one document is the whole result, so the first update makes
+#   the shim send the second in full), and a partial snapshot before the initial one that held under half of the
+#   result (the initial snapshot is then a large list; the failure says a partial snapshot came first).
+#   Add -bulkUpdates N (peered-changes, peerless and peerless-changes only) for one more phase after the usual
+#   ones: a 1,000-document query where one commit changes 250 documents, N times over, then 750, then all 1,000.
+#   Its samples have phase "bulk" and kind "update-250", "update-750" or "update-1000", and its run file has a
+#   "bulk:" line per callback saying how the commit arrived. It settles after every quarter of a case's N commits,
+#   as the usual phases do, so compare runs with the same N (compare-ios.py refuses a mix). In peerless-changes the
+#   app follows the rule above through the three cases, on the one listener they share, and the run fails when a
+#   commit the rule sends as a changes-only frame arrives in full, or the other way round: every 250 commit is a
+#   changes-only frame, and the 750 and 1,000 commits are both kinds (with N 20: 5 and 1 changes-only frames, the
+#   rest full; the 1,000 case has fewer only because it starts where the 750 case left the back-off). The "bulk:"
+#   line of a callback that failed the run ends "; failed the check", and compare-ios.py does not read it.
+#   compare-ios.py gives each bulk case's mean cost in a section of its own. Without the argument a run does
+#   exactly what it did before.
 #   FIRESTORE_PORT  the Firestore emulator's port (default 8181, as in firebase.json); the simulator shares the host's
 #                   network, so the app reaches it at 127.0.0.1:<port>
 #   The runner supplies -host, -port, -runFiles and -mode. Use FIRESTORE_PORT to select a different local emulator port.
@@ -18,14 +41,14 @@
 # Add -traceRace YES to retain per-listener disposal diagnostics. This changes race timing.
 set -euo pipefail
 
-usage="usage: run-ios-benchmark.sh <simulator-udid> [peered|peered-changes|peerless] [launch args, e.g. -sizes 10,100]"
+usage="usage: run-ios-benchmark.sh <simulator-udid> [peered|peered-changes|peerless|peerless-changes] [launch args, e.g. -sizes 10,100]"
 udid="${1:?$usage}"
 mode="${2:-peered}"
 # Checked before anything else (build, database clear, launch): a launch argument given in the mode's place, as in
 # `run-ios-benchmark.sh <udid> -sizes 10,100`, would otherwise become the mode and the run would wait out its timeout.
 case "$mode" in
-  peered|peered-changes|peerless) ;;
-  *) echo "$usage" >&2; echo "Unknown mode '$mode': the second argument is the mode (peered, peered-changes or peerless)." >&2; exit 2 ;;
+  peered|peered-changes|peerless|peerless-changes) ;;
+  *) echo "$usage" >&2; echo "Unknown mode '$mode': the second argument is the mode (peered, peered-changes, peerless or peerless-changes)." >&2; exit 2 ;;
 esac
 shift 2 || shift $# || true
 root="$(cd "$(dirname "$0")/.." && pwd)"

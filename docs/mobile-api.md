@@ -100,7 +100,7 @@ Readers reject unknown major versions and accept later minor versions with skipp
 sections. New value tags or frame kinds require a major change.
 
 The native shims ship with their matching managed bindings. On iOS, the first
-listen checks C ABI version 3 and Firebase compatibility. Update both the
+listen checks C ABI version 4 and Firebase compatibility. Update both the
 [header](../ios/PeerlessShim/include/PeerlessShim.h) and
 [managed imports](../src/AdamE.Firestore.Peerless.iOS/Native.cs) when the C contract
 changes. A missing symbol may fail at link or load time before these checks run.

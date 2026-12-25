@@ -26,4 +26,28 @@ void *adame_peerless_testing_listen(void *context, adame_peerless_frame_callback
 /// allocated.
 void adame_peerless_testing_fail_next_writer_allocation(void);
 
+/// What a listener in changes mode knows about the frame it last delivered (all zero for any other listener), and its
+/// writer's buffer size: whether the next snapshot may build on that frame, how many documents its result had, whether
+/// its snapshot had pending writes, how many frames were delivered, and the back-off (snapshots still to be sent in
+/// full without asking what changed, and how many the last large change list asked for).
+typedef struct {
+    BOOL baseValid;
+    uint32_t baseCount;
+    BOOL basePending;
+    uint32_t sent;
+    int quiet;
+    int backoff;
+    size_t writerCapacity;
+} AdamEPeerlessTestingState;
+
+/// `listener` is what a listen function returned, not yet removed. Reads without locking when called on the thread
+/// that is inside this listener's callback (from on_frame or on_error), and under the listener's lock otherwise.
+AdamEPeerlessTestingState adame_peerless_testing_state(void *listener);
+
+/// The listener's two back-off rules, which are static in the shim: whether a change list of `changes` entries that
+/// carries `carried` documents is large for a result of `size`, and how long the back-off is after one more large
+/// list.
+BOOL adame_peerless_testing_changes_large(NSUInteger changes, NSUInteger carried, NSUInteger size);
+int adame_peerless_testing_next_backoff(int backoff);
+
 NS_ASSUME_NONNULL_END

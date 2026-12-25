@@ -230,10 +230,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - name: Offline compatibility runner tests on macOS
+      - name: Offline compatibility runner and iOS argument tests on macOS
         run: |
           python3 -B scripts/test-compatibility-runner.py
           python3 -B scripts/test-consumer-runner.py
+          scripts/test-ios-managed-args.sh
       - name: Firestore compatibility tests
         run: python3 scripts/test-compatibility.py ios "${{ steps.simulator.outputs.udid }}"
       - name: Managed receiver tests

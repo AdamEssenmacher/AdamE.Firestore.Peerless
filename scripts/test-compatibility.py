@@ -16,10 +16,10 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 JAR = "cloud-firestore-emulator-v1.22.0.jar"
 SHA256 = "9b6498b7f62714d67f48f59b3818883cd682dbcd46b9f59511de81c97bb5166c"
-# What query listeners receive in each pass. "full" is what an app gets. Android's shim can also send only what
-# changed since the last snapshot (an internal prototype), so its cases run again that way, each pass with its own
-# emulator and fixture so neither sees the other's documents.
-PASSES = {"android": ("full", "changes"), "ios": ("full",)}
+# What query listeners receive in each pass. "full" is what an app gets. Both shims can also send only what changed
+# since the last snapshot (an internal prototype), so the cases run again that way, each pass with its own emulator
+# and fixture so neither sees the other's documents.
+PASSES = {"android": ("full", "changes"), "ios": ("full", "changes")}
 
 
 # Only record cancellation in the handler. Raising there can interrupt Popen before we

@@ -1,8 +1,13 @@
+using AdamE.Firestore.Peerless.iOS;
+
 namespace AdamE.Firestore.Peerless.Tests.iOS;
 
 /// <summary>
 /// Starts the tests once the app has launched, on the thread pool, so the main queue stays free for the work they wait
-/// on, then ends the process with the result.
+/// on, then ends the process with the result. scripts/test-ios-managed.sh launches it with its choices in the
+/// environment. <c>PEERLESS_FRAMES=changes</c> makes the public query overloads ask for changes-only frames (an internal
+/// prototype), so the compatibility cases run over them; without it, or with <c>full</c>, every listener is what an app
+/// gets.
 /// </summary>
 /// <remarks>
 /// The app adopts the scene life cycle (Info.plist's scene manifest, <see cref="SceneDelegate"/>): built with the iOS 27
@@ -21,11 +26,26 @@ public sealed class AppDelegate : UIApplicationDelegate
             int failed;
             try
             {
-                failed = await TestRunner.RunAsync(
-                    Environment.GetEnvironmentVariable("PEERLESS_COMPAT") == "1"
+                string frames = Environment.GetEnvironmentVariable("PEERLESS_FRAMES") is { Length: > 0 } chosen ? chosen : "full";
+                IReadOnlyList<TestCase> tests;
+                if (frames is not ("full" or "changes"))
+                {
+                    // Run as a failing test, so the script reads the reason instead of waiting out its timeout.
+                    tests = [new("frames", () => throw new TestFailure($"Unknown PEERLESS_FRAMES '{frames}': full or changes."))];
+                }
+                else
+                {
+                    bool changes = frames == "changes";
+                    // Before any test listens: the public query overloads read it each time they register.
+                    if (changes)
+                        PeerlessListener.DefaultQueryFrames = QueryFrames.ChangesAlways;
+                    tests = Environment.GetEnvironmentVariable("PEERLESS_COMPAT") == "1"
                         ? MetadataTests.Cases(Environment.GetEnvironmentVariable("PEERLESS_FIXTURE") ?? "",
-                            Environment.GetEnvironmentVariable("PEERLESS_RESTART") == "1")
-                        : ReceiverTests.All).ConfigureAwait(false);
+                            Environment.GetEnvironmentVariable("PEERLESS_RESTART") == "1", changes)
+                        : ReceiverTests.All;
+                }
+
+                failed = await TestRunner.RunAsync(tests).ConfigureAwait(false);
             }
             catch (Exception exception)
             {

@@ -17,7 +17,7 @@ Design goals, in order:
 Golden frames that every encoder must reproduce byte for byte live in [`fixtures/wire`](../fixtures/wire).
 
 Version 1.0 is what every encoder writes by default, on every platform. Version 1.1 adds
-[changes-only frames](#version-11-changes-only-frames), an **Android-only prototype that is off by default** and
+[changes-only frames](#version-11-changes-only-frames), a **prototype on Android and iOS that is off by default** and
 has no public API. Everything up to that section describes both versions.
 
 ## Primitives
@@ -158,33 +158,63 @@ map-body = count:varint (key:string value)*count
 
 ## Version 1.1: changes-only frames
 
-**An internal prototype: Android only, off by default, with no public API.** iOS and macOS encoders never write
-anything described here, and neither does the Android encoder unless a listener is registered in changes mode
-(internal to the library). In every other case frames are exactly version 1.0.
+**An internal prototype: Android and iOS, off by default, with no public API.** The macOS library never asks for
+it (it listens through the entry point that writes version 1.0), and neither the Android nor the iOS encoder writes
+anything described here unless a listener is registered in changes mode (internal to the library). In every other
+case frames are exactly version 1.0.
 
 A query listener in changes mode doesn't resend every document when a large result changes by one. Its encoder sends
 either a full query frame (kind 1) or, when the previous frame is a usable base, a changes-only frame (kind 3) that
 carries just the added and modified documents and where every change goes. The decoder keeps the previous result
 and rebuilds the complete new one, so the app still receives a complete snapshot each time.
 
-**Which kind the encoder sends** is its own choice and no part of the format: a full frame is always valid. The
-Android encoder sends one when
+**Which kind the encoder sends** is its own choice and no part of the format: a full frame is always valid. An
+encoder sends a full frame when
 
 - the listener has no previous frame, or its last callback sent none (an error, or a snapshot that failed to encode);
+- on iOS only: the callback didn't run on the main thread, or the frame before it was sent off the main thread.
+  Callbacks run on the Firestore instance's callback queue, which is the main queue unless the app chose another.
+  On a concurrent queue Firestore's snapshots can be handled out of order, and a change list applied to the wrong
+  base gives a result that stays wrong, where a full frame would only be stale until the next one. The shim can't
+  tell a serial queue from a concurrent one, so a listener whose callbacks run off the main thread sends full
+  frames, serial queue or not (still version 1.1, each with its sequence); a queue that targets the main queue runs
+  them on the main thread and counts as the main queue. Android always delivers on the main thread;
 - the previous result was empty, or this snapshot or the previous one has pending writes;
 - the SDK can't build the snapshot's change list, the list has more than 1,024 changes, or it contradicts the
-  snapshot in a way that would make a decoder reject the frame;
-- it is backing off. Asking the SDK for the change list costs about as much per change as encoding and decoding
-  the document, so after a *large* list the encoder sends the next snapshots that could have been changes-only
-  frames in full without asking: 1 after the first large list, then 2, 4, 8 and 16 after each further one, and 16
-  from then on. The first list that isn't large ends it. A list is large when its changes plus the documents it
-  carries outnumber the new result: for documents changed in place, when more than half of the result changed.
+  snapshot in a way that would make a decoder reject the frame (on iOS also when a change's type isn't the one its
+  indexes mean, which no SDK version read so far produces);
+- it is backing off. Asking the SDK for the change list was measured (on Android) to cost about as much per change
+  as encoding and decoding the document; the iOS encoder uses the same rule. So after a *large* list the encoder
+  sends the next snapshots that could have been changes-only frames in full without asking: 1 after the first large
+  list, then 2, 4, 8 and 16 after each further one, and 16 from then on. The first list that isn't large ends it. A
+  list is large when its changes plus the documents it carries outnumber the new result: for documents changed in
+  place, when more than half of the result changed.
 
 Every other snapshot is a changes-only frame, however much of the result it carries, the snapshot whose list was
-large included. For documents changed in place, sending the changes once the list has been built was measured to
-cost about the same as sending everything, even for the whole of a 1,000-document result, so nothing is gained by
-falling back. Documents that move, are added or are removed were not measured, and applying them is work for the
-decoder that a full frame doesn't ask of it.
+large included. For documents changed in place, sending the changes once the list has been built was measured (on
+Android) to cost about the same as sending everything, even for the whole of a 1,000-document result, so nothing is
+gained by falling back. Documents that move, are added or are removed were not measured, and applying them is work
+for the decoder that a full frame doesn't ask of it.
+
+A document the SDK doesn't report as changed isn't resent, so what counts as a change is the SDK's own comparison
+of the document's data, and that comparison leaves some differences out. It matters in one case, on both platforms:
+
+- **Which listener.** One registered without metadata changes, after a local write whose only difference is one
+  the SDK doesn't compare. To the SDK the write changes the document's pending state and not its data. That
+  listener is told of neither the write nor its acknowledgement, so no snapshot with pending writes comes between
+  two frames, and the next snapshot's change list doesn't mention the document.
+- **What the result is.** .NET keeps the value it had, where the SDK's own snapshot and a full frame have the new
+  one. It stays that way until that document changes in a way the SDK reports or a full frame is sent.
+- **Who is not affected.** A listener registered with metadata changes: the write raises a snapshot with pending
+  writes, which is sent in full. And a write from elsewhere: the SDK keeps its old document then, so a full frame
+  would bring the same value.
+
+What the SDK doesn't compare differs by platform. The Android SDK the shim builds against (firebase-firestore
+26.0.2) takes two numbers as equal only when they have the same type and, for doubles, the same bits with every NaN
+counted as one, so there it is only a NaN's payload. The iOS SDK (read at 12.18.0) compares a document's numbers by
+value: an integer equals a double of the same value, `0.0` equals `-0.0`, and every NaN equals every other, in any
+field, nested map, array or geo point. So on iOS .NET can also keep a number's old integer or double type, or a
+zero's old sign. (13.0.0 compares its 32-bit integer and decimal128 values by value with other numbers as well.)
 
 What the back-off costs follows from the encoder not looking at a snapshot it sends that way:
 
@@ -297,5 +327,5 @@ previous snapshot was given.
 
 ### What is not implemented
 
-iOS and macOS encoders, a public list of changes, and a public switch. The golden frame
+Changes-only frames on macOS, a public list of changes, and a public switch to turn the mode on. The golden frame
 [`query-changes.bin`](../fixtures/wire/README.md) pins the kind 3 layout.

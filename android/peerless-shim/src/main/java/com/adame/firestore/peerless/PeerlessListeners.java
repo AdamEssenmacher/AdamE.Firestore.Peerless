@@ -273,7 +273,10 @@ public final class PeerlessListeners {
             // one metadata, with nothing pending. And the SDK's change list leaves out a document whose pending state
             // is all that changed, though the SDK has replaced it with one whose data may differ in bits it doesn't
             // compare (a NaN's payload). With nothing pending before or after, a document the list doesn't mention is
-            // the one .NET already holds.
+            // the one .NET already holds, with one exception this test doesn't close: a listener registered without
+            // metadata changes gets no snapshot for a local write that changes only such bits, or for its
+            // acknowledgement, so .NET keeps the old ones until the document changes or a full frame is sent
+            // (docs/wire-format.md).
             if (usable && baseCount > 0 && !basePending && !pending) {
                 List<DocumentChange> changes = null;
                 if (quiet > 0) {

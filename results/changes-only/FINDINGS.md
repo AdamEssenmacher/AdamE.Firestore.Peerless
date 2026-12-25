@@ -67,8 +67,10 @@ Firestore emulator was loaded (1-minute load 13–190 during the phone runs), so
 
 An internal, off-by-default [prototype](PROTOTYPE.md) has the Android shim send only the changed documents. In
 later runs on the Pixel it took 0.94 ms for a one-document change to 1,000 documents, against 47.6 ms for Peerless
-today and 2.61 ms for the changes-only listener (Android emulator: 0.09, 10.2 and 0.26 ms). It was not built for
-iOS.
+today and 2.61 ms for the changes-only listener (Android emulator: 0.09, 10.2 and 0.26 ms). It was then ported to
+iOS, where it has been run on a simulator but not on an iPhone: 0.08 ms on the simulator, against 11.7 ms for
+Peerless today and 0.96 ms for the changes-only listener. One way for it to keep an out-of-date number is known and
+not closed; it is wider on iOS than on Android (see the prototype's write-up).
 
 ## How the mode is checked
 

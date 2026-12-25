@@ -29,10 +29,25 @@ internal static unsafe class Native
     /// together with any change to a declaration or its contract (signatures, <see cref="FrameTiming"/>'s layout, the
     /// meaning of codes, pointers and returned version strings, ownership, when callbacks run).
     /// </summary>
-    public const int AbiVersion = 3;
+    public const int AbiVersion = 4;
 
     /// <summary>The shim's error code for a snapshot it could not encode.</summary>
     public const int EncodeFailed = -1;
+
+    // What a query listener sends: the values of ListenQueryFrames's frames argument, which are PeerlessShim.h's
+    // ADAME_PEERLESS_FRAMES_FULL, ADAME_PEERLESS_FRAMES_CHANGES and ADAME_PEERLESS_FRAMES_CHANGES_ALWAYS (and the
+    // Android shim's numbers).
+
+    /// <summary><c>ADAME_PEERLESS_FRAMES_FULL</c>: version 1.0 frames, as <see cref="ListenQuery"/> sends.</summary>
+    public const int FramesFull = 0;
+
+    /// <summary><c>ADAME_PEERLESS_FRAMES_CHANGES</c>: version 1.1, changes-only frames with the back-off.</summary>
+    public const int FramesChanges = 1;
+
+    /// <summary>
+    /// <c>ADAME_PEERLESS_FRAMES_CHANGES_ALWAYS</c>: version 1.1, a changes-only frame whenever one is valid (tests).
+    /// </summary>
+    public const int FramesChangesAlways = 2;
 
     [DllImport(Library, EntryPoint = "adame_peerless_listen_query")]
     public static extern nint ListenQuery(
@@ -42,6 +57,23 @@ internal static unsafe class Native
         delegate* unmanaged<nint, int, byte*, nint, void> onError,
         int timed,
         int includeMetadataChanges,
+        byte* error,
+        nuint errorCapacity,
+        nint* exception);
+
+    /// <summary>
+    /// <see cref="ListenQuery"/> with <c>frames</c> choosing what the listener sends (an internal prototype; see
+    /// docs/wire-format.md, version 1.1). An unknown value registers nothing: 0, with the reason in <c>error</c>.
+    /// </summary>
+    [DllImport(Library, EntryPoint = "adame_peerless_listen_query_frames")]
+    public static extern nint ListenQueryFrames(
+        nint query,
+        nint context,
+        delegate* unmanaged<nint, byte*, nuint, FrameTiming*, void> onFrame,
+        delegate* unmanaged<nint, int, byte*, nint, void> onError,
+        int timed,
+        int includeMetadataChanges,
+        int frames,
         byte* error,
         nuint errorCapacity,
         nint* exception);

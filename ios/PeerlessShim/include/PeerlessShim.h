@@ -1,5 +1,6 @@
 // Peerless iOS shim: listens to Firestore through the app's own FirebaseFirestore, encodes each snapshot into one
-// wire format 1.0 frame (docs/wire-format.md) on Firestore's callback queue, and hands it to .NET in one call.
+// wire format 1.0 frame (docs/wire-format.md) on Firestore's callback queue, and hands it to .NET in one call. (A query
+// listener registered in changes mode, an internal prototype, sends version 1.1 frames instead.)
 //
 // A plain C API, so .NET reaches it through [DllImport("__Internal")] and function pointers: no registrar types and no
 // managed peer per snapshot. Every symbol is prefixed adame_peerless_ (Objective-C classes: AdamEPeerless).
@@ -7,7 +8,9 @@
 // Contract (the same as the Android shim's .NET listener):
 // - Callbacks for one listener never overlap: each runs under the listener's lock, even on a concurrent callback
 //   queue (GCD can't tell a concurrent queue from a serial one, so the shim doesn't try to reject one). On a
-//   concurrent queue they can still arrive out of order: Firestore queues each snapshot as its own block.
+//   concurrent queue they can still arrive out of order: Firestore queues each snapshot as its own block. That is
+//   why a listener in changes mode (adame_peerless_listen_query_frames) sends a changes-only frame only from a
+//   callback on the main thread, and never builds one on a frame it sent off the main thread.
 // - The first error is the last callback: the listener mutes itself (no callback starts after it), calls on_error, and
 //   removes its Firestore registration once on_error has returned and the listener's lock is released.
 // - After adame_peerless_listener_remove returns, no callback starts, and one that was running on another thread has
@@ -73,6 +76,27 @@ void *adame_peerless_listen_query(void *query, void *context, adame_peerless_fra
                                   char *error, size_t error_capacity,
                                   void **exception);
 
+/// What a query listener sends: the values of adame_peerless_listen_query_frames's `frames`. The numbers are the
+/// Android shim's FRAMES_FULL, FRAMES_CHANGES and FRAMES_CHANGES_ALWAYS.
+#define ADAME_PEERLESS_FRAMES_FULL 0            // version 1.0 frames, as adame_peerless_listen_query
+#define ADAME_PEERLESS_FRAMES_CHANGES 1         // version 1.1: changes-only frames, with the back-off
+#define ADAME_PEERLESS_FRAMES_CHANGES_ALWAYS 2  // version 1.1: changes-only frames whenever one is valid (tests)
+
+/// As adame_peerless_listen_query, with `frames` choosing what the listener sends (docs/wire-format.md, version
+/// 1.1). An internal prototype. With ADAME_PEERLESS_FRAMES_FULL it is adame_peerless_listen_query. An unknown value
+/// registers nothing: NULL, with the reason in `error` and `*exception` NULL.
+/// In the two changes modes every frame is version 1.1 and carries a sequence, and a snapshot may be sent as only its
+/// changes since the listener's previous frame. The receiver must decode each frame, in the order on_frame delivers
+/// them, against one state per listener. A changes-only frame is sent only from a callback that runs on the main
+/// thread, and only when the frame before it was sent there too: any other callback sends the whole result, because
+/// on a concurrent queue Firestore's snapshots may arrive out of order and the shim can't tell a serial queue from
+/// one (see the contract above).
+void *adame_peerless_listen_query_frames(void *query, void *context, adame_peerless_frame_callback on_frame,
+                                         adame_peerless_error_callback on_error, int timed,
+                                         int include_metadata_changes, int frames,
+                                         char *error, size_t error_capacity,
+                                         void **exception);
+
 /// Listens to a FIRDocumentReference. Same contract as adame_peerless_listen_query.
 void *adame_peerless_listen_document(void *document, void *context, adame_peerless_frame_callback on_frame,
                                      adame_peerless_error_callback on_error, int timed, int include_metadata_changes,
@@ -89,7 +113,7 @@ void adame_peerless_listener_remove(void *listener, adame_peerless_release_callb
 /// them, and Native.AbiVersion in src/AdamE.Firestore.Peerless.iOS/Native.cs with it (scripts/test-ios-shim.sh checks
 /// the two agree). .NET checks it before the first listen, so a stale or prebuilt xcframework fails with a clear error
 /// instead of calling a callback with the wrong arguments or misreading a version.
-#define ADAME_PEERLESS_ABI_VERSION 3
+#define ADAME_PEERLESS_ABI_VERSION 4
 
 /// ADAME_PEERLESS_ABI_VERSION as this shim was compiled.
 int32_t adame_peerless_abi_version(void);

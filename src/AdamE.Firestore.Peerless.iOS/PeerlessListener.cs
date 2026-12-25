@@ -5,6 +5,36 @@ using Firebase.CloudFirestore;
 namespace AdamE.Firestore.Peerless.iOS;
 
 /// <summary>
+/// What the shim sends for each snapshot of a query listener. Internal: anything but <see cref="Full"/> is an
+/// off-by-default prototype (see docs/wire-format.md, version 1.1), which no public API turns on.
+/// </summary>
+internal enum QueryFrames
+{
+    /// <summary>Every snapshot is encoded in full. What every public listener does.</summary>
+    Full = Native.FramesFull,
+
+    /// <summary>
+    /// A snapshot is encoded as only its changes since the previous frame when that is safe, and in full otherwise.
+    /// .NET rebuilds the complete result from the previous one. On iOS that is only ever a snapshot whose callback
+    /// runs on the main thread, following a frame sent there too: a listener whose callbacks run off the main thread
+    /// gets every snapshot in full, serial queue or not, because on a concurrent queue Firestore's snapshots can
+    /// arrive out of order and the shim can't tell the two kinds of queue apart; a queue that targets the main queue
+    /// runs them on the main thread and counts as the main queue. After a snapshot
+    /// whose change list was large (for documents changed in place: more than half of the result changed), the shim
+    /// sends the next few that could have been changes frames in full without asking Firestore what changed: one at
+    /// first, then twice as many each time it happens again, up to 16. Those are sent in full whatever they hold, a
+    /// change of one document too. The first snapshot it does ask about whose list isn't large ends that.
+    /// </summary>
+    Changes = Native.FramesChanges,
+
+    /// <summary>
+    /// As <see cref="Changes"/>, but asking what changed on every snapshot however much the last ones changed, so
+    /// tests get a changes frame wherever one is safe.
+    /// </summary>
+    ChangesAlways = Native.FramesChangesAlways,
+}
+
+/// <summary>
 /// Listens to Firestore queries and documents without creating a .NET peer per value or per snapshot. Build the
 /// <see cref="Query"/> or <see cref="DocumentReference"/> with the ordinary binding; Peerless takes over from there.
 /// </summary>
@@ -100,13 +130,20 @@ public static class PeerlessListener
 {
     private static readonly Lazy<string?> ShimMismatch = new(CheckShim);
 
+    /// <summary>
+    /// What the two public query overloads ask the shim for. Internal, and <see cref="QueryFrames.Full"/> unless a
+    /// test changes it, so the existing device suites can run over changes-only frames without a public switch. While
+    /// it is anything else, those overloads no longer encode and decode the entire result on every callback.
+    /// </summary>
+    internal static QueryFrames DefaultQueryFrames { get; set; } = QueryFrames.Full;
+
     /// <summary>Listens to a query. Dispose the result to stop listening.</summary>
     /// <exception cref="InvalidOperationException">
     /// Firestore refused to listen or the linked shim or Firebase SDK is incompatible.
     /// </exception>
     public static IDisposable Listen(
         Query query, Action<FirestoreQuerySnapshot> onSnapshot, Action<Exception> onError) =>
-        Listen(query, onSnapshot, onError, observer: null);
+        Listen(query, onSnapshot, onError, observer: null, frames: DefaultQueryFrames);
 
     /// <summary>Listens to a query, optionally including metadata-only snapshots. Dispose to stop listening.</summary>
     /// <remarks>Each callback encodes and decodes the entire query result, even when only metadata changed.</remarks>
@@ -115,7 +152,7 @@ public static class PeerlessListener
     /// </exception>
     public static IDisposable Listen(
         Query query, Action<FirestoreQuerySnapshot> onSnapshot, Action<Exception> onError, bool includeMetadataChanges) =>
-        Listen(query, onSnapshot, onError, observer: null, includeMetadataChanges);
+        Listen(query, onSnapshot, onError, observer: null, includeMetadataChanges, frames: DefaultQueryFrames);
 
     /// <summary>Listens to one document. Dispose the result to stop listening.</summary>
     /// <exception cref="InvalidOperationException">
@@ -140,21 +177,62 @@ public static class PeerlessListener
         Action<FirestoreQuerySnapshot> onSnapshot,
         Action<Exception> onError,
         IFrameObserver? observer,
-        bool includeMetadataChanges = false)
+        bool includeMetadataChanges = false,
+        QueryFrames frames = QueryFrames.Full,
+        QueryFrameState? state = null)
     {
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(onSnapshot);
         ArgumentNullException.ThrowIfNull(onError);
+        // The arguments and the shim are checked before a state is claimed, so a call refused here leaves it free.
+        if (frames is not (QueryFrames.Full or QueryFrames.Changes or QueryFrames.ChangesAlways))
+            throw new ArgumentOutOfRangeException(nameof(frames), frames, "Unknown query frames.");
+        // Full frames are what every public listener gets: each stands alone, so nothing is kept between frames. A
+        // state would never be written, and its counters would read as if no changes-only frame had ever been sent, so
+        // a caller that passes one without asking for changes is told now.
+        if (frames == QueryFrames.Full && state is not null)
+            throw new ArgumentException("A query frame state is only used in changes mode; full frames keep nothing between frames.", nameof(state));
         EnsureCompatibleShim();
-        return FrameReceiver.Start(
-            query,
-            CallbackQueue(query),
-            static frame => SnapshotDecoder.DecodeQuery(frame),
-            snapshot => onSnapshot((FirestoreQuerySnapshot)snapshot),
-            onError,
-            observer,
-            isDocument: false,
-            includeMetadataChanges);
+
+        FrameReceiver.FrameDecoder decode;
+        QueryFrameState? frameState = null;
+        if (frames == QueryFrames.Full)
+        {
+            decode = static frame => SnapshotDecoder.DecodeQuery(frame);
+        }
+        else
+        {
+            // This listener's frames are decoded in order against its last result, which the state holds. The state is
+            // claimed before the receiver exists, so one that already has a listener is refused with nothing allocated
+            // or registered.
+            frameState = state ?? new QueryFrameState();
+            frameState.Claim();
+            decode = frameState.Decode;
+        }
+
+        try
+        {
+            // Full mode calls the shim's original entry point, as it always has (FrameReceiver.Start).
+            return FrameReceiver.Start(
+                query,
+                CallbackQueue(query),
+                decode,
+                snapshot => onSnapshot((FirestoreQuerySnapshot)snapshot),
+                onError,
+                observer,
+                isDocument: false,
+                includeMetadataChanges,
+                (int)frames);
+        }
+        catch
+        {
+            // No listener came of it: either the shim registered nothing, or Start stopped the receiver when attaching
+            // it failed. So the state goes back to the caller: a retry with it must get Firestore's answer again, not
+            // "already belongs to a listener". (If a frame did arrive before attaching failed, the state has a result
+            // and stays claimed.)
+            frameState?.Unclaim();
+            throw;
+        }
     }
 
     internal static IDisposable Listen(

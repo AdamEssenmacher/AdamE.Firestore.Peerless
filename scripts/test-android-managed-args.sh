@@ -37,7 +37,7 @@ check 2 --compat emulator-5554 extra
 # Valid invocations reach the stubbed adb.
 check 42
 check 42 physical-device
-unset PEERLESS_COMPAT_FIXTURE
+unset PEERLESS_COMPAT_FIXTURE PEERLESS_COMPAT_FRAMES
 check 2 --compat emulator-5554
 export PEERLESS_COMPAT_FIXTURE=invalid
 check 2 --compat emulator-5554

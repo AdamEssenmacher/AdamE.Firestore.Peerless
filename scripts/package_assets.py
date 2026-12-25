@@ -44,7 +44,9 @@ def check_ios(root, payload, assembly, scratch):
                    "Check the constant declaration and update the ABI pattern in scripts/package_assets.py.")
     version = match.group(1)
     entries = re.findall(r'EntryPoint = "(adame_peerless_\w+)"', source)
-    require(entries and all(entry.encode() in assembly for entry in entries), "missing managed imports")
+    # With the NUL that ends a name in the assembly's metadata, so that an import whose name starts another's (as
+    # adame_peerless_listen_query starts adame_peerless_listen_query_frames) is not found in the longer one.
+    require(entries and all(entry.encode() + b"\0" in assembly for entry in entries), "missing managed imports")
     with ZipFile(BytesIO(payload)) as resources:
         ref = ET.fromstring(resources.read("manifest")).find("NativeReference")
         require(ref.get("Name") == XC.name and ref.findtext("Kind") == "Static"

@@ -50,7 +50,7 @@ internal interface IFrameObserver
 /// The gate's "remove the registration" is <c>adame_peerless_listener_remove</c>. <see cref="ListenerGate.Stop"/> calls
 /// it after leaving the gate's lock, so it never holds the gate while waiting for the shim's. From inside a callback
 /// (<see cref="ListenerGate.Fail"/>), the shim sees its own thread and doesn't wait. What the gate
-/// releases is only the app's snapshot callback and the observer: the handle is the shim's to free.
+/// releases is the decoder, the app's snapshot callback and the observer: the handle is the shim's to free.
 /// </para>
 /// </remarks>
 internal sealed unsafe class FrameReceiver : IDisposable
@@ -58,9 +58,10 @@ internal sealed unsafe class FrameReceiver : IDisposable
     public delegate FirestoreSnapshot FrameDecoder(ReadOnlySpan<byte> frame);
 
     private readonly ListenerGate gate;
-    private readonly FrameDecoder decode;
 
-    // Used only inside the gate, which clears them through ReleaseCallbacks once the listener has stopped.
+    // Used only inside the gate, which clears them through ReleaseCallbacks once the listener has stopped. The decoder
+    // goes too: in changes mode it holds the listener's last result (its QueryFrameState).
+    private FrameDecoder? decode;
     private Action<FirestoreSnapshot>? onSnapshot;
     private IFrameObserver? observer;
 
@@ -80,7 +81,8 @@ internal sealed unsafe class FrameReceiver : IDisposable
 
     // callbackQueue returns the queue Firestore delivers target's callbacks on. It is called only when an early error
     // is posted, after the native listen has started the client (which fixes its settings). Only Start's stack holds
-    // it, so a live listener doesn't keep target alive through it.
+    // it, so a live listener doesn't keep target alive through it. frames is one of Native's Frames values and is
+    // read for a query only: anything but full frames needs a decoder that keeps the listener's last result.
     public static FrameReceiver Start(
         NSObject target,
         Func<DispatchQueue> callbackQueue,
@@ -89,7 +91,8 @@ internal sealed unsafe class FrameReceiver : IDisposable
         Action<Exception> onError,
         IFrameObserver? observer,
         bool isDocument,
-        bool includeMetadataChanges = false)
+        bool includeMetadataChanges = false,
+        int frames = Native.FramesFull)
     {
         var receiver = new FrameReceiver(decode, onSnapshot, onError, observer);
         GCHandle self = GCHandle.Alloc(receiver);
@@ -99,11 +102,16 @@ internal sealed unsafe class FrameReceiver : IDisposable
         byte* error = stackalloc byte[ErrorCapacity];
         error[0] = 0;
         nint raised = 0;
+        // Full frames go through the entry point every released binding has called; only the changes modes use the
+        // one that takes frames.
         nint created = isDocument
             ? Native.ListenDocument(target.Handle, context, &OnFrame, &OnError, timed, includeMetadataChanges ? 1 : 0,
                 error, ErrorCapacity, &raised)
-            : Native.ListenQuery(target.Handle, context, &OnFrame, &OnError, timed, includeMetadataChanges ? 1 : 0,
-                error, ErrorCapacity, &raised);
+            : frames == Native.FramesFull
+                ? Native.ListenQuery(target.Handle, context, &OnFrame, &OnError, timed, includeMetadataChanges ? 1 : 0,
+                    error, ErrorCapacity, &raised)
+                : Native.ListenQueryFrames(target.Handle, context, &OnFrame, &OnError, timed,
+                    includeMetadataChanges ? 1 : 0, frames, error, ErrorCapacity, &raised);
         GC.KeepAlive(target);
         if (created == 0)
         {
@@ -281,7 +289,7 @@ internal sealed unsafe class FrameReceiver : IDisposable
         {
             if (length > int.MaxValue)
                 throw new PeerlessFormatException("The shim delivered a frame over 2 GB.", 0);
-            snapshot = decode(new ReadOnlySpan<byte>((void*)data, (int)length));
+            snapshot = decode!(new ReadOnlySpan<byte>((void*)data, (int)length));
         }
         catch (Exception exception)
         {
@@ -294,9 +302,12 @@ internal sealed unsafe class FrameReceiver : IDisposable
             observer!.Completed();
     }
 
-    // The app may keep its handle long after disposing it; that must not keep what the callbacks captured alive.
+    // The callbacks and the decoder too: the app may keep its handle long after disposing it, and that must not keep
+    // what they captured alive, or the last result a changes-mode decoder holds. Nothing decodes afterwards, since the
+    // gate turns every later frame away.
     private void ReleaseCallbacks()
     {
+        decode = null;
         onSnapshot = null;
         observer = null;
     }

@@ -7,6 +7,8 @@
 # Usage: scripts/test-ios-managed.sh [--compat] <simulator-udid>
 # --compat runs metadata, query and offline parity against demo-peerless on 127.0.0.1:8181.
 # scripts/test-compatibility.py ios <simulator-udid> manages the Firestore emulator.
+# It runs them twice: as an app gets them, then with PEERLESS_COMPAT_FRAMES=changes, where query
+# listeners receive changes-only frames (an internal prototype) and the cases only those need run too.
 set -euo pipefail
 
 compat=0
@@ -26,6 +28,7 @@ bundle="com.adame.firestore.peerless.tests"
 timeout_seconds=120
 
 fixture=unused
+frames=full
 if [[ "$compat" == 1 ]]; then
   # Five cases allow 290 seconds, plus startup and logging.
   timeout_seconds=330
@@ -34,6 +37,14 @@ if [[ "$compat" == 1 ]]; then
     echo "Use scripts/test-compatibility.py to provision the emulator and its isolated access rules." >&2
     exit 2
   fi
+  frames="${PEERLESS_COMPAT_FRAMES:-full}"
+  if [[ "$frames" != full && "$frames" != changes ]]; then
+    echo "PEERLESS_COMPAT_FRAMES must be full or changes." >&2
+    exit 2
+  fi
+  # The changes pass adds a count check (10 seconds) and seven cases of 90 seconds each: the four the Android suite
+  # has, and three about Firestore's callback queue.
+  if [[ "$frames" == changes ]]; then timeout_seconds=970; fi
 fi
 
 # Nonincremental when the embedded Firestore framework is missing or of another Firebase version: an incremental build
@@ -90,7 +101,7 @@ local restart="$1"
 for launch in 1 2; do
   : >"$log" # Never read the previous process summary while the new launcher starts.
   SIMCTL_CHILD_PEERLESS_FIXTURE="$fixture" SIMCTL_CHILD_PEERLESS_RESTART="$restart" \
-    SIMCTL_CHILD_PEERLESS_COMPAT="$compat" xcrun simctl launch --console-pty --terminate-running-process "$udid" "$bundle" >"$log" 2>&1 &
+    SIMCTL_CHILD_PEERLESS_COMPAT="$compat" SIMCTL_CHILD_PEERLESS_FRAMES="$frames" xcrun simctl launch --console-pty --terminate-running-process "$udid" "$bundle" >"$log" 2>&1 &
   launcher=$!
   for ((waited = 0; waited < timeout_seconds; waited++)); do
     [[ -n "$(summary)" ]] && break
@@ -131,6 +142,14 @@ fi
 if [[ "$compat" == 1 ]]; then
   required=(metadata-mismatch-diagnostics metadata-reconnect batch-rejection-filter terminal-recovery snapshot-semantics)
   if [[ "$restart" == 1 ]]; then required=(offline-restart); fi
+  if [[ "$frames" == changes ]]; then
+    # Without changes-frames-used the pass could be green without one changes-only frame decoded.
+    required+=(changes-frames-used)
+    if [[ "$restart" != 1 ]]; then
+      required+=(changes-exclude-retention changes-ordered-limit changes-ordered-limit-metadata changes-write-then-outside)
+      required+=(changes-queue-main-target changes-queue-serial changes-queue-concurrent)
+    fi
+  fi
   for expected in "${required[@]}"; do
     if ! tr -d '\r' <"$log" | grep -aE "(^|[[:space:]])PASS $expected$" >/dev/null; then
       echo "The requested $expected test did not run." >&2

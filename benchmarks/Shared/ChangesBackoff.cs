@@ -14,19 +14,21 @@ internal enum FrameDue
 }
 
 /// <summary>
-/// What the Android shim does, in changes mode, with each snapshot of one listener that could be a changes-only
-/// frame: one with a result to build on that was not empty, and no pending writes before or after. Written from the
-/// rule and not from the shim's code, so that a shim which gets the rule wrong fails the run that measures it.
+/// What the shims (Android's and iOS's, by the same rule) do, in changes mode, with each snapshot of one listener
+/// that could be a changes-only frame: one with a result to build on that was not empty, and no pending writes before
+/// or after. On iOS it must also be delivered on the main thread, as the frame it builds on was, which every
+/// benchmark listener's is. Written from the rule and not from either shim's code, so that a shim which gets the
+/// rule wrong fails the run that measures it.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The rule. Asking Firestore what changed costs about as much per change as sending the document, and whether a
-/// snapshot changed most of its result is only known once the list is there. So after a large list the shim sends
-/// the next snapshots in full without asking: one, then twice as many after each further large list, up to
-/// <see cref="MaxBackoff"/>. The first list that is not large ends that. A list is large when its entries and the
-/// documents it carries (every entry but a removal) together outnumber the result. A list the shim did ask for is
-/// sent as a changes-only frame however much it carries, unless it has more entries than a frame may hold. Such a
-/// list is sent in full, and is large or not by the same count as any other.
+/// The rule. Asking Firestore what changed costs about as much per change as sending the document (measured on
+/// Android), and whether a snapshot changed most of its result is only known once the list is there. So after a
+/// large list the shim sends the next snapshots in full without asking: one, then twice as many after each further
+/// large list, up to <see cref="MaxBackoff"/>. The first list that is not large ends that. A list is large when its
+/// entries and the documents it carries (every entry but a removal) together outnumber the result. A list the shim
+/// did ask for is sent as a changes-only frame however much it carries, unless it has more entries than a frame may
+/// hold. Such a list is sent in full, and is large or not by the same count as any other.
 /// </para>
 /// <para>
 /// A new listener has nothing to sit out, and its first snapshot is not one the rule counts (there is nothing to

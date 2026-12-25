@@ -117,8 +117,8 @@ class RunnerTests(unittest.TestCase):
 
     @patch.object(compat.signal, "signal")
     @patch.object(compat, "run")
-    def test_android_alone_runs_a_second_pass_over_changes_frames(self, run, handlers):
-        for platform, passes in (("android", ["full", "changes"]), ("ios", ["full"])):
+    def test_both_platforms_run_a_second_pass_over_changes_frames(self, run, handlers):
+        for platform, passes in (("android", ["full", "changes"]), ("ios", ["full", "changes"])):
             with self.subTest(platform=platform):
                 run.reset_mock()
                 with patch.object(sys, "argv", ["test-compatibility.py", platform, "device"]):
