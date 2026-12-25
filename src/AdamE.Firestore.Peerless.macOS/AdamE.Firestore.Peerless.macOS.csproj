@@ -15,9 +15,10 @@
   <ItemGroup>
     <ProjectReference Include="../AdamE.Firestore.Peerless/AdamE.Firestore.Peerless.csproj" />
     <None Include="../../Package.swift" Pack="true" PackagePath="swift/PeerlessMacNative/Package.swift" />
-    <None Include="../../ios/PeerlessShim/src/**/*" Pack="true" PackagePath="swift/PeerlessMacNative/ios/PeerlessShim/src/%(RecursiveDir)%(Filename)%(Extension)" />
-    <None Include="../../ios/PeerlessShim/include/**/*" Pack="true" PackagePath="swift/PeerlessMacNative/ios/PeerlessShim/include/%(RecursiveDir)%(Filename)%(Extension)" />
-    <None Include="../../macos/PeerlessMacNative/**/*" Pack="true" PackagePath="swift/PeerlessMacNative/macos/PeerlessMacNative/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- Not dotfiles: NuGet leaves out a stray .DS_Store with NU5119, which fails the pack as a warning. -->
+    <None Include="../../ios/PeerlessShim/src/**/*" Exclude="../../ios/PeerlessShim/src/**/.*;../../ios/PeerlessShim/src/**/.*/**" Pack="true" PackagePath="swift/PeerlessMacNative/ios/PeerlessShim/src/%(RecursiveDir)%(Filename)%(Extension)" />
+    <None Include="../../ios/PeerlessShim/include/**/*" Exclude="../../ios/PeerlessShim/include/**/.*;../../ios/PeerlessShim/include/**/.*/**" Pack="true" PackagePath="swift/PeerlessMacNative/ios/PeerlessShim/include/%(RecursiveDir)%(Filename)%(Extension)" />
+    <None Include="../../macos/PeerlessMacNative/**/*" Exclude="../../macos/PeerlessMacNative/**/.*;../../macos/PeerlessMacNative/**/.*/**" Pack="true" PackagePath="swift/PeerlessMacNative/macos/PeerlessMacNative/%(RecursiveDir)%(Filename)%(Extension)" />
     <!-- In the same framework folder as lib. Directly under build it would count as an asset for every framework, and
          NuGet would install the package into projects it doesn't support instead of reporting NU1202. -->
     <None Include="build/AdamE.Firestore.Peerless.macOS.props" Pack="true" PackagePath="build/$(TargetFramework)$(TargetPlatformVersion)/" />
