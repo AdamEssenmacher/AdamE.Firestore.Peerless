@@ -6,7 +6,8 @@
 //
 // Contract (the same as the Android shim's .NET listener):
 // - Callbacks for one listener never overlap: each runs under the listener's lock, even on a concurrent callback
-//   queue (GCD can't tell a concurrent queue from a serial one, so the shim doesn't try to reject one).
+//   queue (GCD can't tell a concurrent queue from a serial one, so the shim doesn't try to reject one). On a
+//   concurrent queue they can still arrive out of order: Firestore queues each snapshot as its own block.
 // - The first error is the last callback: the listener mutes itself (no callback starts after it), calls on_error, and
 //   removes its Firestore registration once on_error has returned and the listener's lock is released.
 // - After adame_peerless_listener_remove returns, no callback starts, and one that was running on another thread has

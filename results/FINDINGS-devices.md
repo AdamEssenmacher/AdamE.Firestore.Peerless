@@ -15,6 +15,11 @@ baseline: don't compare their timings with the November 3 emulator and simulator
 
 Initial rows are medians of only two samples per mode. Every published run passed its checks.
 
+Each update changes one document, but both modes convert all 1000. An app that reads only `DocumentChanges` from the
+ordinary listener converts just the changed ones. That case wasn't measured. Converting one document through the
+ordinary binding took a median of 4.2 ms (Pixel) and 4.9 ms (iPhone) in these runs, so such an app would probably beat
+Peerless here.
+
 ## What changed in the harness
 
 - Writes go through the emulator's REST API, so no second Firestore instance lives in the app (#23).

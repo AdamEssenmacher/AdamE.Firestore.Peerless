@@ -22,7 +22,8 @@ internal enum FrameDelivery
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Threads.</b> Callbacks arrive on the thread Firestore uses by default, the main thread, one at a time.
+/// <b>Threads.</b> Callbacks arrive on the thread Firestore uses by default, the main thread, one at a time. Encoding
+/// and decoding run there too, before <c>onSnapshot</c>, so keep results small when they change often.
 /// </para>
 /// <para>
 /// <b>Stopping.</b> Dispose the returned object to stop listening. It is safe from any thread. Once
@@ -62,7 +63,10 @@ internal enum FrameDelivery
 /// (for example, permission denied), or a <see cref="PeerlessFormatException"/> when the shim could not encode a
 /// snapshot or .NET could not decode it. One encoding failure is data-dependent: two keys of one map that differ only
 /// in lone UTF-16 surrogates can't both be written (UTF-8 can't carry a lone surrogate), so that snapshot fails. (So
-/// would an array or map nested 100 deep, which Firestore's own 20-level limit rules out.) If decoding fails some
+/// would an array or map nested 100 deep, which Firestore's own 20-level limit rules out.) Another is a very large
+/// result: while its buffers grow, encoding can briefly need around five times the result's encoded size in the app's
+/// Java heap (a rough estimate), and an <c>OutOfMemoryError</c> caught during encoding arrives inside the
+/// <see cref="PeerlessFormatException"/>. If decoding fails some
 /// other way (for example, <see cref="OutOfMemoryException"/> on a very large snapshot), <c>onError</c> receives that
 /// exception. Either way the listener has stopped and nothing more arrives. It is
 /// required, so a failing listener can't go silent. The Java exception behind a Firestore or encoding failure is the
@@ -71,6 +75,10 @@ internal enum FrameDelivery
 /// <para>
 /// <b>Exceptions from your callbacks</b> are not caught: like an exception in an ordinary Firestore listener, one
 /// thrown out of <c>onSnapshot</c> or <c>onError</c> reaches the Java callback and crashes the process.
+/// </para>
+/// <para>
+/// Query and document listeners can opt in to metadata-only changes.
+/// <c>ListenSource</c>, executors and activity-scoped listeners are not supported.
 /// </para>
 /// </remarks>
 public static class PeerlessListener

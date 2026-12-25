@@ -16,7 +16,8 @@ The core package alone provides the value model and decoder for shared code.
 | net11.0-android | AdamE.Firestore.Peerless.Android | API 24 | Xamarin.Firebase.Firestore 126.0.2.4 or newer 126.x |
 | net11.0-ios | AdamE.Firestore.Peerless.iOS | iOS 15 | AdamE.Firebase.iOS.CloudFirestore 12.18.0 or newer 12.x |
 
-Use the .NET 11 Android or iOS workload and enable NativeAOT for Release builds.
+Use the .NET 11 Android or iOS workload. NativeAOT is optional. The tested Release
+consumers use it.
 The tested toolchain includes Android SDK 37, JDK 21 and NDK r28, or Xcode 27.2
 on macOS. See the [dependency matrix](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/tree/main/tests/consumers#mobile-dependency-matrix).
 
@@ -154,10 +155,27 @@ await screenClosed;
    thread. Disposal waits for callbacks on other threads. Avoid holding locks
    they need. Self-disposal makes the current callback the last one.
 
+### What Peerless does not support
+
+Keep the ordinary listener where you depend on one of these.
+
+| Ordinary listener option | With Peerless |
+| --- | --- |
+| `DocumentChanges` | Each callback has the full result. To find changes, match documents by `Path` and call `previous.Fields.Equals(current.Fields)`. Do not use `==` or `!=` on `Fields`. They compare references, so every document looks changed. Compare `Metadata` as well if you ask for metadata-only updates. A change inside a vector or other unsupported value is not detected. |
+| `ListenSource` (cache only) | Always uses the default source, which also listens to the server. |
+| `ServerTimestampBehavior` | An unresolved server timestamp is null, the SDK default. Use `TryGetTimestamp`, because `AsTimestamp` throws. |
+| Android executor | Conversion and callbacks run on the main thread. |
+| Android activity scope | Dispose the handle yourself when the screen closes. |
+| Vector values | `Kind` is `Unsupported` and the numbers are not available. |
+
+### Handle errors
+
 A refused registration can throw `InvalidOperationException` immediately.
 A terminal callback error stops the listener. For `FirestoreListenException`,
 inspect `Code` and correct the cause, such as permissions, before subscribing
 again. For `PeerlessFormatException`, record the offset and package versions.
+If its inner exception is an out-of-memory error, make the query smaller before
+subscribing again.
 Handle exceptions inside callbacks because an escaping exception can terminate
 the app. See the [mobile API contract](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/blob/main/docs/mobile-api.md).
 
@@ -180,7 +198,16 @@ the app. See the [mobile API contract](https://github.com/AdamEssenmacher/AdamE.
   Check linker warnings and any custom trimming rules before changing preservation
   settings. Verify the actual device architecture.
 - **Slow updates.** Each delivery decodes the entire result, including metadata-only
-  events and changes to a single document. Bound queries, use document listeners
-  for detail views and move expensive processing off the callback thread.
+  events and changes to a single document. This happens on the callback thread
+  before your code runs, which on Android is the main thread. Moving your own work
+  to another thread does not reduce it. Bound queries, starting with about ten
+  documents, and use document listeners for detail views. Then move any expensive
+  processing of your own off the callback thread.
   Measure real update frequency and allocation on your devices using the
   [workload guide](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/blob/main/docs/mobile-workloads.md).
+- **Out of memory on Android.** While its buffers grow, encoding a result can
+  briefly need around five times its encoded size in the app's Java heap. That is
+  a rough estimate, and results of tens of megabytes can fail. A failure caught
+  during encoding reaches `onError` as a `PeerlessFormatException` and the listener
+  stops. Listening again to the same result can fail the same way. Limit the query,
+  or split large strings and blobs into documents you load separately.
