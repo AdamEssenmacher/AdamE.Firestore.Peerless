@@ -27,6 +27,50 @@ public sealed class FirestoreRequestTests
         Assert.Throws<ArgumentException>("writes",
             () => FirestoreRequest.Batch([new FirestoreWrite("items/a\0b", FirestoreWriteKind.Delete)]));
 
+    // Encoded as UTF-8, half of a surrogate pair becomes U+FFFD, so each of these would act on the document or field
+    // that is really named with U+FFFD, and the two field names would become one.
+    public static TheoryData<FirestoreWrite> MalformedWrites => new()
+    {
+        new FirestoreWrite("rooms/a\uD800", FirestoreWriteKind.Delete),
+        new FirestoreWrite("rooms/\uDC00a", FirestoreWriteKind.Delete),
+        new FirestoreWrite("rooms/a\uDC00\uD800", FirestoreWriteKind.Delete),
+        new FirestoreWrite("rooms/a", FirestoreWriteKind.Set, [Field("k\uD800"), Field("k\uDC00")]),
+        new FirestoreWrite("rooms/a", FirestoreWriteKind.Update, Increments: [Increment("k\uD800")]),
+        new FirestoreWrite("rooms/a", FirestoreWriteKind.Update, ServerTimestamps: ["k\uDC00"]),
+        new FirestoreWrite("rooms/a", FirestoreWriteKind.Set, [Text("state", "open\uD800")]),
+        new FirestoreWrite("rooms/a", FirestoreWriteKind.Set,
+            [KeyValuePair.Create("tags", FirestoreValue.FromArray(new FirestoreArray([FirestoreValue.FromString("\uDC00")])))]),
+    };
+
+    [Theory]
+    [MemberData(nameof(MalformedWrites), DisableDiscoveryEnumeration = true)]
+    public void Rejects_an_unpaired_surrogate_in_a_batch(FirestoreWrite write) =>
+        Assert.Throws<ArgumentException>(() => FirestoreRequest.Batch([write]));
+
+    [Fact]
+    public void Rejects_an_unpaired_surrogate_in_a_query()
+    {
+        Assert.Throws<ArgumentException>(() => FirestoreRequest.Query(new FirestoreQuery([Field("k\uD800")])));
+        Assert.Throws<ArgumentException>(() => FirestoreRequest.Query(new FirestoreQuery([Text("k", "\uD800")])));
+        Assert.Throws<ArgumentException>(() => FirestoreRequest.Query(new FirestoreQuery([], OrderBy: "k\uDC00")));
+    }
+
+    [Fact]
+    public void Keeps_surrogate_pairs_and_the_replacement_character()
+    {
+        const string name = "k\uD83D\uDE00\uFFFD", path = "rooms/a\uD83D\uDE00\uFFFD";
+
+        using var batch = JsonDocument.Parse(FirestoreRequest.Batch(
+            [new FirestoreWrite(path, FirestoreWriteKind.Set, [Text(name, name)])]));
+        Assert.Equal(path, batch.RootElement[0].GetProperty("path").GetString());
+        Assert.Equal(name, batch.RootElement[0].GetProperty("fields").GetProperty(name).GetString());
+
+        using var query = JsonDocument.Parse(FirestoreRequest.Query(new FirestoreQuery([Text(name, name)], OrderBy: name)));
+        Assert.Equal(name, query.RootElement.GetProperty("filters")[0][0].GetString());
+        Assert.Equal(name, query.RootElement.GetProperty("filters")[0][1].GetString());
+        Assert.Equal(name, query.RootElement.GetProperty("order").GetString());
+    }
+
     [Fact]
     public void Encodes_distinct_fields_and_transforms_and_allows_an_empty_delete()
     {
@@ -76,6 +120,9 @@ public sealed class FirestoreRequestTests
 
     private static KeyValuePair<string, FirestoreValue> Field(string name) =>
         KeyValuePair.Create(name, FirestoreValue.FromInteger(5));
+
+    private static KeyValuePair<string, FirestoreValue> Text(string name, string value) =>
+        KeyValuePair.Create(name, FirestoreValue.FromString(value));
 
     private static KeyValuePair<string, long> Increment(string name) => KeyValuePair.Create(name, 1L);
 }

@@ -2,6 +2,7 @@
 #import "PeerlessShim.h"
 #import <FirebaseCore/FIRTimestamp.h>
 #import <FirebaseFirestoreInternal/FirebaseFirestore.h>
+#import <xlocale.h>
 
 #define MacExport __attribute__((used, visibility("default")))
 
@@ -43,7 +44,9 @@ static id Convert(id value, FIRFirestore *store) {
         NSArray<NSNumber *> *parts = tag[@"timestamp"];
         return [[FIRTimestamp alloc] initWithSeconds:parts[0].longLongValue nanoseconds:parts[1].intValue];
     }
-    if (tag[@"double"]) return @(strtod([tag[@"double"] UTF8String], NULL));
+    // .NET writes the number with a dot whatever the culture. In the C locale (the NULL), not the process's own: where
+    // that has a decimal comma, strtod stops at the dot and returns the whole part.
+    if (tag[@"double"]) return @(strtod_l([tag[@"double"] UTF8String], NULL, NULL));
     if (tag[@"increment"]) return [FIRFieldValue fieldValueForIntegerIncrement:[tag[@"increment"] longLongValue]];
     if (tag[@"serverTimestamp"]) return [FIRFieldValue fieldValueForServerTimestamp];
     Invalid(@"Unknown Firestore value tag.");
