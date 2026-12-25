@@ -9,8 +9,8 @@ Android, and an `NSObject` peer plus an `objc_msgSend` per call on iOS. Peerless
 serializes each snapshot into one byte buffer, and makes one call into .NET, where a plain .NET core decodes it.
 
 On Android and iOS, the scope is listening without peers. Apps keep building queries with the existing bindings, and Peerless does the listening
-and decoding. Full NativeAOT on both platforms is required. Everything is measured against the Firestore emulator,
-compared with the naive peered approach.
+and decoding. Peerless works in apps published with full NativeAOT, but doesn't require it. Everything is measured
+against the Firestore emulator, compared with an ordinary listener that converts every document in every snapshot.
 
 ## Get started on Android or iOS
 
@@ -47,7 +47,9 @@ Packing needs macOS with Xcode, the `android` and `ios` workloads, Android SDK p
 (`platforms;android-37.0`, which the .NET 11 Android build compiles against), and what Gradle needs to build the Android
 shim: the Android SDK with platform 36, the JDK the .NET Android build uses (17 or 21; Gradle 8.13 doesn't run on 24 or
 later), and network access the first time (Gradle, its Android plugin and Firestore's library download then). All three
-get one version, which defaults to `0.1.0-preview.g<commit>`:
+get one version, which defaults to `0.1.0-local.<commit count>.g<commit>`. Local builds sort below the public
+`0.1.0-preview.N` releases. Older scripts named them `0.1.0-preview.g<commit>`, which sorts above every public release,
+so delete those from your feed:
 
 ```bash
 scripts/pack-local.sh ~/RiderProjects/peerless-feed
@@ -224,6 +226,11 @@ scripts/compare-android.py results/android/COMPARISON-devices.md results/android
 scripts/compare-ios.py results/ios/COMPARISON-devices.md results/ios/*-device-r*
 ```
 
+An app that already reads only `DocumentChanges` does less work than this baseline. We haven't measured one, but the
+phone runs suggest it would beat Peerless when a large result changes a little: converting a single document through the
+ordinary binding took about 4 ms on the Pixel and 5 ms on the iPhone, while Peerless took about 47 ms and 24 ms to
+convert all 1000. Peerless has no changes-only API. For such a listener, keep the ordinary binding or measure both.
+
 Findings: [step 1, peered baseline](results/android-peered/FINDINGS.md) and
 [peered vs Peerless](results/android/FINDINGS.md).
 
@@ -272,8 +279,11 @@ Simulator of your own (the script installs over and terminates the app on it).
 ```bash
 firebase emulators:start --only firestore --project demo-peerless     # Firestore on 8181 (see firebase.json)
 scripts/run-ios-benchmark.sh <simulator-udid> peered                   # or peerless; extra args: -sizes 10,100
-scripts/compare-ios.py results/ios/COMPARISON.md results/ios/*-peered-r* results/ios/*-peerless-r*
+scripts/compare-ios.py results/ios/COMPARISON.md results/ios/20261103-15[23]*-r[12]   # the published simulator runs
 ```
+
+To compare your own runs, name their directories and write to a new file. Pooling runs made under different host loads,
+or on a phone and a simulator, makes the medians meaningless.
 
 Findings: [step 4, iOS peered baseline](results/ios/FINDINGS.md) and
 [step 5, iOS peered vs Peerless](results/ios/COMPARISON-FINDINGS.md).

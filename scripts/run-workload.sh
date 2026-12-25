@@ -6,7 +6,7 @@ usage="usage: run-workload.sh <platform> <serial-or-udid> <workload> [peerless|p
 platform="$1"
 target="$2"
 export PEERLESS_WORKLOAD="$3"
-case "$PEERLESS_WORKLOAD" in smoke|matrix|soak|backlog|backlog-reverse) ;; *) echo "$usage" >&2; exit 2 ;; esac
+case "$PEERLESS_WORKLOAD" in smoke|matrix|soak|repeat|backlog|backlog-reverse) ;; *) echo "$usage" >&2; exit 2 ;; esac
 case "$platform" in
   android) runner=run-android-benchmark.sh; direct=peerless-direct; args=(--es workload "$3") ;;
   ios) runner=run-ios-benchmark.sh; direct=peerless; args=(-workload "$3") ;;

@@ -10,6 +10,8 @@ from zipfile import ZipFile
 
 AAR = Path("android/peerless-shim/build/outputs/aar/peerless-shim-release.aar")
 XC = Path("ios/build/PeerlessShim.xcframework")
+# Every folder NuGet reads build assets from. It matches these names without regard to case.
+BUILD_FOLDERS = ("build/", "buildtransitive/", "buildmultitargeting/", "buildcrosstargeting/")
 
 
 def require(condition, detail):
@@ -22,10 +24,10 @@ def check_android(root, payload, assembly, scratch):
     with ZipFile(BytesIO(payload)) as aar:
         jar = scratch / "classes.jar"
         jar.write_bytes(aar.read("classes.jar"))
-    for cls, count in [("PeerlessListeners", 2), ("FrameSink", 4)]:
+    for cls, count in [("PeerlessListeners", 4), ("FrameSink", 4)]:
         name = f"com.adame.firestore.peerless.{cls}"
         listing = subprocess.check_output(["javap", "-classpath", jar, "-s", name], text=True)
-        methods = re.findall(r" (listen|on\w+)\([^\n]*\);\s+descriptor: (\S+)", listing)
+        methods = re.findall(r" (listen|listenScheduled|dispatchStartNanos|on\w+)\([^\n]*\);\s+descriptor: (\S+)", listing)
         require(len(methods) == count, f"unexpected Java interface for {name}: {methods}")
         for method, descriptor in methods:
             # The managed [Register] attributes carry the corresponding JNI signatures.
@@ -101,12 +103,13 @@ def validate(root, archive, package, version):
     require(len(folders) == 1 and re.fullmatch(re.escape(tfm) + suffix, next(iter(folders))),
             f"expected one lib/{tfm} folder for {package}, found {sorted(folders)}")
     framework = folders.pop()
-    # A build file outside lib's framework folder makes NuGet accept unsupported frameworks.
-    imports = [name for name in archive.namelist() if name.startswith(("build/", "buildTransitive/"))]
+    # A build file outside lib's framework folder makes NuGet accept unsupported frameworks. NuGet reads every build
+    # folder, so a file in any of them counts.
+    build = [name for name in archive.namelist() if name.lower().startswith(BUILD_FOLDERS)]
     expected = {"Android": [f"buildTransitive/{framework}/{package}.targets"],
                 "iOS": [f"buildTransitive/{framework}/{package}.targets"],
                 "macOS": [f"build/{framework}/{package}.props"]}.get(platform, [])
-    require(imports == expected, f"wrong build files for {package}: expected {expected}, found {imports}")
+    require(build == expected, f"unexpected build assets in {package}: expected {expected}, found {build}")
     prefix = f"lib/{framework}/"
     require(prefix + package + ".xml" in archive.namelist(), f"missing XML documentation for {package}")
     assembly = archive.read(prefix + package + ".dll")

@@ -27,6 +27,8 @@ scripts/run-workload.sh ipad "$IPAD_UDID" matrix both
 ALLOW_DEVICE=1 scripts/run-workload.sh android "$ANDROID_SERIAL" soak peerless
 scripts/run-workload.sh iphone "$IPHONE_UDID" soak peerless
 scripts/run-workload.sh ipad "$IPAD_UDID" soak peerless
+ALLOW_DEVICE=1 scripts/run-workload.sh android "$ANDROID_SERIAL" repeat peerless
+scripts/run-workload.sh iphone "$IPHONE_UDID" repeat peerless
 ```
 
 The final argument selects `peerless` (default, direct buffer on Android), `peered` (ordinary binding),
@@ -40,10 +42,41 @@ build settings. Simulator smoke runs do not qualify a release or substitute for 
 | matrix | Five cache/server cycles each at 10, 100, 500 and 1,000 documents. Thirty seconds each at 1, 5 and 10 writes/s for all four sizes plus a single 512 KiB text payload and ten 64 KiB blobs |
 | backlog | 30 seconds per query. First watch the first five of 1,000 documents at 10 writes/s, then full collections of 10, 100, 500 and 1,000 at 10 writes/s, then 1,000 at 5 writes/s |
 | backlog-reverse | Same six cases in reverse order, starting with 1,000 at 5 writes/s |
+| repeat | Six cycles in one process. Each runs 3,000 writes at 5/s on a fresh 100-document collection with a second limited listener and nine replacements. Both listeners are disposed between cycles |
 | soak | At least 3,600 seconds, 18,000 writes targeting 5/s across a 100-document query and a concurrent limit-five query. Replace the latter every 300 writes, 59 times |
 
 The limited secondary query requests metadata changes. Each attachment waits for a server-confirmed snapshot
 at the current version before the writer continues, even if the cache already contains the right documents.
+
+## Repeat on candidate packages
+
+Both benchmark projects normally reference the source tree. For a package rehearsal,
+use a verified feed, with a fresh private package cache and a NuGet configuration
+that maps `AdamE.Firestore.Peerless*` exclusively to the feed as in
+[`build-consumers.py`](../scripts/build-consumers.py). Set
+`BUILD_ARGS="-p:BenchmarkPeerlessVersion=$VERSION -p:RestoreConfigFile=$CONFIG"`
+with an exact version from the verified manifest and a config path without spaces.
+Launch through the runners. They build a package candidate in the benchmark project's
+`obj/package` directory, apart from the source build, and empty it before every
+build. Intermediates from the source tree or an earlier package, such as an
+extracted iOS shim, therefore cannot reach the app. A direct `dotnet build` with
+the property shares `obj` and `bin` with the source build and lacks this guarantee.
+After restore check `obj/package/obj/<project name>/project.assets.json` for the
+expected core, platform and Firestore binding packages. Compare SHA-256 of both
+restored Peerless archives to the manifest before relying on the results. The
+version switch alone does not verify provenance.
+
+Packages contain only the release shim. The runners reject `traceRace` together
+with a package version, so take race traces from the source build.
+
+Each repeat cycle seeds a different collection. This prevents stale initial
+versions, but the in-memory cache can grow as new documents arrive. Take
+ordinary resource readings during writes and on disposal, then again after a
+30-second idle interval. Force a settle before attaching and again after idle
+in every cycle. Compare the native changes at each boundary with the warmed
+medians of cycles 2–6 and with the uninterrupted soak. The report retains peak
+readings from all stages and computes allocation rates over active time alone.
+A new high after settling can warrant a trace even if all handles were disposed.
 
 ## How to read the artifacts
 
@@ -141,3 +174,36 @@ least one 50-write checkpoint exists. It never promotes them into a successful s
 Regenerate a diagnostic for a failed app run with matching host and app identity using
 `python3 scripts/summarize-workload.py "$RUN_DIR" backlog-reverse peerless-direct --partial`.
 Earlier five-case runs remain readable without a deadline marker or the new stage data.
+
+### Locating delay on Android
+
+Android direct backlog sweeps opt into a timing wrapper around the Google Tasks main
+executor. All other profiles and public listeners keep their existing dispatch path.
+The wrapper timestamps submission on the SDK thread and associates that timestamp
+with the exact runnable while it executes. The shim already timestamps Java listener
+entry before encoding. The difference is `dispatch_us` in the samples CSV. It includes
+the post, waiting for the main thread, and any work inside the runnable before listener
+entry. It is an upper bound on time in that main queue. The clock reads and extra
+wrapper can perturb scheduling.
+
+For each observed update, subtract callback wall time, dispatch and the corresponding
+REST request duration from write-to-conversion latency. This estimates elapsed time
+from REST completion to the SDK requesting dispatch. A negative value means dispatch
+was requested before the REST response arrived. The emulator, transport, Firestore
+client, contention and earlier callback work can all influence the measurement.
+Compare the two parts per version before computing percentiles. Subtracting aggregate
+percentiles would combine different events. The older reports have no submission
+timestamps and cannot make this distinction.
+
+[Paired Pixel measurements](../results/mobile-workloads/20261224-dispatch/README.md)
+compare the timing budget across all six cases. The five-document page and the 10-
+and 100-document collections stayed within that budget on this hardware. Start small
+and measure rendering alongside listener delivery.
+
+**Match diagnostic builds to the package source.** The Android benchmark uses
+internal managed and JNI methods, including `listenScheduled` and `dispatchStartNanos`.
+Use a candidate built from the same source as the harness. The earlier
+`0.1.0-preview.12` package lacks these methods. To replay its repeat-cycle evidence,
+use the harness from [#139](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/pull/139)
+before this instrumentation. Rebuild the candidate for the combined source before
+qualifying the new diagnostics. Normal public application APIs do not require these probes.

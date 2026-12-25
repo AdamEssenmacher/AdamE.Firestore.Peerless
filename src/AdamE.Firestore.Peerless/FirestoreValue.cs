@@ -39,8 +39,8 @@ public enum FirestoreValueKind : byte
     Map,
 
     /// <summary>
-    /// A value the native encoder did not recognise, such as a type added in a newer Firestore SDK. Its native type
-    /// name is in <see cref="FirestoreValue.UnsupportedTypeName"/>.
+    /// A value Peerless can't read: a vector, or a type added in a newer Firestore SDK. Only its native type name is
+    /// kept, in <see cref="FirestoreValue.UnsupportedTypeName"/>.
     /// </summary>
     Unsupported,
 }
@@ -104,7 +104,9 @@ public readonly struct FirestoreValue : IEquatable<FirestoreValue>
         BitConverter.DoubleToInt64Bits(value.Longitude));
 
     /// <summary>A reference to the document at <paramref name="path"/>.</summary>
-    /// <exception cref="ArgumentException"><paramref name="path"/> is empty or has an empty segment.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="path"/> is empty, has an empty segment, or has an odd number of segments (a collection path).
+    /// </exception>
     public static FirestoreValue FromReference(string path)
     {
         ArgumentNullException.ThrowIfNull(path);

@@ -178,15 +178,13 @@ if [ "$app_host" = "127.0.0.1" ]; then
 fi
 
 # Extra build properties, if any: BUILD_ARGS="-p:Name=Value"
+# A trace operator can supply a temporary profileable manifest in BUILD_ARGS.
+# Never reuse those intermediates or the resulting APK for a normal launch.
+benchmark_isolation=""
+if [ "$memory" = trace ]; then benchmark_isolation="memory-trace"; fi
 benchmark_build_options android android-arm64 "$@"
-if [ "$memory" = trace ]; then
-  # A trace operator can supply a temporary profileable manifest in BUILD_ARGS.
-  # Never reuse those intermediates or the resulting APK for a normal launch.
-  trace_build="$project/obj/memory-trace"
-  benchmark_args+=(--artifacts-path "$trace_build")
-  benchmark_bin="$trace_build/bin/${project##*/}/release_android-arm64"
-fi
-dotnet build "$project" -c Release ${BUILD_ARGS:-} "${benchmark_args[@]}"
+# shellcheck disable=SC2119 # no extra build arguments
+benchmark_build
 apk="$(ls "$benchmark_bin"/*-Signed.apk)"
 
 adb -s "$serial" install -r "$apk"

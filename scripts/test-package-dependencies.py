@@ -93,6 +93,22 @@ def check_defects(root, platform, package, feed):
                     print(f"Rejected {defect} in {package}")
                 else:
                     sys.exit(f"Accepted {defect} in {package}")
+        # NuGet reads these folders as well as buildTransitive. A file in either installs the package for any framework.
+        for folder in ("build", "buildMultiTargeting"):
+            broken = BytesIO()
+            with ZipFile(broken, "w") as output:
+                for name in archive.namelist():
+                    output.writestr(name, archive.read(name))
+                output.writestr(f"{folder}/{package}.targets", b"<Project />")
+            with ZipFile(broken) as candidate:
+                try:
+                    validate(root, candidate, package, VERSION)
+                except ValueError as error:
+                    if "unexpected build assets" not in str(error):
+                        raise
+                    print(f"Rejected extra {folder} asset in {package}")
+                else:
+                    sys.exit(f"Accepted extra {folder} asset in {package}")
 
 
 def check(root, platform, feed):

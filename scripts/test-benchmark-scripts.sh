@@ -317,6 +317,62 @@ benchmark_build_options ios iossimulator-arm64 -traceRace YES
 contains "isolated simulator build" "/obj/diagnostic/" "$benchmark_bin"
 benchmark_build_options ios ios-arm64 -traceRace NO
 expect "ios ordinary" "$project/bin/Release/net11.0-ios/ios-arm64" "$benchmark_bin"
+expect "source reference forced" "-p:BenchmarkPeerlessVersion=" "${benchmark_args[1]}"
+expect "source build shares no artifacts path" 2 "${#benchmark_args[@]}"
+
+# A package candidate never shares intermediates with the source build or with an earlier package.
+BUILD_ARGS="-m:1 -p:RestoreConfigFile=/tmp/nuget.config;benchmarkpeerlessversion=0.1.0-preview.12" \
+  benchmark_build_options ios ios-arm64 -traceRace NO
+expect "package version" "-p:BenchmarkPeerlessVersion=0.1.0-preview.12" "${benchmark_args[1]}"
+expect "package artifacts" "--artifacts-path $project/obj/package" "${benchmark_args[2]} ${benchmark_args[3]}"
+expect "package app" "$project/obj/package/bin/project/release_ios-arm64" "$benchmark_bin"
+BUILD_ARGS=-p:BenchmarkPeerlessVersion=1.2.3 benchmark_isolation=memory-trace benchmark_build_options android android-arm64
+expect "package trace app" "$project/obj/memory-trace-package/bin/project/release_android-arm64" "$benchmark_bin"
+benchmark_isolation=memory-trace benchmark_build_options android android-arm64
+expect "source trace app" "$project/obj/memory-trace/bin/project/release_android-arm64" "$benchmark_bin"
+BUILD_ARGS=-p:BenchmarkPeerlessVersion= benchmark_build_options android android-arm64
+expect "empty version is the source build" "$project/bin/Release/net11.0-android/android-arm64" "$benchmark_bin"
+
+project="$work/project"
+mkdir -p "$project/obj/package/obj" "$project/obj/diagnostic" "$project/bin"
+touch "$project/obj/package/obj/stale" "$project/obj/diagnostic/kept" "$project/bin/kept"
+: > "$work/dotnet-args"
+dotnet() { printf '%s\n' "$@" > "$work/dotnet-args"; }
+BUILD_ARGS="-p:BenchmarkPeerlessVersion=1.2.3 -m:1" benchmark_build_options ios ios-arm64
+BUILD_ARGS="-p:BenchmarkPeerlessVersion=1.2.3 -m:1" benchmark_build -p:RuntimeIdentifier=ios-arm64
+if [ -e "$project/obj/package" ]; then fail "package intermediates survived into the next package build"; fi
+expect "package build arguments" "build $project -c Release -p:RuntimeIdentifier=ios-arm64 -p:BenchmarkPeerlessVersion=1.2.3 -m:1 -p:PeerlessDiagnostics=false -p:BenchmarkPeerlessVersion=1.2.3 --artifacts-path $project/obj/package" \
+  "$(tr '\n' ' ' < "$work/dotnet-args" | sed 's/ $//')"
+mkdir -p "$project/obj/package"
+benchmark_build_options ios ios-arm64 -traceRace YES
+benchmark_build
+if [ ! -e "$project/obj/diagnostic/kept" ] || [ ! -e "$project/bin/kept" ] || [ ! -d "$project/obj/package" ]; then
+  fail "a source build removed build output"
+fi
+
+# Cleanup never leaves the two package directories the runners own.
+mkdir -p "$project/saved-package" "$project/obj/memory-trace-package" "$work/outside-package"
+touch "$project/saved-package/kept" "$work/outside-package/kept"
+for isolation in ../saved ../../outside memory-trace/../../saved "" memory-trace; do
+  for target in "ios ios-arm64" "ios iossimulator-arm64" "android android-arm64"; do
+    # shellcheck disable=SC2086 # platform and RID are separate arguments
+    (benchmark_isolation="$isolation" BUILD_ARGS=-p:BenchmarkPeerlessVersion=1.2.3 benchmark_build_options $target &&
+      BUILD_ARGS=-p:BenchmarkPeerlessVersion=1.2.3 benchmark_build) >/dev/null 2>&1 || true
+  done
+done
+if [ ! -e "$project/saved-package/kept" ] || [ ! -e "$work/outside-package/kept" ]; then
+  fail "package cleanup left the runner-owned directories"
+fi
+if [ -e "$project/obj/memory-trace-package" ]; then fail "Android package trace directory was not emptied"; fi
+benchmark_package=1.2.3
+for unexpected in "$project/saved-package" "$project/obj/../saved-package" "$project/obj/package/../../saved-package" "$project/obj" ""; do
+  result=0
+  (benchmark_artifacts="$unexpected" benchmark_build) >/dev/null 2>&1 || result=$?
+  expect "cleanup refuses '$unexpected'" 2 "$result"
+done
+if [ ! -e "$project/saved-package/kept" ] || [ ! -d "$project/obj" ]; then fail "refused cleanup still deleted"; fi
+unset -f dotnet
+project=/tmp/project
 
 # The same on Android 9's "256Kb" format, with main already 16M (nothing to do, and not reported incomplete).
 scenario legacy emulator-5650 16777216 262144 65536 "" FAKE_LEGACY=1
@@ -441,6 +497,16 @@ reject_options() {
 }
 BUILD_ARGS=-p:PeerlessDiagnostics=true reject_options "runner controls PeerlessDiagnostics" android android-arm64
 BUILD_ARGS=/property:peerlessdiagnostics=false reject_options "runner controls PeerlessDiagnostics" ios ios-arm64 -traceRace YES
+BUILD_ARGS=-p:BenchmarkPeerlessVersion=0.1.0-preview.12 reject_options "traceRace needs the source build" android android-arm64 --ez traceRace true
+BUILD_ARGS=/p:benchmarkpeerlessversion=0.1.0-preview.12 reject_options "traceRace needs the source build" ios ios-arm64 -traceRace YES -failRace YES
+BUILD_ARGS="-p:BenchmarkPeerlessVersion=1.0.0 -p:BenchmarkPeerlessVersion=2.0.0" reject_options "BenchmarkPeerlessVersion once" android android-arm64
+BUILD_ARGS="-p:BenchmarkPeerlessVersion= -p:BenchmarkPeerlessVersion=2.0.0" reject_options "BenchmarkPeerlessVersion once" android android-arm64
+BUILD_ARGS=-p:BenchmarkPeerlessVersion=../../bin reject_options "one exact package version" ios ios-arm64
+BUILD_ARGS='-p:BenchmarkPeerlessVersion="1.0.0"' reject_options "one exact package version" ios ios-arm64
+benchmarkpeerlessversion=1.0.0 reject_options "not the environment" android android-arm64
+benchmark_isolation=../saved reject_options "Unsupported benchmark_isolation" ios ios-arm64
+benchmark_isolation=../saved reject_options "Unsupported benchmark_isolation" android android-arm64
+benchmark_isolation=memory-trace reject_options "Unsupported benchmark_isolation" ios iossimulator-arm64
 reject_options "failRace requires traceRace" android android-arm64 --ez failRace true
 reject_options "failRace requires traceRace" ios ios-arm64 -failRace YES
 reject_options "failRace requires traceRace" ios ios-arm64 -failRace YES -traceRace YES -verify NO
