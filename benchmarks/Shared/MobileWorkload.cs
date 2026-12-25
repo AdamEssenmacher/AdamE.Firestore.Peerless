@@ -25,6 +25,13 @@ internal sealed partial class BenchmarkRunner
                 await BenchmarkPhases.SeedAsync(this, collection, plan.SeedSize);
             await SettleAsync(plan.Phase, plan.Size, "before-listen");
             await failures.RunAsync(plan, () => RunCase(plan, collection, writer));
+            if (profile == "repeat")
+            {
+                // Separate disposal from the runtime work triggered by a forced settle.
+                Resource(writer, plan, "disposed", 0);
+                await Task.Delay(TimeSpan.FromSeconds(30));
+                Resource(writer, plan, "idle", 0);
+            }
             await SettleAsync(plan.Phase, plan.Size, "after-remove");
             Resource(writer, plan, "settled", 0);
         }

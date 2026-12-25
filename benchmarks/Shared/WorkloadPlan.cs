@@ -44,6 +44,10 @@ internal sealed record WorkloadPlan(string Phase, int Size, int Rate, int Second
                     yield return new($"blob-{rate}", 10, rate, 30);
                 }
                 break;
+            case "repeat":
+                for (int cycle = 1; cycle <= 6; cycle++)
+                    yield return new($"repeat-{cycle}", 100, 5, 600, 60);
+                break;
             case "soak":
                 yield return new("soak-5", 100, 5, 3600, 60);
                 break;

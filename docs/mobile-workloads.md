@@ -27,6 +27,8 @@ scripts/run-workload.sh ipad "$IPAD_UDID" matrix both
 ALLOW_DEVICE=1 scripts/run-workload.sh android "$ANDROID_SERIAL" soak peerless
 scripts/run-workload.sh iphone "$IPHONE_UDID" soak peerless
 scripts/run-workload.sh ipad "$IPAD_UDID" soak peerless
+ALLOW_DEVICE=1 scripts/run-workload.sh android "$ANDROID_SERIAL" repeat peerless
+scripts/run-workload.sh iphone "$IPHONE_UDID" repeat peerless
 ```
 
 The final argument selects `peerless` (default, direct buffer on Android), `peered` (ordinary binding),
@@ -40,10 +42,41 @@ build settings. Simulator smoke runs do not qualify a release or substitute for 
 | matrix | Five cache/server cycles each at 10, 100, 500 and 1,000 documents. Thirty seconds each at 1, 5 and 10 writes/s for all four sizes plus a single 512 KiB text payload and ten 64 KiB blobs |
 | backlog | 30 seconds per query. First watch the first five of 1,000 documents at 10 writes/s, then full collections of 10, 100, 500 and 1,000 at 10 writes/s, then 1,000 at 5 writes/s |
 | backlog-reverse | Same six cases in reverse order, starting with 1,000 at 5 writes/s |
+| repeat | Six cycles in one process. Each runs 3,000 writes at 5/s on a fresh 100-document collection with a second limited listener and nine replacements. Both listeners are disposed between cycles |
 | soak | At least 3,600 seconds, 18,000 writes targeting 5/s across a 100-document query and a concurrent limit-five query. Replace the latter every 300 writes, 59 times |
 
 The limited secondary query requests metadata changes. Each attachment waits for a server-confirmed snapshot
 at the current version before the writer continues, even if the cache already contains the right documents.
+
+## Repeat on candidate packages
+
+Both benchmark projects normally reference the source tree. For a package rehearsal,
+use a verified feed, with a fresh private package cache and a NuGet configuration
+that maps `AdamE.Firestore.Peerless*` exclusively to the feed as in
+[`build-consumers.py`](../scripts/build-consumers.py). Set
+`BUILD_ARGS="-p:BenchmarkPeerlessVersion=$VERSION -p:RestoreConfigFile=$CONFIG"`
+with an exact version from the verified manifest and a config path without spaces.
+Launch through the runners. They build a package candidate in the benchmark project's
+`obj/package` directory, apart from the source build, and empty it before every
+build. Intermediates from the source tree or an earlier package, such as an
+extracted iOS shim, therefore cannot reach the app. A direct `dotnet build` with
+the property shares `obj` and `bin` with the source build and lacks this guarantee.
+After restore check `obj/package/obj/<project name>/project.assets.json` for the
+expected core, platform and Firestore binding packages. Compare SHA-256 of both
+restored Peerless archives to the manifest before relying on the results. The
+version switch alone does not verify provenance.
+
+Packages contain only the release shim. The runners reject `traceRace` together
+with a package version, so take race traces from the source build.
+
+Each repeat cycle seeds a different collection. This prevents stale initial
+versions, but the in-memory cache can grow as new documents arrive. Take
+ordinary resource readings during writes and on disposal, then again after a
+30-second idle interval. Force a settle before attaching and again after idle
+in every cycle. Compare the native changes at each boundary with the warmed
+medians of cycles 2–6 and with the uninterrupted soak. The report retains peak
+readings from all stages and computes allocation rates over active time alone.
+A new high after settling can warrant a trace even if all handles were disposed.
 
 ## How to read the artifacts
 

@@ -17,7 +17,7 @@ check_workload_launch() {
       done
       return 0
       ;;
-    smoke|matrix|soak|backlog|backlog-reverse)
+    smoke|matrix|soak|repeat|backlog|backlog-reverse)
       if [[ "$platform" == android ]]; then
         [[ $# == 3 && "$1" == --es && "$2" == workload && "$3" == "$profile" ]] && return 0
       else
@@ -53,7 +53,7 @@ benchmark_timeout_seconds() {
     "") ;;
     smoke) base=$((base + 900)) ;;
     matrix|backlog|backlog-reverse) base=$((base + 5400)) ;;
-    soak) base=$((base + 7200)) ;;
+    soak|repeat) base=$((base + 7200)) ;;
     *) echo "Unknown workload profile" >&2; exit 2 ;;
   esac
   case "$expected" in
@@ -98,11 +98,29 @@ check_run_file() {
 
 # Build the native diagnostic variant only for an explicit race trace. Separate .NET intermediate
 # and output directories prevent a diagnostic shim from leaking into a subsequent ordinary build.
-# shellcheck disable=SC2154,SC2034 # project is set by the caller, which consumes benchmark_bin and benchmark_args
+# A package candidate (BenchmarkPeerlessVersion in BUILD_ARGS) and a caller's benchmark_isolation
+# get their own directories for the same reason. Every caller assigns benchmark_isolation first.
+# shellcheck disable=SC2154,SC2034 # project is set by the caller, which consumes the benchmark_* results
 benchmark_build_options() {
-  local platform="$1" rid="$2" diagnostic=false inject=false verify=true key value enabled
+  local platform="$1" rid="$2" diagnostic=false inject=false verify=true key value enabled variant
+  # The name becomes a build directory that a package build empties, so it is never free text.
+  case "$platform:${benchmark_isolation:-}" in
+    *:|android:memory-trace) ;;
+    *) echo "Unsupported benchmark_isolation for $platform." >&2; exit 2 ;;
+  esac
   if grep -Eiq '(^|[[:space:]:;,])PeerlessDiagnostics[[:space:]]*=' <<<"${BUILD_ARGS:-}"; then
     echo "The runner controls PeerlessDiagnostics. Use traceRace instead of setting PeerlessDiagnostics in BUILD_ARGS." >&2
+    exit 2
+  fi
+  # MSBuild also reads properties from the environment, where the directory choice below would miss them.
+  if grep -Eiq '^BenchmarkPeerlessVersion=' <<<"$(env)"; then
+    echo "Select a package with BenchmarkPeerlessVersion in BUILD_ARGS, not the environment." >&2
+    exit 2
+  fi
+  benchmark_package="$(grep -Eio '(^|[[:space:]:;,])BenchmarkPeerlessVersion[[:space:]]*=[^[:space:];,]*' <<<"${BUILD_ARGS:-}" || true)"
+  benchmark_package="${benchmark_package#*=}"
+  if [ -n "$benchmark_package" ] && ! [[ "$benchmark_package" =~ ^[0-9A-Za-z][0-9A-Za-z.+-]*$ ]]; then
+    echo "Set BenchmarkPeerlessVersion once in BUILD_ARGS, to one exact package version." >&2
     exit 2
   fi
   shift 2
@@ -141,12 +159,37 @@ benchmark_build_options() {
     echo "failRace requires traceRace and verification enabled." >&2
     exit 2
   fi
-  benchmark_args=("-p:PeerlessDiagnostics=$diagnostic")
-  benchmark_bin="$project/bin/Release/net11.0-$platform/$rid"
-  if [ "$diagnostic" = true ]; then
-    benchmark_args+=(--artifacts-path "$project/obj/diagnostic")
-    benchmark_bin="$project/obj/diagnostic/bin/${project##*/}/release_$rid"
+  # A package carries only the release shim, so PeerlessDiagnostics would select nothing in it.
+  if [ "$diagnostic" = true ] && [ -n "$benchmark_package" ]; then
+    echo "traceRace needs the source build. Packages contain only the release shim, so remove BenchmarkPeerlessVersion." >&2
+    exit 2
   fi
+  # Repeat the parsed version last so the linked library always matches the chosen directory.
+  benchmark_args=("-p:PeerlessDiagnostics=$diagnostic" "-p:BenchmarkPeerlessVersion=$benchmark_package")
+  benchmark_bin="$project/bin/Release/net11.0-$platform/$rid"
+  variant="${benchmark_isolation:-}"
+  if [ "$diagnostic" = true ]; then variant="${variant:+$variant-}diagnostic"; fi
+  if [ -n "$benchmark_package" ]; then variant="${variant:+$variant-}package"; fi
+  benchmark_artifacts="${variant:+$project/obj/$variant}"
+  if [ -n "$benchmark_artifacts" ]; then
+    benchmark_args+=(--artifacts-path "$benchmark_artifacts")
+    benchmark_bin="$benchmark_artifacts/bin/${project##*/}/release_$rid"
+  fi
+}
+
+# Usage: benchmark_build <extra dotnet build arguments>, after benchmark_build_options.
+# Start every package build from empty intermediates. The iOS SDK keeps an extracted shim until a
+# newer file replaces it, so an older package restored later would stay linked to the previous one.
+# shellcheck disable=SC2154,SC2086 # project is set by the caller; BUILD_ARGS holds separate arguments
+benchmark_build() {
+  if [ -n "$benchmark_package" ]; then
+    # Delete only the two package directories the runners own, whatever the variables hold.
+    case "$benchmark_artifacts" in
+      "${project:?}/obj/package"|"${project:?}/obj/memory-trace-package") rm -rf -- "$benchmark_artifacts" ;;
+      *) echo "Refusing to empty an unexpected package build directory: $benchmark_artifacts" >&2; exit 2 ;;
+    esac
+  fi
+  dotnet build "$project" -c Release "$@" ${BUILD_ARGS:-} "${benchmark_args[@]}"
 }
 
 # A signed device launch may fail before the app creates its first result file.

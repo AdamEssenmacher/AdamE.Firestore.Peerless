@@ -27,6 +27,10 @@
 
   <ItemGroup>
     <PackageReference Include="AdamE.Firebase.iOS.CloudFirestore" />
-    <ProjectReference Include="../../src/AdamE.Firestore.Peerless.iOS/AdamE.Firestore.Peerless.iOS.csproj" />
+    <!-- A package rehearsal (docs/mobile-workloads.md). The package carries only the release shim, so
+         PeerlessDiagnostics selects nothing here. The runners build it in obj/package and reject traceRace. -->
+    <PackageReference Condition="'$(BenchmarkPeerlessVersion)' != ''" Include="AdamE.Firestore.Peerless.iOS"
+                      VersionOverride="[$(BenchmarkPeerlessVersion)]" />
+    <ProjectReference Condition="'$(BenchmarkPeerlessVersion)' == ''" Include="../../src/AdamE.Firestore.Peerless.iOS/AdamE.Firestore.Peerless.iOS.csproj" />
   </ItemGroup>
 </Project>

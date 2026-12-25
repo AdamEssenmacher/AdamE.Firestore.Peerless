@@ -40,7 +40,8 @@ class Workloads(unittest.TestCase):
                                       "" if mode == "peered" else 1024, 4.1])
 
                 def resource(point, active):
-                    run.append(f"resource: {phase},{size},{point},{len(run)*1000},{active},1024,10000,512,0,0,0,0,10")
+                    elapsed = len(run) * (30000 if profile == "repeat" else 1000)
+                    run.append(f"resource: {phase},{size},{point},{elapsed},{active},1024,10000,512,0,0,0,0,10")
 
                 settled.writerow([phase, size, "before-listen"])
                 settled.writerow([phase, size, "after-remove"])
@@ -54,7 +55,8 @@ class Workloads(unittest.TestCase):
                     writes, seconds, swaps = case
                     active = 2 if swaps else 1
                     resource("active", active)
-                    record(writes + 1, "update")  # Updates may coalesce, but the final version is mandatory.
+                    if profile != "repeat":
+                        record(writes + 1, "update")  # Updates may coalesce, but the final version is mandatory.
                     if profile in ("backlog", "backlog-reverse"):
                         if page:
                             run.append(f"restMs: {phase},{size}," + "10," * (writes - 1) + "5")
@@ -65,13 +67,21 @@ class Workloads(unittest.TestCase):
                         stride = writes // (swaps + 1)
                         for v in range(1, writes + 1, stride):
                             record(v, "attach")
+                            if profile == "repeat" and v + stride == writes + 1:
+                                record(writes + 1, "update")
                             record(v + stride, "secondary")
-                        for _ in range(swaps):
+                        if profile != "repeat":
+                            for _ in range(swaps):
+                                resource("replace", active)
+                    for n in range(1, seconds // 10 + 1):
+                        if profile == "repeat" and n % 6 == 0 and n < 60:
                             resource("replace", active)
-                    for _ in range(seconds // 10):
                         resource("sample", active)
                     resource("end", active)
                     run.append(f"delivery: {phase},{size},{writes},{seconds},{writes+1},{swaps},60,0,17")
+                if profile == "repeat":
+                    resource("disposed", 0)
+                    resource("idle", 0)
                 resource("settled", 0)
         (self.out / f"{mode}-run.txt").write_text("\n".join(run))
 
@@ -79,6 +89,49 @@ class Workloads(unittest.TestCase):
         for profile, mode in [("smoke", "peerless"), ("matrix", "peerless-direct"), ("soak", "peered")]:
             self.fixture(profile, mode)
             self.assertIn("Process resources", report.summarize(self.out, profile, mode))
+
+    def test_repeat_preserves_cycle_order_and_requires_idle(self):
+        self.fixture("repeat")
+        summary = report.summarize(self.out, "repeat", "peerless")
+        self.assertIn("| repeat-6 | 512 | 512 | 512 | 512 |", summary)
+        run = self.out / "peerless-run.txt"
+        lines = run.read_text().splitlines()
+        pos = next(i for i, line in enumerate(lines) if line.startswith("resource: repeat-2,100,idle,"))
+        before = next(i for i, line in enumerate(lines) if line.startswith("resource: repeat-2,100,before,"))
+        for idx, replacement in [(pos, lines[pos-1].replace("disposed", "idle")),
+                                 (pos, lines[pos].replace(",0,1024", ",1,1024")),
+                                 (before, lines[before].replace(",10000,", ",0,"))]:
+            with self.subTest(replacement=replacement):
+                run.write_text("\n".join(lines[:idx] + [replacement] + lines[idx+1:]))
+                with self.assertRaises(ValueError):
+                    report.summarize(self.out, "repeat", "peerless")
+        run.write_text("\n".join(lines))
+        path = self.out / "peerless-samples.csv"
+        samples = path.read_text().splitlines()
+        for i, j in [(3, 4), (4, 6), (4, len(samples)-1)]:
+            reordered = samples.copy()
+            reordered.insert(j, reordered.pop(i))
+            path.write_text("\n".join(reordered))
+            with self.assertRaises(ValueError):
+                report.summarize(self.out, "repeat", "peerless")
+
+    def test_repeat_trends_use_only_warmed_samples_and_report_idle_peaks(self):
+        self.fixture("repeat")
+        path = self.out / "peerless-run.txt"
+        lines = path.read_text().splitlines()
+        for i, line in enumerate(lines):
+            if line.startswith("resource:"):
+                fields = line.split(",")
+                if fields[2] == "sample":
+                    fields[7] = fields[0][-1]
+                elif fields[2] == "idle":
+                    fields[7] = "2560"
+                lines[i] = ",".join(fields)
+        path.write_text("\n".join(lines))
+        summary = report.summarize(self.out, "repeat", "peerless")
+        self.assertIn("| Native bytes | 2.0 | 3.0 | 4.0 | 5.0 | 6.0 | Investigate", summary)
+        self.assertIn("| 512 / 2560 / 512 |", summary)
+        self.assertIn("| repeat-1 | 512 | 512 | 2560 | 512 |", summary)
 
     def test_reject_invalid_or_incomplete_evidence(self):
         for file, before, after in [
