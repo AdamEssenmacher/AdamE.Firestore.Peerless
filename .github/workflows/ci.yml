@@ -267,3 +267,5 @@ jobs:
         run: dotnet workload install macos --version "$WORKLOAD_VERSION"
       - name: Verify macOS NuGet dependencies and restore conflicts
         run: python3 scripts/test-package-dependencies.py macOS
+      - name: Test the macOS library against the Firebase SDK
+        run: scripts/test-macos-managed.sh

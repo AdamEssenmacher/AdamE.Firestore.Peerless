@@ -28,3 +28,7 @@ results/**/native-race.txt
 ios/build/
 
 scripts/__pycache__/
+
+# Swift package builds (Package.swift, tests/MacHost)
+.build/
+Package.resolved

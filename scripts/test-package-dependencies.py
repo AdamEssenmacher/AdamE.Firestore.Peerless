@@ -31,7 +31,6 @@ def check_repack(root, platform, package, feed):
     # own binding stamp too, so refreshing only the xcframework is insufficient.
     if platform == "Android":
         stale = [root / AAR]
-        suffix = ".aar"
     else:
         output = root / "src" / package / "bin/Release/net11.0-ios"
         removed = root / "ios/build/obj/iphonesimulator-arm64/Removed.o"
@@ -39,7 +38,6 @@ def check_repack(root, platform, package, feed):
                         "arm64-apple-ios15.0-simulator", "-x", "c", "-c", "-", "-o", removed],
                        input="void obsolete_marker(void) {}", text=True, check=True)
         stale = [root / XC / "ios-arm64/libPeerlessShim.a", output / f"{package}.resources.zip"]
-        suffix = ".resources.zip"
     for path in stale:
         path.write_bytes(b"stale shim")
     if platform == "iOS":
@@ -65,13 +63,18 @@ def check_repack(root, platform, package, feed):
     with ZipFile(feed / "build-triggered" / f"{package}.{VERSION}.nupkg") as built:
         validate(root, built, package, VERSION)
 
+
+def check_defects(root, platform, package, feed):
+    suffix = {"Android": ".aar", "iOS": ".resources.zip", "macOS": ".m"}[platform]
     with ZipFile(feed / f"{package}.{VERSION}.nupkg") as archive:
         for defect in ("missing native asset", "version drift", "stale README", "wrong license",
-                       "unscoped guard"):
+                       "unscoped build file", "missing documentation"):
             broken = BytesIO()
             with ZipFile(broken, "w") as output:
                 for name in archive.namelist():
                     if defect == "missing native asset" and name.endswith(suffix):
+                        continue
+                    if defect == "missing documentation" and name.endswith(".xml"):
                         continue
                     data = archive.read(name)
                     if defect == "version drift" and name.endswith(".nuspec"):
@@ -80,8 +83,8 @@ def check_repack(root, platform, package, feed):
                         data = b"outdated"
                     if defect == "wrong license" and name.endswith(".nuspec"):
                         data = data.replace(b">MIT</license>", b">Apache-2.0</license>")
-                    if defect == "unscoped guard" and name.startswith("buildTransitive/"):
-                        name = f"buildTransitive/{package}.targets"
+                    if defect == "unscoped build file" and name.startswith("build"):
+                        name = f"{name.split('/')[0]}/{name.split('/')[-1]}"
                     output.writestr(name, data)
             with ZipFile(broken) as candidate:
                 try:
@@ -135,6 +138,7 @@ def check(root, platform, feed):
 
     if platform in ("Android", "iOS"):
         check_repack(root, platform, package, feed)
+    check_defects(root, platform, package, feed)
 
     with ZipFile(feed / f"{package}.{VERSION}.nupkg") as archive:
         manifest = ET.fromstring(archive.read(f"{package}.nuspec"))
@@ -178,12 +182,10 @@ def check(root, platform, feed):
 
     cache = subprocess.check_output(["dotnet", "nuget", "locals", "global-packages", "--list", "--force-english-output"],
                                     cwd=ROOT, text=True).strip().split(": ", 1)[1]
-    # Plain net11.0 stands in for any unsupported framework. Its reference pack ships with the SDK. The macOS package
-    # still installs anywhere, because its build/ props aren't in a framework folder.
-    if platform != "macOS":
-        result = restore(framework="net11.0")
-        if result.returncode == 0 or not any("NU1202" in line and package in line for line in result.stdout.splitlines()):
-            sys.exit(f"Expected NU1202 when {package} is installed for an unsupported framework")
+    # Plain net11.0 stands in for any unsupported framework. Its reference pack ships with the SDK.
+    result = restore(framework="net11.0")
+    if result.returncode == 0 or not any("NU1202" in line and package in line for line in result.stdout.splitlines()):
+        sys.exit(f"Expected NU1202 when {package} is installed for an unsupported framework")
     restore().check_returncode()
 
     def resolve():
@@ -194,6 +196,13 @@ def check(root, platform, feed):
         return result
 
     resolve().check_returncode()
+    if platform == "macOS":
+        # The property the README tells apps to use, evaluated from the restored package.
+        swift = subprocess.check_output(["dotnet", "msbuild", project, "-getProperty:PeerlessMacSwiftPackage"],
+                                        cwd=ROOT, stderr=subprocess.DEVNULL, text=True).strip()
+        if not Path(swift).is_relative_to(feed / "isolated") or not (Path(swift) / "Package.swift").is_file():
+            sys.exit(f"PeerlessMacSwiftPackage is not the restored Swift package: {swift!r}")
+        print(f"PeerlessMacSwiftPackage resolved to {Path(swift).resolve()}")
     for name, version in conflicts.items():
         # Include a compile asset so ResolvePackageAssets exposes the overridden
         # version. No fixture code is loaded or executed.
