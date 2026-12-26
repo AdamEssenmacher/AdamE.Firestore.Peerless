@@ -5,7 +5,7 @@ peerless-changes).
 Usage: scripts/compare-ios.py OUT.md RUN_DIR [RUN_DIR ...]
 Runs of the same mode are pooled: each table cell is the median over every matching callback in every run of that mode.
 """
-import csv, re, statistics, sys
+import re, statistics, sys
 from collections import defaultdict
 from pathlib import Path
 
@@ -14,7 +14,7 @@ sys.path.append(str(Path(__file__).resolve().parent))  # python3 -I leaves scrip
 from frames_proof import (PATTERN_PHASES, RULE, SHIPS, asked_from_cold, back_off, bulk_proof, completed_proof,
                           frames_proof, kinds_apart, one_bulk_length, one_frames_format, query_frames)
 from pattern_tables import Patterns, kind_rank
-from settle_points import after_settle, kind_of, last_settled, settle_points
+from settle_points import after_settle, kind_of, last_settled, settle_points, whole_rows
 
 out = Path(sys.argv[1])
 # The documented globs also match rejected launches whose samples remain under pending/.
@@ -55,13 +55,13 @@ for run in runs:
     # As on Android (scripts/settle_points.py): each sample's baseline is the peer table at the last settle point
     # before it, and updates straight after a settle are kept apart (*update, after a settle*), since the previous
     # snapshots' entries are gone then.
-    run_settled = list(csv.DictReader(open(run / f"{mode}-settled.csv")))
+    run_settled = whole_rows(run, f"{mode}-settled.csv")
     run_settles = settle_points(run_settled, "peers")
     for row in run_settled:
         if row["phase"] in ("query", "document"):
             settled[(mode, row["phase"], int(row["size"]), row["point"])].append(int(row["peers"]))
     run_rows = []
-    for row in csv.DictReader(open(run / f"{mode}-samples.csv")):
+    for row in whole_rows(run, f"{mode}-samples.csv"):
         # Partial snapshots are skipped: older runs wrote them under phase "skipped", newer ones as kind "partial".
         if row["phase"] not in PHASES or row["kind"] == "partial":
             continue
@@ -91,10 +91,11 @@ for run in runs:
         ships.add(bool(frames))
         frames_proof(run, text, run_rows, ships=bool(frames))
     pattern_rows = [row for row in run_rows if row["phase"] in PATTERN_PHASES]
-    if pattern_rows:
+    # (A run file with 'event:' or 'bulk:' lines is of such a run even if its samples lost every row of the phase.)
+    if pattern_rows or re.search(r"^event: ", text, re.M):
         for row, kind in patterns.add(run, text, mode, pattern_rows, run_settles, frames):
             samples[(mode, row["phase"], int(row["size"]), kind)].append(row)
-    has_bulk = any(row["phase"] == "bulk" for row in run_rows)
+    has_bulk = any(row["phase"] == "bulk" for row in run_rows) or bool(re.search(r"^bulk: ", text, re.M))
     if has_bulk or mode == "peerless-changes":
         completed_proof(run, text, has_bulk)
     if has_bulk:

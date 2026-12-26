@@ -960,11 +960,18 @@ lacks "android bulk means without changes frames: no back-off" "without asking" 
 lacks "android bulk means without changes frames: no frame kinds" "changes-only" "$means"
 lacks "android bulk means without changes frames: no shared listener" "one listener" "$means"
 rm -rf "$work/py/android/direct-bulk-r1"
+# Nor does a file that ends inside a row's last figure pass, whatever its phase: the row has every column.
+cp -R "$work/py/android/20261103-143548-peered-r1" "$work/py/android/cut-r1"
+printf %s "$(cat "$work/py/android/cut-r1/peered-samples.csv")" > "$work/py/android/cut-r1/cut"
+mv "$work/py/android/cut-r1/cut" "$work/py/android/cut-r1/peered-samples.csv"
+refused "android: samples cut off inside the last figure" "peered-samples.csv has a row that is not whole" cut-refused "$work/py/android/cut-r1"
+rm -rf "$work/py/android/cut-r1"
 # Runs that repeated the bulk cases a different number of times settled at different points, so they aren't pooled.
 cp -R "$work/py/android/changes-r1" "$work/py/android/changes-r2"
 shorter_bulk() { # <a peered-changes run dir>: without the last commit of each case
-  sed -i.bak -e 's/^bulkUpdates: 3 per case/bulkUpdates: 2 per case/' -e '/^bulk: update-[0-9]* [36]:/d' "$1/peered-changes-run.txt"
-  sed -i.bak '/^bulk,1000,[36],/d' "$1/peered-changes-samples.csv"
+  sed -i.bak -e 's/^bulkUpdates: 3 per case/bulkUpdates: 2 per case/' -e '/^bulk: update-[0-9]* [36]:/d' \
+    -e 's/^bulk: update-1000 4:/bulk: update-1000 3:/' -e 's/^bulk: update-1000 5:/bulk: update-1000 4:/' "$1/peered-changes-run.txt"
+  sed -i.bak -e '/^bulk,1000,[36],/d' -e 's/^bulk,1000,4,/bulk,1000,3,/' -e 's/^bulk,1000,5,/bulk,1000,4,/' "$1/peered-changes-samples.csv"
 }
 shorter_bulk "$work/py/android/changes-r2"
 refused "android bulk: runs of different lengths" "repeated each case a different number of times (bulkUpdates: 2, 3)" bulk-refused "$work/py/android/changes-r2"
@@ -977,24 +984,30 @@ bulk_samples_refused() { # <android|ios> <run folder/mode>...
   shift
   for bulk_run in "$@"; do
     bulk_mode="${bulk_run#*/}"
-    spoiled() { # <description> <words of the reason> <samples.csv or run.txt> <sed script>
+    spoiled() { # <description> <words of the reason> <samples.csv, settled.csv or run.txt> <sed script> [more sed options]
       local copy="$work/py/$platform/spoiled"
       rm -rf "$copy"
       cp -R "$work/py/$platform/${bulk_run%/*}" "$copy"
-      sed -i.bak "$4" "$copy/$bulk_mode-$3"
+      sed -i.bak "${@:4}" "$copy/$bulk_mode-$3"
       cmp -s "$copy/$bulk_mode-$3" "$copy/$bulk_mode-$3.bak" && fail "$platform bulk, $bulk_mode: $1: nothing to spoil"
       refused "$platform bulk, $bulk_mode: $1" "$2" bulk-refused "$copy"
       rm -rf "$copy"
     }
     spoiled "samples cut short" "has 6 'bulk:' lines and its samples have 4 bulk updates, which are not of the same callbacks (update-1000 5, update-1000 6)" samples.csv '/^bulk,1000,[56],/d'
+    spoiled "samples cut off before the first bulk one" "has 6 'bulk:' lines and its samples have 0 bulk updates, which are not of the same callbacks (update-250 1, " samples.csv '/^bulk,/d'
+    spoiled "samples cut off inside a row" "$bulk_mode-samples.csv has a row that is not whole" samples.csv '$s/^\(bulk,1000,6,update-1000\),.*/\1/'
+    spoiled "settle points cut off inside a row" "$bulk_mode-settled.csv has a row that is not whole" settled.csv '$s/,[^,]*$//'
     spoiled "a sample twice" "has 6 'bulk:' lines and its samples have 7 bulk updates, which are not of the same callbacks (update-1000 6)" samples.csv '/^bulk,1000,6,/p'
     spoiled "a sample under another case" "are not of the same callbacks (update-1000 4, update-250 4)" samples.csv '/^bulk,1000,4,/s/update-1000/update-250/'
     spoiled "a callback without its line" "has 5 'bulk:' lines and its samples have 6 bulk updates, which are not of the same callbacks (update-250 2)" run.txt '/^bulk: update-250 2:/d'
     spoiled "fewer than it says" "it repeated each bulk case 4 times (bulkUpdates: 4 per case; one commit changes 250 then 1000 of 1000 documents), but it has 3 of update-1000, 3 of update-250" run.txt 's/^bulkUpdates: 3 /bulkUpdates: 4 /'
     spoiled "a case that is missing" "but it has 3 of update-1000, 3 of update-250" run.txt 's/250 then 1000 of/250 then 750 then 1000 of/'
     spoiled "no count of its commits" "no 'bulkUpdates:' line" run.txt '/^bulkUpdates: /d'
+    spoiled "lines out of order" "its 'bulk:' lines are not one run's callbacks in order" run.txt -e '/^bulk: update-250 1:/{h;d;}' -e '/^bulk: update-250 2:/{G;}'
     [ "$bulk_mode" = peered-changes ] ||
       spoiled "a sample of another frame" "the bulk 1000 sample update-1000 5 is of a frame of 729471 bytes, where its run file says 183332" run.txt '/^bulk: update-1000 5:/s/729471/183332/'
+    [ "$bulk_mode" = peered-changes ] ||
+      spoiled "a sample of a frame its line doesn't have" "the bulk 1000 sample update-1000 5 is of a frame of 729471 bytes, where its run file says none" run.txt '/^bulk: update-1000 5:/s/; 729471 bytes//'
   done
 }
 cp -R "$work/py/android/20261103-143804-peerless-direct-r1" "$work/py/android/direct-bulk-r1"
@@ -1219,6 +1232,12 @@ cp -R "$work/py/ios/20261103-155704-peerless-r1" "$work/py/ios/peerless-bulk-r1"
 bulk_rows "$work/py/ios/peerless-bulk-r1" peerless 3 "9000 10000 11000 7000 8000 9000" 4 "30 30 60 11 12 13" "5000 5000 5000 5000 5000 5000"
 bulk_samples_refused ios changes-r1/peered-changes peerless-bulk-r1/peerless
 rm -rf "$work/py/ios/peerless-bulk-r1"
+# Nor does a file that ends inside a row's last figure pass, whatever its phase: the row has every column.
+cp -R "$work/py/ios/20261103-155839-peered-r2" "$work/py/ios/cut-r1"
+printf %s "$(cat "$work/py/ios/cut-r1/peered-samples.csv")" > "$work/py/ios/cut-r1/cut"
+mv "$work/py/ios/cut-r1/cut" "$work/py/ios/cut-r1/peered-samples.csv"
+refused "ios: samples cut off inside the last figure" "peered-samples.csv has a row that is not whole" cut-refused "$work/py/ios/cut-r1"
+rm -rf "$work/py/ios/cut-r1"
 # A run with bulk rows that did not complete is refused whatever its mode: one that says it failed, and one cut short
 # before it said.
 cp -R "$work/py/ios/changes-r1" "$work/py/ios/changes-failed"
@@ -1488,6 +1507,11 @@ local,200,10,ack-80,\1/'
     peered-changes run.txt "/^step: local 200 write-1 1:/s/ without the harness's .*$//"
   pattern_refused "a snapshot without the length of its other list" "an 'event:' line that is not a snapshot the run's check passed" \
     peerless-changes run.txt '/^event: local 200 2 /s/0 without metadata changes/metadata only/'
+  for pattern_mode in "${pattern_modes[@]}"; do
+    pattern_refused "$pattern_mode's samples cut off before the first pattern" "'event:' lines with no sample" "$pattern_mode" samples.csv '1!d'
+  done
+  pattern_refused "a full frame's sample in the binding's mode" "sample trickle 14 is of a frame of 140064 bytes, where its run file says none" \
+    "$direct" run.txt '/^event: churn 200 14 /s/; 140064 bytes//'
   pattern_refused "a sample of another frame" "sample write-1 1 is of a frame of 764 bytes, where its run file says 765" \
     peerless-changes run.txt '/^event: local 200 1 /s/; 764 bytes/; 765 bytes/'
   pattern_refused "a full frame's sample of another frame" "sample trickle 14 is of a frame of 140064 bytes, where its run file says 140065" \

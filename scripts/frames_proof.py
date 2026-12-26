@@ -105,7 +105,7 @@ def frames_proof(run, run_text, rows, ships):
         if how != (due, changed if due == CHANGES else None) and len(arrived) + 1 == int(said.group("seq")):
             sys.exit(f"{run}: the bulk callback {' '.join(callback)} arrived as a {said.group('how')}, where the rule "
                      f"for changes-only frames gives '{ARRIVAL_NAMES[due]}' for a snapshot in which {changed} of "
-                     f"{size} documents changed. Leave the run out.")
+                     f"{size} documents changed (or the run is of a build with another rule). Leave the run out.")
         arrived[callback] = "changes" if how[0] == CHANGES else "full"
     for row in rows:
         if row["phase"] != "bulk" or not row["kind"].startswith("update-"):
@@ -137,14 +137,15 @@ def completed_proof(run, run_text, has_bulk):
 
 
 def frame_bytes_proof(run, of_lines):
-    """Stops unless each sample is of a frame as long as its run-file line says (of_lines: samples, each with that
-    length or None). Samples of another run, or of full frames, can fit the lines in every other way, and the lines
-    are what says which kind of frame a sample measured."""
+    """Stops unless each sample is of a frame as long as its run-file line says, or of none where the line names no
+    length, as the binding's don't (of_lines: samples, each with that length or None). Samples of another run, or of
+    full frames, can fit the lines in every other way, and the lines are what says which kind of frame a sample
+    measured."""
     for row, sent in of_lines:
-        if sent is not None and row["frame_bytes"] != str(sent):
+        if row["frame_bytes"] != ("" if sent is None else str(sent)):
             sys.exit(f"{run}: the {row['phase']} {row['size']} sample {row['kind']} {row['seq']} is of a frame of "
-                     f"{row['frame_bytes'] or 'no'} bytes, where its run file says {sent}, so the run file and the "
-                     "samples are not of the same callbacks. Leave the run out.")
+                     f"{row['frame_bytes'] or 'no'} bytes, where its run file says {'none' if sent is None else sent}, "
+                     "so the run file and the samples are not of the same callbacks. Leave the run out.")
 
 
 def bulk_proof(run, run_text, rows):
@@ -157,7 +158,8 @@ def bulk_proof(run, run_text, rows):
     if not asked:
         sys.exit(f"{run}: a run with bulk rows whose run file has no 'bulkUpdates:' line that says which cases it had "
                  "and how often it repeated each. Leave the run out.")
-    said = Counter(re.findall(r"^bulk: (update-\d+) (\d+): ", run_text, re.M))
+    lines = re.findall(r"^bulk: (update-\d+) (\d+): ", run_text, re.M)
+    said = Counter(lines)
     sizes = {(kind, seq): int(sent) for kind, seq, sent in
              re.findall(r"^bulk: (update-\d+) (\d+): .*; (\d+) bytes$", run_text, re.M)}
     measured = Counter((row["kind"], row["seq"]) for row in rows
@@ -167,8 +169,10 @@ def bulk_proof(run, run_text, rows):
         sys.exit(f"{run}: its run file has {sum(said.values())} 'bulk:' lines and its samples have "
                  f"{sum(measured.values())} bulk updates, which are not of the same callbacks ({', '.join(' '.join(c) for c in apart[:5])}"
                  f"{', …' if len(apart) > 5 else ''}). Leave the run out.")
-    frame_bytes_proof(run, [(row, sizes[(row["kind"], row["seq"])]) for row in rows if (row["kind"], row["seq"]) in sizes
-                            and row["phase"] == "bulk"])
+    if [int(seq) for _, seq in lines] != list(range(1, len(lines) + 1)):
+        sys.exit(f"{run}: its 'bulk:' lines are not one run's callbacks in order. Leave the run out.")
+    frame_bytes_proof(run, [(row, sizes.get((row["kind"], row["seq"]))) for row in rows
+                            if row["phase"] == "bulk" and row["kind"].startswith("update-")])
     repeated = int(asked.group(1))
     cases = Counter(kind for kind, _ in measured.elements())
     if cases != Counter({f"update-{changed}": repeated for changed in asked.group(2).split(" then ")}):
