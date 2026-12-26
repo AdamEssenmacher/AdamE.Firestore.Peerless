@@ -169,10 +169,10 @@ A query listener that sends only changes also differs in these ways:
   Firestore's snapshots-in-sync event also fires for the query's metadata-only
   updates, and each of those costs one native callback on the main thread, and often
   the encoding and decoding of the documents your write changed.
-- **Large batches of your own writes.** If your app repeatedly writes more than a
-  quarter of a result in one batch (and more than 32 documents), and listens without
-  metadata changes, each write costs more than it would in full. The whole result is
-  sent, and Firestore is also asked what changed. The
+- **Large batches of your own writes.** If your app repeatedly writes a large part of a
+  result in one batch and listens without metadata changes, each write can cost more
+  than it would in full: with 1,000 documents 1.3 times as much on a Pixel 9 Pro XL when
+  250 were written, and 1.6 times on it and 1.5 times on an iPhone SE when 750 were. The
   [wire format](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/blob/main/docs/wire-format.md#where-changes-only-frames-cost-more-than-full-frames)
   lists the smaller cases, such as repeated changes to most of a result.
 
@@ -258,7 +258,7 @@ the app. See the [mobile API contract](https://github.com/AdamEssenmacher/AdamE.
   your own work to another thread does not reduce it.
   First loads, large changes and memory still grow with the result, so bound queries,
   starting with about ten documents, and use document listeners for detail views.
-  Single-document updates have been measured on results of up to 1,000 documents.
+  Single-document updates have been measured on results of up to 10,000 documents.
   Then move any expensive processing of your own off the callback thread.
   Measure real update frequency and allocation on your devices using the
   [workload guide](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/blob/main/docs/mobile-workloads.md).

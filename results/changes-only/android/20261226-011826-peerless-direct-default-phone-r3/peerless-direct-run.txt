@@ -1,0 +1,606 @@
+mode: peerless-direct
+launchId: 562663ae4daf42b9acb89cd88524d086
+traceRace: False
+project: demo-peerless
+emulator: 127.0.0.1:8381
+runtime: .NET 11.0.1
+nativeAot: True
+device: Pixel 9 Pro XL API 37 arm64-v8a
+byteArrayCopy: counted
+sizes: 10,100,500,1000
+updatesPerSize: 20
+singleUpdates: 50
+bulkUpdates: 20 per case; one commit changes 250 then 750 then 1000 of 1000 documents
+patterns: local: 10 writes each of 1, 50, 250, 750 of 1000 documents; local-metadata: 10 writes each of 1, 50, 250, 750 of 1000 documents; churn: 2 rounds of 18 commits changing 1000 of 1000 documents, then 24 single-document updates; network: 5 rounds of network off, on and one update, 1000 documents; network-metadata: 5 rounds of network off, on and one update, 1000 documents; limit: 10 commits each of 1, 50 new documents that enter the first 1000 by name
+stopwatchFrequency: 1000000000
+gc: server=False latency=NoGCRegion available=16340099072
+verify: identical (11 documents, 465 values)
+disposeRace: ok (20 disposals from the thread pool while frames arrived, 11 of them while a callback was running; one from inside a callback)
+refusedListen: ok (IllegalStateException: The client has already been terminated); settled GREFs before 74, after 10 refused listens 76
+queryFrames: warmup-10: full; full 4, changes-only 0, not raised 0, skipped callbacks 0
+queryFrames: query-10: full; full 21, changes-only 0, not raised 0, skipped callbacks 0
+queryFrames: query-100: full; full 21, changes-only 0, not raised 0, skipped callbacks 0
+queryFrames: query-500: full; full 21, changes-only 0, not raised 0, skipped callbacks 0
+queryFrames: query-1000: full; full 21, changes-only 0, not raised 0, skipped callbacks 0
+bulk: update-250 1: 250 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-250 2: 250 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-250 3: 250 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-250 4: 250 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-250 5: 250 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-250 6: 250 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-250 7: 250 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-250 8: 250 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-250 9: 250 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-250 10: 250 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-250 11: 250 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-250 12: 250 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-250 13: 250 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-250 14: 250 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-250 15: 250 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-250 16: 250 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-250 17: 250 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-250 18: 250 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-250 19: 250 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-250 20: 250 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-750 21: 750 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-750 22: 750 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-750 23: 750 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-750 24: 750 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-750 25: 750 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-750 26: 750 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-750 27: 750 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-750 28: 750 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-750 29: 750 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-750 30: 750 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-750 31: 750 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-750 32: 750 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-750 33: 750 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-750 34: 750 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-750 35: 750 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-750 36: 750 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-750 37: 750 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-750 38: 750 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-750 39: 750 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-750 40: 750 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-1000 41: 1000 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-1000 42: 1000 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-1000 43: 1000 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-1000 44: 1000 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-1000 45: 1000 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-1000 46: 1000 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-1000 47: 1000 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-1000 48: 1000 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-1000 49: 1000 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-1000 50: 1000 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-1000 51: 1000 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-1000 52: 1000 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-1000 53: 1000 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-1000 54: 1000 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-1000 55: 1000 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-1000 56: 1000 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-1000 57: 1000 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-1000 58: 1000 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-1000 59: 1000 of 1000 documents changed in the callback; full frame; 729471 bytes
+bulk: update-1000 60: 1000 of 1000 documents changed in the callback; full frame; 729471 bytes
+queryFrames: bulk-1000: full; full 61, changes-only 0, not raised 0, skipped callbacks 0
+event: local 1000 0 initial: size 1000, settled, server; list 1000 (0 removed, 1000 structural), 1000 without metadata changes; callback; 730471 bytes
+event: local 1000 1 write-1: size 1000, pending, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+event: local 1000 2 ack-1: size 1000, settled, server; list 1 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-1 1: events 1-2; callback-thread CPU 46.535 ms without the harness's 2.390 ms
+event: local 1000 3 write-1: size 1000, pending, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+event: local 1000 4 ack-1: size 1000, settled, server; list 1 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-1 2: events 3-4; callback-thread CPU 57.125 ms without the harness's 1.925 ms
+event: local 1000 5 write-1: size 1000, pending, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+event: local 1000 6 ack-1: size 1000, settled, server; list 1 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-1 3: events 5-6; callback-thread CPU 59.183 ms without the harness's 1.704 ms
+event: local 1000 7 write-1: size 1000, pending, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+event: local 1000 8 ack-1: size 1000, settled, server; list 1 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-1 4: events 7-8; callback-thread CPU 35.565 ms without the harness's 1.598 ms
+event: local 1000 9 write-1: size 1000, pending, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+event: local 1000 10 ack-1: size 1000, settled, server; list 1 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-1 5: events 9-10; callback-thread CPU 46.141 ms without the harness's 1.800 ms
+event: local 1000 11 write-1: size 1000, pending, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+event: local 1000 12 ack-1: size 1000, settled, server; list 1 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-1 6: events 11-12; callback-thread CPU 48.627 ms without the harness's 3.176 ms
+event: local 1000 13 write-1: size 1000, pending, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+event: local 1000 14 ack-1: size 1000, settled, server; list 1 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-1 7: events 13-14; callback-thread CPU 59.637 ms without the harness's 1.639 ms
+event: local 1000 15 write-1: size 1000, pending, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+event: local 1000 16 ack-1: size 1000, settled, server; list 1 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-1 8: events 15-16; callback-thread CPU 39.792 ms without the harness's 1.719 ms
+event: local 1000 17 write-1: size 1000, pending, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+event: local 1000 18 ack-1: size 1000, settled, server; list 1 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-1 9: events 17-18; callback-thread CPU 42.838 ms without the harness's 1.705 ms
+event: local 1000 19 write-1: size 1000, pending, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+event: local 1000 20 ack-1: size 1000, settled, server; list 1 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-1 10: events 19-20; callback-thread CPU 55.355 ms without the harness's 2.534 ms
+event: local 1000 21 write-50: size 1000, pending, server; list 50 (0 removed, 0 structural), 50 without metadata changes; callback; 730471 bytes
+event: local 1000 22 ack-50: size 1000, settled, server; list 50 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-50 1: events 21-22; callback-thread CPU 43.753 ms without the harness's 2.211 ms
+event: local 1000 23 write-50: size 1000, pending, server; list 50 (0 removed, 0 structural), 50 without metadata changes; callback; 730471 bytes
+event: local 1000 24 ack-50: size 1000, settled, server; list 50 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-50 2: events 23-24; callback-thread CPU 51.614 ms without the harness's 1.893 ms
+event: local 1000 25 write-50: size 1000, pending, server; list 50 (0 removed, 0 structural), 50 without metadata changes; callback; 730471 bytes
+event: local 1000 26 ack-50: size 1000, settled, server; list 50 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-50 3: events 25-26; callback-thread CPU 54.408 ms without the harness's 1.507 ms
+event: local 1000 27 write-50: size 1000, pending, server; list 50 (0 removed, 0 structural), 50 without metadata changes; callback; 730471 bytes
+event: local 1000 28 ack-50: size 1000, settled, server; list 50 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-50 4: events 27-28; callback-thread CPU 43.341 ms without the harness's 1.871 ms
+event: local 1000 29 write-50: size 1000, pending, server; list 50 (0 removed, 0 structural), 50 without metadata changes; callback; 730471 bytes
+event: local 1000 30 ack-50: size 1000, settled, server; list 50 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-50 5: events 29-30; callback-thread CPU 40.613 ms without the harness's 1.770 ms
+event: local 1000 31 write-50: size 1000, pending, server; list 50 (0 removed, 0 structural), 50 without metadata changes; callback; 730471 bytes
+event: local 1000 32 ack-50: size 1000, settled, server; list 50 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-50 6: events 31-32; callback-thread CPU 47.444 ms without the harness's 2.229 ms
+event: local 1000 33 write-50: size 1000, pending, server; list 50 (0 removed, 0 structural), 50 without metadata changes; callback; 730471 bytes
+event: local 1000 34 ack-50: size 1000, settled, server; list 50 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-50 7: events 33-34; callback-thread CPU 57.720 ms without the harness's 3.072 ms
+event: local 1000 35 write-50: size 1000, pending, server; list 50 (0 removed, 0 structural), 50 without metadata changes; callback; 730471 bytes
+event: local 1000 36 ack-50: size 1000, settled, server; list 50 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-50 8: events 35-36; callback-thread CPU 45.005 ms without the harness's 1.841 ms
+event: local 1000 37 write-50: size 1000, pending, server; list 50 (0 removed, 0 structural), 50 without metadata changes; callback; 730471 bytes
+event: local 1000 38 ack-50: size 1000, settled, server; list 50 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-50 9: events 37-38; callback-thread CPU 40.306 ms without the harness's 2.205 ms
+event: local 1000 39 write-50: size 1000, pending, server; list 50 (0 removed, 0 structural), 50 without metadata changes; callback; 730471 bytes
+event: local 1000 40 ack-50: size 1000, settled, server; list 50 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-50 10: events 39-40; callback-thread CPU 54.575 ms without the harness's 2.811 ms
+event: local 1000 41 write-250: size 1000, pending, server; list 250 (0 removed, 0 structural), 250 without metadata changes; callback; 730471 bytes
+event: local 1000 42 ack-250: size 1000, settled, server; list 250 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-250 1: events 41-42; callback-thread CPU 38.759 ms without the harness's 2.501 ms
+event: local 1000 43 write-250: size 1000, pending, server; list 250 (0 removed, 0 structural), 250 without metadata changes; callback; 730471 bytes
+event: local 1000 44 ack-250: size 1000, settled, server; list 250 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-250 2: events 43-44; callback-thread CPU 55.720 ms without the harness's 2.956 ms
+event: local 1000 45 write-250: size 1000, pending, server; list 250 (0 removed, 0 structural), 250 without metadata changes; callback; 730471 bytes
+event: local 1000 46 ack-250: size 1000, settled, server; list 250 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-250 3: events 45-46; callback-thread CPU 58.243 ms without the harness's 2.991 ms
+event: local 1000 47 write-250: size 1000, pending, server; list 250 (0 removed, 0 structural), 250 without metadata changes; callback; 730471 bytes
+event: local 1000 48 ack-250: size 1000, settled, server; list 250 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-250 4: events 47-48; callback-thread CPU 38.118 ms without the harness's 16.337 ms
+event: local 1000 49 write-250: size 1000, pending, server; list 250 (0 removed, 0 structural), 250 without metadata changes; callback; 730471 bytes
+event: local 1000 50 ack-250: size 1000, settled, server; list 250 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-250 5: events 49-50; callback-thread CPU 46.136 ms without the harness's 2.189 ms
+event: local 1000 51 write-250: size 1000, pending, server; list 250 (0 removed, 0 structural), 250 without metadata changes; callback; 730471 bytes
+event: local 1000 52 ack-250: size 1000, settled, server; list 250 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-250 6: events 51-52; callback-thread CPU 43.887 ms without the harness's 2.431 ms
+event: local 1000 53 write-250: size 1000, pending, server; list 250 (0 removed, 0 structural), 250 without metadata changes; callback; 730471 bytes
+event: local 1000 54 ack-250: size 1000, settled, server; list 250 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-250 7: events 53-54; callback-thread CPU 55.663 ms without the harness's 3.115 ms
+event: local 1000 55 write-250: size 1000, pending, server; list 250 (0 removed, 0 structural), 250 without metadata changes; callback; 730471 bytes
+event: local 1000 56 ack-250: size 1000, settled, server; list 250 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-250 8: events 55-56; callback-thread CPU 53.457 ms without the harness's 2.034 ms
+event: local 1000 57 write-250: size 1000, pending, server; list 250 (0 removed, 0 structural), 250 without metadata changes; callback; 730471 bytes
+event: local 1000 58 ack-250: size 1000, settled, server; list 250 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-250 9: events 57-58; callback-thread CPU 40.554 ms without the harness's 13.616 ms
+event: local 1000 59 write-250: size 1000, pending, server; list 250 (0 removed, 0 structural), 250 without metadata changes; callback; 730471 bytes
+event: local 1000 60 ack-250: size 1000, settled, server; list 250 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-250 10: events 59-60; callback-thread CPU 38.487 ms without the harness's 2.061 ms
+event: local 1000 61 write-750: size 1000, pending, server; list 750 (0 removed, 0 structural), 750 without metadata changes; callback; 730471 bytes
+event: local 1000 62 ack-750: size 1000, settled, server; list 750 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-750 1: events 61-62; callback-thread CPU 49.784 ms without the harness's 2.699 ms
+event: local 1000 63 write-750: size 1000, pending, server; list 750 (0 removed, 0 structural), 750 without metadata changes; callback; 730471 bytes
+event: local 1000 64 ack-750: size 1000, settled, server; list 750 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-750 2: events 63-64; callback-thread CPU 52.893 ms without the harness's 2.965 ms
+event: local 1000 65 write-750: size 1000, pending, server; list 750 (0 removed, 0 structural), 750 without metadata changes; callback; 730471 bytes
+event: local 1000 66 ack-750: size 1000, settled, server; list 750 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-750 3: events 65-66; callback-thread CPU 55.156 ms without the harness's 2.093 ms
+event: local 1000 67 write-750: size 1000, pending, server; list 750 (0 removed, 0 structural), 750 without metadata changes; callback; 730471 bytes
+event: local 1000 68 ack-750: size 1000, settled, server; list 750 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-750 4: events 67-68; callback-thread CPU 58.944 ms without the harness's 2.237 ms
+event: local 1000 69 write-750: size 1000, pending, server; list 750 (0 removed, 0 structural), 750 without metadata changes; callback; 730471 bytes
+event: local 1000 70 ack-750: size 1000, settled, server; list 750 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-750 5: events 69-70; callback-thread CPU 52.624 ms without the harness's 1.957 ms
+event: local 1000 71 write-750: size 1000, pending, server; list 750 (0 removed, 0 structural), 750 without metadata changes; callback; 730471 bytes
+event: local 1000 72 ack-750: size 1000, settled, server; list 750 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-750 6: events 71-72; callback-thread CPU 54.498 ms without the harness's 2.364 ms
+event: local 1000 73 write-750: size 1000, pending, server; list 750 (0 removed, 0 structural), 750 without metadata changes; callback; 730471 bytes
+event: local 1000 74 ack-750: size 1000, settled, server; list 750 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-750 7: events 73-74; callback-thread CPU 43.915 ms without the harness's 15.677 ms
+event: local 1000 75 write-750: size 1000, pending, server; list 750 (0 removed, 0 structural), 750 without metadata changes; callback; 730471 bytes
+event: local 1000 76 ack-750: size 1000, settled, server; list 750 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-750 8: events 75-76; callback-thread CPU 42.338 ms without the harness's 2.128 ms
+event: local 1000 77 write-750: size 1000, pending, server; list 750 (0 removed, 0 structural), 750 without metadata changes; callback; 730471 bytes
+event: local 1000 78 ack-750: size 1000, settled, server; list 750 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-750 9: events 77-78; callback-thread CPU 43.829 ms without the harness's 2.555 ms
+event: local 1000 79 write-750: size 1000, pending, server; list 750 (0 removed, 0 structural), 750 without metadata changes; callback; 730471 bytes
+event: local 1000 80 ack-750: size 1000, settled, server; list 750 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: local 1000 write-750 10: events 79-80; callback-thread CPU 44.729 ms without the harness's 2.347 ms
+queryFrames: local-1000: full; full 41, changes-only 0, not raised 0, skipped callbacks 0
+event: local-metadata 1000 0 initial: size 1000, settled, server; list 1000 (0 removed, 1000 structural), 1000 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 1 write-1: size 1000, pending, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 2 ack-1: size 1000, settled, server; list 1 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-1 1: events 1-2; callback-thread CPU 86.678 ms without the harness's 3.838 ms
+event: local-metadata 1000 3 write-1: size 1000, pending, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 4 ack-1: size 1000, settled, server; list 1 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-1 2: events 3-4; callback-thread CPU 73.617 ms without the harness's 3.253 ms
+event: local-metadata 1000 5 write-1: size 1000, pending, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 6 ack-1: size 1000, settled, server; list 1 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-1 3: events 5-6; callback-thread CPU 65.545 ms without the harness's 3.897 ms
+event: local-metadata 1000 7 write-1: size 1000, pending, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 8 ack-1: size 1000, settled, server; list 1 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-1 4: events 7-8; callback-thread CPU 83.509 ms without the harness's 3.753 ms
+event: local-metadata 1000 9 write-1: size 1000, pending, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 10 ack-1: size 1000, settled, server; list 1 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-1 5: events 9-10; callback-thread CPU 71.651 ms without the harness's 3.746 ms
+event: local-metadata 1000 11 write-1: size 1000, pending, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 12 ack-1: size 1000, settled, server; list 1 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-1 6: events 11-12; callback-thread CPU 81.829 ms without the harness's 3.315 ms
+event: local-metadata 1000 13 write-1: size 1000, pending, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 14 ack-1: size 1000, settled, server; list 1 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-1 7: events 13-14; callback-thread CPU 84.098 ms without the harness's 4.571 ms
+event: local-metadata 1000 15 write-1: size 1000, pending, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 16 ack-1: size 1000, settled, server; list 1 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-1 8: events 15-16; callback-thread CPU 81.592 ms without the harness's 3.943 ms
+event: local-metadata 1000 17 write-1: size 1000, pending, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 18 ack-1: size 1000, settled, server; list 1 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-1 9: events 17-18; callback-thread CPU 74.878 ms without the harness's 3.682 ms
+event: local-metadata 1000 19 write-1: size 1000, pending, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 20 ack-1: size 1000, settled, server; list 1 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-1 10: events 19-20; callback-thread CPU 79.152 ms without the harness's 3.813 ms
+event: local-metadata 1000 21 write-50: size 1000, pending, server; list 50 (0 removed, 0 structural), 50 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 22 ack-50: size 1000, settled, server; list 50 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-50 1: events 21-22; callback-thread CPU 97.057 ms without the harness's 4.268 ms
+event: local-metadata 1000 23 write-50: size 1000, pending, server; list 50 (0 removed, 0 structural), 50 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 24 ack-50: size 1000, settled, server; list 50 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-50 2: events 23-24; callback-thread CPU 75.234 ms without the harness's 3.131 ms
+event: local-metadata 1000 25 write-50: size 1000, pending, server; list 50 (0 removed, 0 structural), 50 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 26 ack-50: size 1000, settled, server; list 50 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-50 3: events 25-26; callback-thread CPU 71.846 ms without the harness's 3.635 ms
+event: local-metadata 1000 27 write-50: size 1000, pending, server; list 50 (0 removed, 0 structural), 50 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 28 ack-50: size 1000, settled, server; list 50 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-50 4: events 27-28; callback-thread CPU 87.192 ms without the harness's 4.247 ms
+event: local-metadata 1000 29 write-50: size 1000, pending, server; list 50 (0 removed, 0 structural), 50 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 30 ack-50: size 1000, settled, server; list 50 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-50 5: events 29-30; callback-thread CPU 80.398 ms without the harness's 3.702 ms
+event: local-metadata 1000 31 write-50: size 1000, pending, server; list 50 (0 removed, 0 structural), 50 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 32 ack-50: size 1000, settled, server; list 50 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-50 6: events 31-32; callback-thread CPU 80.956 ms without the harness's 4.224 ms
+event: local-metadata 1000 33 write-50: size 1000, pending, server; list 50 (0 removed, 0 structural), 50 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 34 ack-50: size 1000, settled, server; list 50 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-50 7: events 33-34; callback-thread CPU 72.548 ms without the harness's 3.324 ms
+event: local-metadata 1000 35 write-50: size 1000, pending, server; list 50 (0 removed, 0 structural), 50 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 36 ack-50: size 1000, settled, server; list 50 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-50 8: events 35-36; callback-thread CPU 84.981 ms without the harness's 20.322 ms
+event: local-metadata 1000 37 write-50: size 1000, pending, server; list 50 (0 removed, 0 structural), 50 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 38 ack-50: size 1000, settled, server; list 50 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-50 9: events 37-38; callback-thread CPU 72.222 ms without the harness's 3.397 ms
+event: local-metadata 1000 39 write-50: size 1000, pending, server; list 50 (0 removed, 0 structural), 50 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 40 ack-50: size 1000, settled, server; list 50 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-50 10: events 39-40; callback-thread CPU 85.104 ms without the harness's 18.741 ms
+event: local-metadata 1000 41 write-250: size 1000, pending, server; list 250 (0 removed, 0 structural), 250 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 42 ack-250: size 1000, settled, server; list 250 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-250 1: events 41-42; callback-thread CPU 82.382 ms without the harness's 4.418 ms
+event: local-metadata 1000 43 write-250: size 1000, pending, server; list 250 (0 removed, 0 structural), 250 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 44 ack-250: size 1000, settled, server; list 250 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-250 2: events 43-44; callback-thread CPU 87.034 ms without the harness's 3.383 ms
+event: local-metadata 1000 45 write-250: size 1000, pending, server; list 250 (0 removed, 0 structural), 250 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 46 ack-250: size 1000, settled, server; list 250 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-250 3: events 45-46; callback-thread CPU 75.538 ms without the harness's 3.589 ms
+event: local-metadata 1000 47 write-250: size 1000, pending, server; list 250 (0 removed, 0 structural), 250 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 48 ack-250: size 1000, settled, server; list 250 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-250 4: events 47-48; callback-thread CPU 99.417 ms without the harness's 5.023 ms
+event: local-metadata 1000 49 write-250: size 1000, pending, server; list 250 (0 removed, 0 structural), 250 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 50 ack-250: size 1000, settled, server; list 250 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-250 5: events 49-50; callback-thread CPU 82.078 ms without the harness's 4.331 ms
+event: local-metadata 1000 51 write-250: size 1000, pending, server; list 250 (0 removed, 0 structural), 250 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 52 ack-250: size 1000, settled, server; list 250 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-250 6: events 51-52; callback-thread CPU 93.603 ms without the harness's 3.580 ms
+event: local-metadata 1000 53 write-250: size 1000, pending, server; list 250 (0 removed, 0 structural), 250 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 54 ack-250: size 1000, settled, server; list 250 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-250 7: events 53-54; callback-thread CPU 69.683 ms without the harness's 3.720 ms
+event: local-metadata 1000 55 write-250: size 1000, pending, server; list 250 (0 removed, 0 structural), 250 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 56 ack-250: size 1000, settled, server; list 250 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-250 8: events 55-56; callback-thread CPU 91.995 ms without the harness's 4.452 ms
+event: local-metadata 1000 57 write-250: size 1000, pending, server; list 250 (0 removed, 0 structural), 250 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 58 ack-250: size 1000, settled, server; list 250 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-250 9: events 57-58; callback-thread CPU 67.415 ms without the harness's 18.052 ms
+event: local-metadata 1000 59 write-250: size 1000, pending, server; list 250 (0 removed, 0 structural), 250 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 60 ack-250: size 1000, settled, server; list 250 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-250 10: events 59-60; callback-thread CPU 87.336 ms without the harness's 5.659 ms
+event: local-metadata 1000 61 write-750: size 1000, pending, server; list 750 (0 removed, 0 structural), 750 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 62 ack-750: size 1000, settled, server; list 750 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-750 1: events 61-62; callback-thread CPU 94.643 ms without the harness's 5.417 ms
+event: local-metadata 1000 63 write-750: size 1000, pending, server; list 750 (0 removed, 0 structural), 750 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 64 ack-750: size 1000, settled, server; list 750 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-750 2: events 63-64; callback-thread CPU 98.825 ms without the harness's 3.882 ms
+event: local-metadata 1000 65 write-750: size 1000, pending, server; list 750 (0 removed, 0 structural), 750 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 66 ack-750: size 1000, settled, server; list 750 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-750 3: events 65-66; callback-thread CPU 76.145 ms without the harness's 15.481 ms
+event: local-metadata 1000 67 write-750: size 1000, pending, server; list 750 (0 removed, 0 structural), 750 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 68 ack-750: size 1000, settled, server; list 750 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-750 4: events 67-68; callback-thread CPU 89.651 ms without the harness's 4.372 ms
+event: local-metadata 1000 69 write-750: size 1000, pending, server; list 750 (0 removed, 0 structural), 750 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 70 ack-750: size 1000, settled, server; list 750 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-750 5: events 69-70; callback-thread CPU 90.765 ms without the harness's 17.913 ms
+event: local-metadata 1000 71 write-750: size 1000, pending, server; list 750 (0 removed, 0 structural), 750 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 72 ack-750: size 1000, settled, server; list 750 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-750 6: events 71-72; callback-thread CPU 74.812 ms without the harness's 4.305 ms
+event: local-metadata 1000 73 write-750: size 1000, pending, server; list 750 (0 removed, 0 structural), 750 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 74 ack-750: size 1000, settled, server; list 750 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-750 7: events 73-74; callback-thread CPU 98.600 ms without the harness's 5.929 ms
+event: local-metadata 1000 75 write-750: size 1000, pending, server; list 750 (0 removed, 0 structural), 750 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 76 ack-750: size 1000, settled, server; list 750 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-750 8: events 75-76; callback-thread CPU 91.122 ms without the harness's 5.393 ms
+event: local-metadata 1000 77 write-750: size 1000, pending, server; list 750 (0 removed, 0 structural), 750 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 78 ack-750: size 1000, settled, server; list 750 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-750 9: events 77-78; callback-thread CPU 101.369 ms without the harness's 5.625 ms
+event: local-metadata 1000 79 write-750: size 1000, pending, server; list 750 (0 removed, 0 structural), 750 without metadata changes; callback; 739471 bytes
+event: local-metadata 1000 80 ack-750: size 1000, settled, server; list 750 (0 removed, 0 structural), 0 without metadata changes; callback; 739471 bytes
+step: local-metadata 1000 write-750 10: events 79-80; callback-thread CPU 103.471 ms without the harness's 4.235 ms
+queryFrames: local-metadata-1000: full; full 81, changes-only 0, not raised 0, skipped callbacks 0
+event: churn 1000 0 initial: size 1000, settled, server; list 1000 (0 removed, 1000 structural), 1000 without metadata changes; callback; 730471 bytes
+event: churn 1000 1 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 1: events 1-1; callback-thread CPU 45.833 ms without the harness's 2.743 ms
+event: churn 1000 2 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 2: events 2-2; callback-thread CPU 52.779 ms without the harness's 2.436 ms
+event: churn 1000 3 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 3: events 3-3; callback-thread CPU 35.856 ms without the harness's 2.047 ms
+event: churn 1000 4 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 4: events 4-4; callback-thread CPU 55.023 ms without the harness's 1.916 ms
+event: churn 1000 5 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 5: events 5-5; callback-thread CPU 51.928 ms without the harness's 1.743 ms
+event: churn 1000 6 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 6: events 6-6; callback-thread CPU 53.978 ms without the harness's 1.763 ms
+event: churn 1000 7 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 7: events 7-7; callback-thread CPU 35.881 ms without the harness's 14.297 ms
+event: churn 1000 8 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 8: events 8-8; callback-thread CPU 37.364 ms without the harness's 2.355 ms
+event: churn 1000 9 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 9: events 9-9; callback-thread CPU 35.634 ms without the harness's 1.941 ms
+event: churn 1000 10 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 10: events 10-10; callback-thread CPU 48.199 ms without the harness's 1.994 ms
+event: churn 1000 11 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 11: events 11-11; callback-thread CPU 36.222 ms without the harness's 2.057 ms
+event: churn 1000 12 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 12: events 12-12; callback-thread CPU 54.075 ms without the harness's 1.654 ms
+event: churn 1000 13 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 13: events 13-13; callback-thread CPU 48.078 ms without the harness's 2.213 ms
+event: churn 1000 14 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 14: events 14-14; callback-thread CPU 52.170 ms without the harness's 1.752 ms
+event: churn 1000 15 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 15: events 15-15; callback-thread CPU 33.518 ms without the harness's 14.191 ms
+event: churn 1000 16 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 16: events 16-16; callback-thread CPU 37.496 ms without the harness's 2.449 ms
+event: churn 1000 17 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 17: events 17-17; callback-thread CPU 41.446 ms without the harness's 2.096 ms
+event: churn 1000 18 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 18: events 18-18; callback-thread CPU 42.955 ms without the harness's 1.823 ms
+event: churn 1000 19 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 1: events 19-19; callback-thread CPU 47.366 ms without the harness's 1.823 ms
+event: churn 1000 20 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 2: events 20-20; callback-thread CPU 52.080 ms without the harness's 1.371 ms
+event: churn 1000 21 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 3: events 21-21; callback-thread CPU 32.262 ms without the harness's 1.852 ms
+event: churn 1000 22 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 4: events 22-22; callback-thread CPU 36.524 ms without the harness's 2.233 ms
+event: churn 1000 23 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 5: events 23-23; callback-thread CPU 44.110 ms without the harness's 2.095 ms
+event: churn 1000 24 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 6: events 24-24; callback-thread CPU 47.061 ms without the harness's 1.539 ms
+event: churn 1000 25 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 7: events 25-25; callback-thread CPU 36.301 ms without the harness's 2.375 ms
+event: churn 1000 26 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 8: events 26-26; callback-thread CPU 30.311 ms without the harness's 1.792 ms
+event: churn 1000 27 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 9: events 27-27; callback-thread CPU 43.168 ms without the harness's 1.757 ms
+event: churn 1000 28 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 10: events 28-28; callback-thread CPU 48.733 ms without the harness's 1.347 ms
+event: churn 1000 29 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 11: events 29-29; callback-thread CPU 29.925 ms without the harness's 1.747 ms
+event: churn 1000 30 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 12: events 30-30; callback-thread CPU 35.470 ms without the harness's 1.694 ms
+event: churn 1000 31 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 13: events 31-31; callback-thread CPU 45.287 ms without the harness's 1.900 ms
+event: churn 1000 32 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 14: events 32-32; callback-thread CPU 55.491 ms without the harness's 1.449 ms
+event: churn 1000 33 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 15: events 33-33; callback-thread CPU 30.055 ms without the harness's 1.876 ms
+event: churn 1000 34 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 16: events 34-34; callback-thread CPU 34.376 ms without the harness's 1.866 ms
+event: churn 1000 35 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 17: events 35-35; callback-thread CPU 44.768 ms without the harness's 1.790 ms
+event: churn 1000 36 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 18: events 36-36; callback-thread CPU 51.187 ms without the harness's 1.343 ms
+event: churn 1000 37 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 19: events 37-37; callback-thread CPU 39.928 ms without the harness's 1.727 ms
+event: churn 1000 38 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 20: events 38-38; callback-thread CPU 34.393 ms without the harness's 1.896 ms
+event: churn 1000 39 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 21: events 39-39; callback-thread CPU 45.379 ms without the harness's 1.825 ms
+event: churn 1000 40 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 22: events 40-40; callback-thread CPU 49.900 ms without the harness's 1.573 ms
+event: churn 1000 41 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 23: events 41-41; callback-thread CPU 31.122 ms without the harness's 1.823 ms
+event: churn 1000 42 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 24: events 42-42; callback-thread CPU 33.874 ms without the harness's 1.773 ms
+event: churn 1000 43 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 19: events 43-43; callback-thread CPU 45.628 ms without the harness's 2.376 ms
+event: churn 1000 44 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 20: events 44-44; callback-thread CPU 51.466 ms without the harness's 2.224 ms
+event: churn 1000 45 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 21: events 45-45; callback-thread CPU 40.033 ms without the harness's 1.832 ms
+event: churn 1000 46 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 22: events 46-46; callback-thread CPU 53.952 ms without the harness's 1.814 ms
+event: churn 1000 47 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 23: events 47-47; callback-thread CPU 49.510 ms without the harness's 1.636 ms
+event: churn 1000 48 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 24: events 48-48; callback-thread CPU 39.488 ms without the harness's 15.182 ms
+event: churn 1000 49 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 25: events 49-49; callback-thread CPU 39.791 ms without the harness's 2.235 ms
+event: churn 1000 50 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 26: events 50-50; callback-thread CPU 41.051 ms without the harness's 2.232 ms
+event: churn 1000 51 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 27: events 51-51; callback-thread CPU 38.587 ms without the harness's 2.147 ms
+event: churn 1000 52 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 28: events 52-52; callback-thread CPU 50.604 ms without the harness's 1.850 ms
+event: churn 1000 53 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 29: events 53-53; callback-thread CPU 50.316 ms without the harness's 1.923 ms
+event: churn 1000 54 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 30: events 54-54; callback-thread CPU 36.102 ms without the harness's 2.125 ms
+event: churn 1000 55 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 31: events 55-55; callback-thread CPU 50.606 ms without the harness's 2.540 ms
+event: churn 1000 56 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 32: events 56-56; callback-thread CPU 41.591 ms without the harness's 1.843 ms
+event: churn 1000 57 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 33: events 57-57; callback-thread CPU 53.152 ms without the harness's 2.565 ms
+event: churn 1000 58 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 34: events 58-58; callback-thread CPU 49.622 ms without the harness's 2.092 ms
+event: churn 1000 59 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 35: events 59-59; callback-thread CPU 41.414 ms without the harness's 2.129 ms
+event: churn 1000 60 churn: size 1000, settled, server; list 1000 (0 removed, 0 structural), 1000 without metadata changes; callback; 730471 bytes
+step: churn 1000 churn 36: events 60-60; callback-thread CPU 38.711 ms without the harness's 1.994 ms
+event: churn 1000 61 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 25: events 61-61; callback-thread CPU 45.433 ms without the harness's 1.454 ms
+event: churn 1000 62 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 26: events 62-62; callback-thread CPU 39.825 ms without the harness's 1.818 ms
+event: churn 1000 63 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 27: events 63-63; callback-thread CPU 35.834 ms without the harness's 11.450 ms
+event: churn 1000 64 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 28: events 64-64; callback-thread CPU 33.444 ms without the harness's 1.701 ms
+event: churn 1000 65 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 29: events 65-65; callback-thread CPU 44.728 ms without the harness's 1.440 ms
+event: churn 1000 66 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 30: events 66-66; callback-thread CPU 43.818 ms without the harness's 1.968 ms
+event: churn 1000 67 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 31: events 67-67; callback-thread CPU 37.480 ms without the harness's 14.562 ms
+event: churn 1000 68 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 32: events 68-68; callback-thread CPU 34.417 ms without the harness's 1.680 ms
+event: churn 1000 69 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 33: events 69-69; callback-thread CPU 48.040 ms without the harness's 1.643 ms
+event: churn 1000 70 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 34: events 70-70; callback-thread CPU 44.080 ms without the harness's 2.236 ms
+event: churn 1000 71 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 35: events 71-71; callback-thread CPU 33.181 ms without the harness's 17.028 ms
+event: churn 1000 72 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 36: events 72-72; callback-thread CPU 36.199 ms without the harness's 1.738 ms
+event: churn 1000 73 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 37: events 73-73; callback-thread CPU 35.653 ms without the harness's 1.632 ms
+event: churn 1000 74 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 38: events 74-74; callback-thread CPU 47.366 ms without the harness's 1.788 ms
+event: churn 1000 75 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 39: events 75-75; callback-thread CPU 34.368 ms without the harness's 12.447 ms
+event: churn 1000 76 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 40: events 76-76; callback-thread CPU 34.812 ms without the harness's 1.722 ms
+event: churn 1000 77 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 41: events 77-77; callback-thread CPU 45.444 ms without the harness's 1.381 ms
+event: churn 1000 78 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 42: events 78-78; callback-thread CPU 36.721 ms without the harness's 2.248 ms
+event: churn 1000 79 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 43: events 79-79; callback-thread CPU 37.095 ms without the harness's 17.025 ms
+event: churn 1000 80 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 44: events 80-80; callback-thread CPU 33.554 ms without the harness's 1.835 ms
+event: churn 1000 81 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 45: events 81-81; callback-thread CPU 43.931 ms without the harness's 1.474 ms
+event: churn 1000 82 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 46: events 82-82; callback-thread CPU 43.192 ms without the harness's 1.780 ms
+event: churn 1000 83 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 47: events 83-83; callback-thread CPU 33.849 ms without the harness's 11.354 ms
+event: churn 1000 84 trickle: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 730471 bytes
+step: churn 1000 trickle 48: events 84-84; callback-thread CPU 35.258 ms without the harness's 1.845 ms
+queryFrames: churn-1000: full; full 85, changes-only 0, not raised 0, skipped callbacks 0
+event: network 1000 0 initial: size 1000, settled, server; list 1000 (0 removed, 1000 structural), 1000 without metadata changes; callback; 732471 bytes
+event: network 1000 1 offline: size 1000, settled, cache; list 0 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: network 1000 offline 1: events 1-1; callback-thread CPU 3.574 ms without the harness's 0.305 ms
+event: network 1000 2 online: size 1000, settled, server; list 0 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: network 1000 online 1: events 2-2; callback-thread CPU 1.450 ms without the harness's 0.306 ms
+event: network 1000 3 update: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 732471 bytes
+step: network 1000 update 1: events 3-3; callback-thread CPU 44.068 ms without the harness's 1.826 ms
+event: network 1000 4 offline: size 1000, settled, cache; list 0 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: network 1000 offline 2: events 4-4; callback-thread CPU 2.754 ms without the harness's 0.179 ms
+event: network 1000 5 online: size 1000, settled, server; list 0 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: network 1000 online 2: events 5-5; callback-thread CPU 1.668 ms without the harness's 0.149 ms
+event: network 1000 6 update: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 732471 bytes
+step: network 1000 update 2: events 6-6; callback-thread CPU 57.118 ms without the harness's 2.159 ms
+event: network 1000 7 offline: size 1000, settled, cache; list 0 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: network 1000 offline 3: events 7-7; callback-thread CPU 1.385 ms without the harness's 0.102 ms
+event: network 1000 8 online: size 1000, settled, server; list 0 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: network 1000 online 3: events 8-8; callback-thread CPU 3.123 ms without the harness's 0.190 ms
+event: network 1000 9 update: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 732471 bytes
+step: network 1000 update 3: events 9-9; callback-thread CPU 56.864 ms without the harness's 1.537 ms
+event: network 1000 10 offline: size 1000, settled, cache; list 0 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: network 1000 offline 4: events 10-10; callback-thread CPU 1.239 ms without the harness's 0.096 ms
+event: network 1000 11 online: size 1000, settled, server; list 0 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: network 1000 online 4: events 11-11; callback-thread CPU 1.232 ms without the harness's 0.140 ms
+event: network 1000 12 update: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 732471 bytes
+step: network 1000 update 4: events 12-12; callback-thread CPU 34.610 ms without the harness's 1.817 ms
+event: network 1000 13 offline: size 1000, settled, cache; list 0 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: network 1000 offline 5: events 13-13; callback-thread CPU 0.609 ms without the harness's 0.065 ms
+event: network 1000 14 online: size 1000, settled, server; list 0 (0 removed, 0 structural), 0 without metadata changes; no callback
+step: network 1000 online 5: events 14-14; callback-thread CPU 1.478 ms without the harness's 0.180 ms
+event: network 1000 15 update: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 732471 bytes
+step: network 1000 update 5: events 15-15; callback-thread CPU 41.632 ms without the harness's 1.834 ms
+queryFrames: network-1000: full; full 6, changes-only 0, not raised 0, skipped callbacks 0
+event: network-metadata 1000 0 initial: size 1000, settled, server; list 1000 (0 removed, 1000 structural), 1000 without metadata changes; callback; 741471 bytes
+event: network-metadata 1000 1 offline: size 1000, settled, cache; list 0 (0 removed, 0 structural), 0 without metadata changes; callback; 741471 bytes
+step: network-metadata 1000 offline 1: events 1-1; callback-thread CPU 44.133 ms without the harness's 2.168 ms
+event: network-metadata 1000 2 online: size 1000, settled, server; list 0 (0 removed, 0 structural), 0 without metadata changes; callback; 741471 bytes
+step: network-metadata 1000 online 1: events 2-2; callback-thread CPU 51.765 ms without the harness's 1.453 ms
+event: network-metadata 1000 3 update: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 741471 bytes
+step: network-metadata 1000 update 1: events 3-3; callback-thread CPU 35.351 ms without the harness's 2.133 ms
+event: network-metadata 1000 4 offline: size 1000, settled, cache; list 0 (0 removed, 0 structural), 0 without metadata changes; callback; 741471 bytes
+step: network-metadata 1000 offline 2: events 4-4; callback-thread CPU 23.940 ms without the harness's 1.382 ms
+event: network-metadata 1000 5 online: size 1000, settled, server; list 0 (0 removed, 0 structural), 0 without metadata changes; callback; 741471 bytes
+step: network-metadata 1000 online 2: events 5-5; callback-thread CPU 25.657 ms without the harness's 2.355 ms
+event: network-metadata 1000 6 update: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 741471 bytes
+step: network-metadata 1000 update 2: events 6-6; callback-thread CPU 37.634 ms without the harness's 8.684 ms
+event: network-metadata 1000 7 offline: size 1000, settled, cache; list 0 (0 removed, 0 structural), 0 without metadata changes; callback; 741471 bytes
+step: network-metadata 1000 offline 3: events 7-7; callback-thread CPU 23.186 ms without the harness's 0.991 ms
+event: network-metadata 1000 8 online: size 1000, settled, server; list 0 (0 removed, 0 structural), 0 without metadata changes; callback; 741471 bytes
+step: network-metadata 1000 online 3: events 8-8; callback-thread CPU 28.976 ms without the harness's 1.871 ms
+event: network-metadata 1000 9 update: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 741471 bytes
+step: network-metadata 1000 update 3: events 9-9; callback-thread CPU 46.024 ms without the harness's 2.109 ms
+event: network-metadata 1000 10 offline: size 1000, settled, cache; list 0 (0 removed, 0 structural), 0 without metadata changes; callback; 741471 bytes
+step: network-metadata 1000 offline 4: events 10-10; callback-thread CPU 36.486 ms without the harness's 2.186 ms
+event: network-metadata 1000 11 online: size 1000, settled, server; list 0 (0 removed, 0 structural), 0 without metadata changes; callback; 741471 bytes
+step: network-metadata 1000 online 4: events 11-11; callback-thread CPU 43.896 ms without the harness's 1.614 ms
+event: network-metadata 1000 12 update: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 741471 bytes
+step: network-metadata 1000 update 4: events 12-12; callback-thread CPU 43.843 ms without the harness's 1.482 ms
+event: network-metadata 1000 13 offline: size 1000, settled, cache; list 0 (0 removed, 0 structural), 0 without metadata changes; callback; 741471 bytes
+step: network-metadata 1000 offline 5: events 13-13; callback-thread CPU 34.623 ms without the harness's 2.054 ms
+event: network-metadata 1000 14 online: size 1000, settled, server; list 0 (0 removed, 0 structural), 0 without metadata changes; callback; 741471 bytes
+step: network-metadata 1000 online 5: events 14-14; callback-thread CPU 43.305 ms without the harness's 2.406 ms
+event: network-metadata 1000 15 update: size 1000, settled, server; list 1 (0 removed, 0 structural), 1 without metadata changes; callback; 741471 bytes
+step: network-metadata 1000 update 5: events 15-15; callback-thread CPU 43.242 ms without the harness's 1.664 ms
+queryFrames: network-metadata-1000: full; full 16, changes-only 0, not raised 0, skipped callbacks 0
+event: limit 1000 0 initial: size 1000, settled, server; list 1000 (0 removed, 1000 structural), 1000 without metadata changes; callback; 730471 bytes
+event: limit 1000 1 enter-1: size 1000, settled, server; list 2 (1 removed, 2 structural), 2 without metadata changes; callback; 730487 bytes
+step: limit 1000 enter-1 1: events 1-1; callback-thread CPU 47.214 ms without the harness's 3.136 ms
+event: limit 1000 2 enter-1: size 1000, settled, server; list 2 (1 removed, 2 structural), 2 without metadata changes; callback; 730507 bytes
+step: limit 1000 enter-1 2: events 2-2; callback-thread CPU 36.991 ms without the harness's 2.216 ms
+event: limit 1000 3 enter-1: size 1000, settled, server; list 2 (1 removed, 2 structural), 2 without metadata changes; callback; 730527 bytes
+step: limit 1000 enter-1 3: events 3-3; callback-thread CPU 38.368 ms without the harness's 2.230 ms
+event: limit 1000 4 enter-1: size 1000, settled, server; list 2 (1 removed, 2 structural), 2 without metadata changes; callback; 730547 bytes
+step: limit 1000 enter-1 4: events 4-4; callback-thread CPU 50.683 ms without the harness's 1.805 ms
+event: limit 1000 5 enter-1: size 1000, settled, server; list 2 (1 removed, 2 structural), 2 without metadata changes; callback; 730561 bytes
+step: limit 1000 enter-1 5: events 5-5; callback-thread CPU 52.169 ms without the harness's 1.325 ms
+event: limit 1000 6 enter-1: size 1000, settled, server; list 2 (1 removed, 2 structural), 2 without metadata changes; callback; 730575 bytes
+step: limit 1000 enter-1 6: events 6-6; callback-thread CPU 47.033 ms without the harness's 1.575 ms
+event: limit 1000 7 enter-1: size 1000, settled, server; list 2 (1 removed, 2 structural), 2 without metadata changes; callback; 730589 bytes
+step: limit 1000 enter-1 7: events 7-7; callback-thread CPU 33.125 ms without the harness's 2.265 ms
+event: limit 1000 8 enter-1: size 1000, settled, server; list 2 (1 removed, 2 structural), 2 without metadata changes; callback; 730607 bytes
+step: limit 1000 enter-1 8: events 8-8; callback-thread CPU 54.449 ms without the harness's 2.533 ms
+event: limit 1000 9 enter-1: size 1000, settled, server; list 2 (1 removed, 2 structural), 2 without metadata changes; callback; 730623 bytes
+step: limit 1000 enter-1 9: events 9-9; callback-thread CPU 52.127 ms without the harness's 1.426 ms
+event: limit 1000 10 enter-1: size 1000, settled, server; list 2 (1 removed, 2 structural), 2 without metadata changes; callback; 730643 bytes
+step: limit 1000 enter-1 10: events 10-10; callback-thread CPU 50.862 ms without the harness's 1.440 ms
+event: limit 1000 11 enter-50: size 1000, settled, server; list 100 (50 removed, 100 structural), 100 without metadata changes; callback; 731499 bytes
+step: limit 1000 enter-50 1: events 11-11; callback-thread CPU 39.312 ms without the harness's 2.257 ms
+event: limit 1000 12 enter-50: size 1000, settled, server; list 100 (50 removed, 100 structural), 100 without metadata changes; callback; 732359 bytes
+step: limit 1000 enter-50 2: events 12-12; callback-thread CPU 49.856 ms without the harness's 1.585 ms
+event: limit 1000 13 enter-50: size 1000, settled, server; list 100 (50 removed, 100 structural), 100 without metadata changes; callback; 733202 bytes
+step: limit 1000 enter-50 3: events 13-13; callback-thread CPU 43.454 ms without the harness's 1.513 ms
+event: limit 1000 14 enter-50: size 1000, settled, server; list 100 (50 removed, 100 structural), 100 without metadata changes; callback; 733994 bytes
+step: limit 1000 enter-50 4: events 14-14; callback-thread CPU 40.548 ms without the harness's 0.897 ms
+event: limit 1000 15 enter-50: size 1000, settled, server; list 100 (50 removed, 100 structural), 100 without metadata changes; callback; 734881 bytes
+step: limit 1000 enter-50 5: events 15-15; callback-thread CPU 29.615 ms without the harness's 15.826 ms
+event: limit 1000 16 enter-50: size 1000, settled, server; list 100 (50 removed, 100 structural), 100 without metadata changes; callback; 735693 bytes
+step: limit 1000 enter-50 6: events 16-16; callback-thread CPU 42.132 ms without the harness's 2.322 ms
+event: limit 1000 17 enter-50: size 1000, settled, server; list 100 (50 removed, 100 structural), 100 without metadata changes; callback; 736451 bytes
+step: limit 1000 enter-50 7: events 17-17; callback-thread CPU 33.538 ms without the harness's 1.777 ms
+event: limit 1000 18 enter-50: size 1000, settled, server; list 100 (50 removed, 100 structural), 100 without metadata changes; callback; 737361 bytes
+step: limit 1000 enter-50 8: events 18-18; callback-thread CPU 44.745 ms without the harness's 1.511 ms
+event: limit 1000 19 enter-50: size 1000, settled, server; list 100 (50 removed, 100 structural), 100 without metadata changes; callback; 738068 bytes
+step: limit 1000 enter-50 9: events 19-19; callback-thread CPU 48.344 ms without the harness's 1.279 ms
+event: limit 1000 20 enter-50: size 1000, settled, server; list 100 (50 removed, 100 structural), 100 without metadata changes; callback; 738970 bytes
+step: limit 1000 enter-50 10: events 20-20; callback-thread CPU 49.187 ms without the harness's 2.329 ms
+queryFrames: limit-1000: full; full 21, changes-only 0, not raised 0, skipped callbacks 0
+outcome: completed

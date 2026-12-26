@@ -76,7 +76,9 @@ for run in runs:
         if row["phase"] == "bulk" and row["kind"].startswith("update-"):
             row["settled"] = after_settle(run_settles, row)
             commits[(mode, int(row["size"]), row["kind"])].append(row)
-    host = (run / "host.txt").read_text() if (run / "host.txt").exists() else ""
+    # The phases a failed run finished can be pooled by naming its pending/ folder. Its name and host.txt are the parent's.
+    home = run.parent if run.name == "pending" else run
+    host = (home / "host.txt").read_text() if (home / "host.txt").exists() else ""
     loads = re.findall(r"load averages?: ([\d.]+)", host)
     text = (run / f"{mode}-run.txt").read_text()
     # The same checks as compare-android.py makes, and the same code (scripts/frames_proof.py): a peerless-changes
@@ -111,7 +113,7 @@ for run in runs:
     if mode == "peerless-changes":
         changes_only = re.findall(r"^verifyChanges: (.*)$", text, re.M)
         same += "; changes-only frames: " + (changes_only[-1].replace("|", "\\|") if changes_only else "?")
-    notes.append(f"| {run.name} | {mode} | {note('outcome')} | {' → '.join(loads) if loads else '?'} | "
+    notes.append(f"| {home.name} | {mode} | {note('outcome')} | {' → '.join(loads) if loads else '?'} | "
                  f"{note('verify')} | {same} | {removal} |")
 
 

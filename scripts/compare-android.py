@@ -133,7 +133,9 @@ for run in runs:
     for m in re.finditer(r"^\| (\w+) \| (\d+) \| ([\w-]+) \| (\d+) \| (\d+) \|", summary, re.M):
         if m.group(1) in ("query", "document"):
             art[(mode, m.group(1), int(m.group(2)), m.group(3))].append(int(m.group(4)))
-    host = (run / "host.txt").read_text() if (run / "host.txt").exists() else ""
+    # The phases a failed run finished can be pooled by naming its pending/ folder. Its name and host.txt are the parent's.
+    home = run.parent if run.name == "pending" else run
+    host = (home / "host.txt").read_text() if (home / "host.txt").exists() else ""
     loads = re.findall(r"load averages?: ([\d.]+)", host)
     # The last verify note wins: a check that noted its verdict and then threw is noted again as THREW. Pipes are
     # escaped so the note stays in its Markdown table cell.
@@ -146,7 +148,7 @@ for run in runs:
         verify = (f"{verify if verify else '?'}; changes-only frames: "
                   + (changes_only[-1].replace("|", "\\|") if changes_only else "?"))
     outcome = re.search(r"^outcome: (.*)$", run_text, re.M)
-    notes.append(f"| {run.name} | {mode} | {outcome.group(1) if outcome else '?'} | "
+    notes.append(f"| {home.name} | {mode} | {outcome.group(1) if outcome else '?'} | "
                  f"{' → '.join(loads) if loads else '?'} | {verify if verify else '?'} |")
 
 

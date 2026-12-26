@@ -76,9 +76,11 @@ A listener that uses changes-only frames has these side effects:
   carries them.
 - It keeps its last result alive. See [Reading and retaining data](#reading-and-retaining-data).
 - One pattern costs clearly more than with full frames: an app that listens without
-  metadata changes and repeatedly writes, in one batch, more than 32 documents and more
-  than a quarter of the result. Each such write sends the whole result, and the shim also
-  asks Firestore what changed, to learn whether the app is shown the write. The
+  metadata changes and repeatedly writes a large part of the result in one batch. When a
+  batch has more than 32 documents and more than a quarter of the result, each write after
+  the first sends the whole result, and the shim also asks Firestore what changed, to learn
+  whether the app is shown the write. A somewhat smaller batch can cost more too, because its
+  acknowledgement is sent as well. The
   [wire format](wire-format.md#where-changes-only-frames-cost-more-than-full-frames)
   explains this and the smaller cases.
 

@@ -287,14 +287,18 @@ its snapshot is therefore found only after step 3 has decided, and that decision
   the acknowledgement of a write.
 - **Nothing, and any base is given up**, in every other case. The list with metadata changes is longer than that or
   contradicts its snapshot. Or this snapshot or the one before has pending writes and there is no such list, because
-  the encoder is backing off, asked for the list without metadata changes first, or couldn't get one. .NET's result is
+  the encoder had no usable base, is backing off, asked for the list without metadata changes first, or couldn't get one. .NET's result is
   now behind, so the next snapshot the app is shown is a full frame.
 
 An empty list *without* metadata changes never keeps the base by itself. It says that the app isn't shown the snapshot,
 not that no document was replaced: it leaves out the documents whose pending state alone changed.
 
-A frame that isn't raised is work the app never sees the result of, done to keep the base. By the costs measured so
-far that stops paying when about a third of the result was written, which is why a longer list isn't sent.
+A frame that isn't raised is work the app never sees the result of, done to keep the base. The alternative is to give
+the base up, and then the next write costs a full frame and a list without metadata changes. Estimated from
+[the costs measured](../results/changes-only/FINDINGS-default.md#writes-by-the-app-itself) for batches of 50, 250 and
+750 of 1,000 documents, keeping the base stops being the cheaper of the two when about a third of the result was written
+on an iPhone SE, and a little under a quarter on a Pixel 9 Pro XL. That is why a longer list isn't sent. A listener of
+full frames is cheaper than either from a smaller batch on: roughly 15% of the result on the Pixel and 30% on the iPhone.
 
 A callback that sends nothing takes no sequence number. A frame that isn't raised takes one like any other.
 
@@ -323,14 +327,16 @@ Otherwise it asks for the list, and still sends a full frame when
 
 In every other case it sends a changes-only frame, however much of the result that carries. For documents changed in
 place, sending the changes once the list has been built was measured (on Android) to cost about the same as sending
-everything, even for the whole of a 1,000-document result, so nothing is gained by falling back. Documents that move,
-are added or are removed were not measured, and applying them is work for the decoder that a full frame doesn't ask
-of it.
+everything, even for the whole of a 1,000-document result, so nothing is gained by falling back. Of documents that are
+added or removed, only up to 50 at a time entering a `limit` query of 1,000 were measured, where a changes-only frame
+cost far less than a full one. Larger numbers were not, and applying them is work for the decoder that a full frame
+doesn't ask of it.
 
 ### The back-off
 
-Asking for the list with metadata changes was measured (on Android) to cost about as much per change as encoding and
-decoding the document, and its length is only known once it has been built. So after a *large* list the encoder sends
+Asking for the list with metadata changes is dear: when all of 1,000 documents changed, it added about four fifths of a
+full frame's cost on a Pixel 9 Pro XL and about two fifths on an iPhone SE. Its length is only known once it has been
+built. So after a *large* list the encoder sends
 the next snapshots that could have been changes-only frames in full, without asking: 1 after the first large list, 2
 after the next, and 4 after each one that follows. The first list that isn't large ends the back-off, and the next
 large one starts at 1 again. iOS uses the same rule.
@@ -339,8 +345,9 @@ A list is large when its changes plus the documents it carries outnumber the new
 place, that is when more than half of the result changed. A list with more than 1,024 structural changes is also large
 when those are more than a quarter of the new result.
 
-The maximum of 4 is the best of 2, 4, 8 and 16 on both platforms by the costs measured so far, over bursts of 1 to 60
-changes of a whole result, each burst followed by 24 changes of one document.
+The maximum of 4 is the best of 2, 4, 8 and 16 by
+[the costs measured](../results/changes-only/FINDINGS-default.md#many-documents-changing-at-once) on a Pixel 9 Pro XL and
+an iPhone SE, over bursts of 1 to 60 changes of a whole result, each burst followed by 24 changes of one document.
 
 What counts toward the back-off, and what doesn't:
 
@@ -390,9 +397,13 @@ Android always delivers on the main thread.
   batch changes more documents than a frame that isn't raised may list, every acknowledgement gives up the base. Each
   write after the first is then a full frame plus a list without metadata changes of the documents written, because
   without a base only that list says whether the app is shown the write. A listener of full frames pays for the frame
-  alone. This is known and accepted.
+  alone. With 750 of 1,000 documents written each time, that came to 1.6 times a full-frames listener's cost on a Pixel 9
+  Pro XL and 1.5 times on an iPhone SE. Smaller batches can cost more too, through the acknowledgement's frame: with 250
+  written it was 1.3 times on the Pixel, but less than a full-frames listener's cost on the iPhone. This is known and
+  accepted.
 - **Repeated changes to most of the result.** A list is paid for before it turns out to be large. The back-off brings
-  that down to one snapshot in five while such changes go on.
+  that down to one snapshot in five while such changes go on. Eighteen changes of a whole result in a row cost 1.13 times
+  what they cost a full-frames listener on the Pixel and 1.14 times on the iPhone.
 - **Batch writes to a small result, by an app that didn't ask for metadata changes.** An acknowledgement of up to 32
   changes is sent whatever the size of the result. In a result of fewer than 128 documents that can be more than a
   quarter of it, and the write's two lists, the acknowledgement's one and the two frames can then cost more than one

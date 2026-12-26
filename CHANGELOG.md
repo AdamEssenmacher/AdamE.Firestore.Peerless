@@ -23,8 +23,8 @@ covers compatibility, qualification and rollback.
   - Each of these listeners keeps the documents of its last result in memory until it is disposed or fails, even when
     the app no longer holds that snapshot.
   - One pattern costs clearly more than full frames: an app that listens without metadata changes and repeatedly
-    writes, in one batch, more than a quarter of a result (and more than 32 documents). Each write then sends the whole
-    result, and Firestore is also asked what changed, only to learn whether the app is shown the write. The
+    writes a large part of a result in one batch. With 1,000 documents such a write cost 1.3 times as much on a Pixel 9
+    Pro XL when 250 were written, and 1.6 times (1.5 on an iPhone SE) when 750 were. The
     [wire format](docs/wire-format.md#where-changes-only-frames-cost-more-than-full-frames) explains this and the
     smaller cases, such as repeated changes to most of a result.
 - Detect unsupported values explicitly. Handle terminal errors by creating a new registration after recovery.
@@ -49,10 +49,12 @@ before enabling the replacement. Review [listener ownership and threading](docs/
   metadata-only ones included. Other query listeners usually transfer only the changed documents after the first
   snapshot, and the full result again after large changes. Query size and update rate still affect callback cost.
   The [workload guide](docs/mobile-workloads.md) describes how to measure this in your environment.
-- Changes-only frames have not been measured on results of more than 1,000 documents. Each update allocates at least
+- Changes-only frames have not been measured on results of more than 10,000 documents. Each update allocates at least
   8 bytes per document of the result, however little changed.
 - The mobile shims and managed assemblies must match. Manually substituted binaries or excluded NuGet
   build targets can bypass dependency checks.
 - Physical background/resume evidence does not establish a guaranteed suspension duration. Two historical
-  [Pixel timeouts](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/72) remain unexplained.
+  [Pixel timeouts](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/72) can no longer be explained for
+  certain. A later one was traced to
+  [the benchmark flooding the Firestore emulator](results/changes-only/FINDINGS-default.md#what-the-dispose-race-timeout-was).
 - The mobile preview excludes macOS. Internal rehearsal identifiers do not denote public releases.

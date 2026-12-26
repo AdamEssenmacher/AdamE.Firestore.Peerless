@@ -249,16 +249,23 @@ result. Peerless still has no public list of changes. Full frames remain
 - for a snapshot where they are cheaper or safer, for example after most of the result changed;
 - for apps that set the `AdamE.Firestore.Peerless.FullQueryFrames` AppContext switch to `true`.
 
-[An earlier build](results/changes-only/PROTOTYPE.md) of changes-only frames was measured on the Pixel, an Android
-emulator and an iOS simulator, but not on an iPhone. For a large, frequently changing result, measure for yourself:
-run the `peerless-changes` mode against `peered-changes`.
+[Measured on both phones](results/changes-only/FINDINGS-default.md), Peerless took less time than the
+`DocumentChanges` listener when one document changed at a time. The exception is the first few updates (four at most)
+after most of a result changed, which are sent in full. Median ms on the callback thread:
 
-What is not claimed: no result of more than 1,000 documents has been measured with changes-only frames. Each update
-allocates at least 8 bytes per document of the result, however little changed, so its allocation still grows with the
-result. And
+| One document changed, of | Pixel: `DocumentChanges` | Pixel: Peerless | iPhone: `DocumentChanges` | iPhone: Peerless |
+|---:|---:|---:|---:|---:|
+| 10 | 2.92 | **0.66** | 4.93 | **0.48** |
+| 1,000 | 3.09 | **0.72** | 1.71 | **0.12** |
+| 5,000 | 4.93 | **1.20** | 2.28 | **0.14** |
+
+At 10,000 documents an update took 1.41 ms on the Pixel and 0.15 ms on the iPhone.
+
+What is not claimed: no result of more than 10,000 documents has been measured. Each update allocates at least 8 bytes
+per document of the result, however little changed, so its allocation still grows with the result. And
 [some patterns](docs/wire-format.md#where-changes-only-frames-cost-more-than-full-frames) cost more than with full
-frames, above all repeated batch writes to more than a quarter of a result by an app that listens without metadata
-changes.
+frames, above all repeated batch writes to a large part of a result by an app that listens without metadata changes: up
+to 1.6 times as much in these measurements, and on the Pixel already when a quarter of the result was written.
 
 Findings: [step 1, peered baseline](results/android-peered/FINDINGS.md) and
 [peered vs Peerless](results/android/FINDINGS.md).

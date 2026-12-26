@@ -1429,6 +1429,9 @@ if [ -d "$root/results/changes-only/android" ]; then
   republished compare-android.py "$root/results/changes-only/android/COMPARISON-devices.md" "$root"/results/changes-only/android/*-device-r*
   republished compare-android.py "$root/results/changes-only/android/COMPARISON-prototype.md" "$root"/results/changes-only/android/*-backoff-r*
   republished compare-android.py "$root/results/changes-only/android/COMPARISON-prototype-pixel.md" "$root"/results/changes-only/android/*-backoff-pixel-r*
+  republished compare-android.py "$root/results/changes-only/android/COMPARISON-default-devices.md" "$root"/results/changes-only/android/*-default-phone-r*
+  republished compare-android.py "$root/results/changes-only/android/COMPARISON-sizes-devices.md" \
+    "$root"/results/changes-only/android/*-sizes-phone-r* "$root"/results/changes-only/android/*-sizes-phone-failed/pending
 fi
 # The iOS ones too. Their run folders are named by their time where a plainer pattern would also match run folders
 # that are not the comparison's (the load check and the tip check in results/ios, and any later run in
@@ -1440,6 +1443,8 @@ if [ -d "$root/results/changes-only/ios" ]; then
   republished compare-ios.py "$root/results/changes-only/ios/COMPARISON.md" "$root"/results/changes-only/ios/20261225-011*-r[12]
   republished compare-ios.py "$root/results/changes-only/ios/COMPARISON-devices.md" "$root"/results/changes-only/ios/20261225-01[34]*-device-r[12]
   republished compare-ios.py "$root/results/changes-only/ios/COMPARISON-prototype.md" "$root"/results/changes-only/ios/20261225-1[67]*-backoff-r[12]
+  republished compare-ios.py "$root/results/changes-only/ios/COMPARISON-default-devices.md" "$root"/results/changes-only/ios/*-default-phone-r*
+  republished compare-ios.py "$root/results/changes-only/ios/COMPARISON-sizes-devices.md" "$root"/results/changes-only/ios/*-sizes-phone-r*
 fi
 pending="$work/py/ios/rejected-peerless-r2"
 mkdir -p "$pending/pending"

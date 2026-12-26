@@ -1,0 +1,24 @@
+mode: peered-changes
+launchId: 3b8fcfb0a2bb4a44ba94550181fe79c8
+traceRace: False
+project: demo-peerless
+emulator: 127.0.0.1:8381
+runtime: .NET 11.0.1
+nativeAot: True
+device: Pixel 9 Pro XL API 37 arm64-v8a
+byteArrayCopy: counted
+sizes: 1000,5000,10000
+updatesPerSize: 20
+singleUpdates: 50
+stopwatchFrequency: 1000000000
+gc: server=False latency=NoGCRegion available=16340099072
+verify: identical (11 documents, 465 values)
+verifyChanges: same as a full conversion (4 snapshots; 6 added, 1 removed, 1 moved, 1 replaced)
+disposeRace: ok (20 disposals from the thread pool while frames arrived, 11 of them while a callback was running; one from inside a callback)
+refusedListen: ok (IllegalStateException: The client has already been terminated); settled GREFs before 82, after 10 refused listens 84
+queryFrames: warmup-10: binding
+queryFrames: query-1000: binding
+queryFrames: query-5000: binding
+queryFrames: query-10000: binding
+failure: System.OperationCanceledException: OperationCanceled |    at System.Threading.Channels.AsyncOperation`2.GetResult(Int16) |    at AdamE.Firestore.Peerless.Benchmarks.BenchmarkPhases.<NextAsync>d__18`1.MoveNext() | --- End of stack trace from previous location --- |    at AdamE.Firestore.Peerless.Benchmarks.BenchmarkPhases.<ListenAsync>d__16`1.MoveNext() | --- End of stack trace from previous location --- |    at AdamE.Firestore.Peerless.Benchmarks.BenchmarkPhases.<PhaseAsync>d__15`1.MoveNext() | --- End of stack trace from previous location --- |    at AdamE.Firestore.Peerless.Benchmarks.BenchmarkPhases.<RunAsync>d__3`1.MoveNext() | --- End of stack trace from previous location --- |    at AdamE.Firestore.Peerless.Benchmarks.BenchmarkRunner.<RunAsync>d__25.MoveNext()
+outcome: failed

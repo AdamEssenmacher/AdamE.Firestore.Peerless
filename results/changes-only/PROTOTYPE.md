@@ -1,7 +1,8 @@
 # Changes-only frames: a prototype for Android and iOS
 
 Status: this describes and measured a build from before changes-only frames became the default for query listeners.
-[The wire format](../../docs/wire-format.md#version-11-changes-only-frames) describes them as they are now.
+[The wire format](../../docs/wire-format.md#version-11-changes-only-frames) describes them as they are now, and
+[the default's findings](FINDINGS-default.md) have their cost on both phones.
 
 Date: 2026-12-25. Pixel 9 Pro XL (Android 17, API 37) and an Android emulator (API 36, arm64, on a Mac), Release
 NativeAOT on .NET 11, two runs per mode on each, modes alternated. Tables:
