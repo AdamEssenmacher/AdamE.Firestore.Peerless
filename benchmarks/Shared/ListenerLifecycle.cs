@@ -3,7 +3,7 @@ using System.Threading.Channels;
 
 namespace AdamE.Firestore.Peerless.Benchmarks;
 
-/// <summary>A persistent listener and a page-scoped one. The host alone advances the document version.</summary>
+/// <summary>A persistent listener and a page-scoped one. The host alone advances the result's version.</summary>
 internal sealed class ListenerLifecycle(
     Func<Action<long>, Action<Exception>, IDisposable> listen,
     Action<string> record,

@@ -170,7 +170,7 @@ internal sealed class ListenerStress(
         {
             Interlocked.Increment(ref owner.errors);
             int count = Interlocked.Increment(ref terminal);
-            owner.violations.Enqueue($"listener={id} terminal={count} {error.GetType().Name}");
+            owner.violations.Enqueue($"listener={id} terminal={count} {error.GetType().Name}: {error.Message}");
             Reached.TrySetException(error);
         }
 

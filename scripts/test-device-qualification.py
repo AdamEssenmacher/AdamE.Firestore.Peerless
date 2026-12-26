@@ -316,6 +316,37 @@ class PhysicalQualification(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, "stress: .*query frame"):
                         report(root)
 
+    def test_listener_result_is_optional_and_needs_changes_only_frames(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root, "iphone")
+            for phase, listeners, least in (("stress", 2000, 1), ("lifecycle", 5, 6)):
+                file = next(root.glob(f"{phase}/*/*-run.txt"))
+                original = file.read_text()
+                said = f"listenerResult: {phase}: 100 documents, all checked in every callback"
+
+                def frames(changes):
+                    return (f"queryFrames: {phase}: changes; full {listeners}, changes-only {changes}, not raised 0, "
+                            f"skipped callbacks 0; {listeners} listeners")
+
+                full = f"fullQueryFramesSwitch: set\nqueryFrames: {phase}: full; frames not counted; {listeners} listeners"
+                # Archived runs listened to one document and don't say so.
+                file.write_text(f"{original}\n{frames(0)}")
+                self.assertNotIn("documents", report(root)[phase])
+                for lines in ([said, frames(least)], [said, full]):
+                    file.write_text("\n".join([original, *lines]))
+                    self.assertEqual(report(root)[phase]["documents"], 100)
+                for lines, reason in (([said, frames(least - 1)], "too few changes-only"),
+                                      ([said, said, frames(least)], "listener result"),
+                                      ([said.replace("100", "0"), frames(least)], "listener result"),
+                                      ([said.replace("all", "some"), frames(least)], "listener result"),
+                                      ([said], "listener result")):
+                    with self.subTest(phase=phase, lines=lines):
+                        file.write_text("\n".join([original, *lines]))
+                        with self.assertRaisesRegex(AssertionError, f"{phase}: .*{reason}"):
+                            report(root)
+                file.write_text(original)
+
     def test_suspension_requires_launch_specific_observations_bracketing_each_write(self):
         for platform, method in (("android", "freezer"), ("iphone", "xctest"), ("ipad", "xctest")):
             with self.subTest(platform=platform), tempfile.TemporaryDirectory() as directory:

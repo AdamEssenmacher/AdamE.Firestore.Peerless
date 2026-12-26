@@ -9,6 +9,31 @@ internal static class SnapshotAssertions
         _ => 1,
     };
 
+    /// <summary>
+    /// A callback for the stress run's and the lifecycle check's listeners: gives <paramref name="frame"/> the version
+    /// of a result that holds exactly what <see cref="ListenerResult"/> says, -1 for the empty cached one a first
+    /// listener can start with, and <paramref name="error"/> anything else.
+    /// </summary>
+    public static Action<FirestoreQuerySnapshot> CheckedVersion(Action<long> frame, Action<Exception> error) => snapshot =>
+    {
+        long version = -1;
+        if (snapshot.Documents.Count != 0 || !snapshot.Metadata.IsFromCache)
+        {
+            try
+            {
+                version = ListenerResult.Version([.. snapshot.Documents.Select(document =>
+                    (document.Id, document.Fields["name"].AsString(), document.Fields["version"].AsInteger()))]);
+            }
+            catch (InvalidDataException wrong)
+            {
+                error(wrong);
+                return;
+            }
+        }
+
+        frame(version);
+    };
+
     /// <summary>Describes the first difference between two snapshots, or returns null when they are equal.</summary>
     public static string? Difference(FirestoreSnapshot expected, FirestoreSnapshot actual)
     {

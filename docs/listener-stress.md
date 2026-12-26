@@ -121,15 +121,22 @@ scripts/run-listener-stress.sh iphone "$TEST_PHONE_UDID" full 7501
 scripts/run-listener-stress.sh ipad "$TEST_IPAD_UDID" full 7501
 ~~~
 
-Each cycle registers two Peerless listeners on the same query. A new version sent via emulator REST
-triggers callback disposal or an external race. The witness must observe a later write after the
+Each cycle registers two Peerless listeners on the same query of 100 documents. A new version sent via emulator
+REST triggers callback disposal or an external race. The witness must observe a later write after the
 subject stops. A seeded shuffle covers four schedules in every group of four cycles. The subject stops
 before first delivery, inside its own callback, while a callback is active, or from two workers
 released together. Android alternates direct and byte-array delivery. GC pressure is seeded too.
+
+Version v writes the document at v modulo 100, so the newest version in a result says what each of the
+100 documents must hold. Every callback checks all of them. A lost, misplaced or stale change fails the run.
+
 The listeners get [changes-only frames](mobile-api.md#how-query-snapshots-are-delivered), as an app's do. Set
 `PEERLESS_FULL_QUERY_FRAMES=1` for the same run with full frames. The `queryFrames: stress:` line of the run
-file says which frames they got and how many. The lifecycle check below takes the same setting and writes
-a `queryFrames: lifecycle:` line.
+file says which frames they got and how many. The `listenerResult: stress:` line says how many documents they
+listened to. Runs without it, from before that check was added, listened to a single document. A report of a run
+that has it is refused if the listeners asked for changes-only frames and got none. The lifecycle check below takes
+the same setting and writes the same two lines with `lifecycle:`.
+
 Replay with the same seed and .NET version to repeat the schedule. OS scheduling and SDK timing vary.
 
 Inspect the launch directory printed by the runner. The run file records seed, cycle, schedule,
@@ -165,10 +172,11 @@ scripts/run-listener-lifecycle.sh ipad "$TEST_IPAD_UDID"
 The host backgrounds Android with Home and opens Settings on the simulator. On a signed test iPhone or iPad
 follow the console prompts to leave and reopen the running app. Keep the screen unlocked. The benchmark
 models page navigation by disposing the visible page listener before leaving and creating a new generation
-on each return. One overlapping listener stays active for all three rounds.
+on each return. One overlapping listener stays active for all three rounds. Both listen to 100 documents and check
+all of them in every callback, as the stress run does.
 
 In the default mode the host waits for the platform background callback, waits six seconds, then updates
-the launch-specific document through the Firestore emulator REST API. A response must confirm the
+one document of the launch-specific collection through the Firestore emulator REST API. A response must confirm the
 written version. After resuming, both listeners must converge before the host sends a second update.
 The app rejects stale generations and checks callback retention after forced collections. Background
 and foreground markers establish OS transitions. They cannot prove the precise time that the OS

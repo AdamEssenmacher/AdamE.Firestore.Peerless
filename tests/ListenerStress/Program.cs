@@ -10,6 +10,45 @@ Console.WriteLine(Environment.GetEnvironmentVariable("PEERLESS_WRITE_PATTERN_RUN
     ? $"Wrote the pattern phases' {patternFiles} run files to {written}."
     : $"The pattern phases wrote their {patternFiles} committed run files again, byte for byte.");
 
+// What the stress run and the lifecycle check hold every callback's result to.
+(string Id, string Name, long Version)[] ResultAt(long version) =>
+    [.. Enumerable.Range(0, ListenerResult.Documents).Select(index => (BenchmarkPlan.DocumentId(index), $"Item {index:D5}",
+        Enumerable.Range(2, (int)version - 1).Select(write => (long)write)
+            .LastOrDefault(write => ListenerResult.Index(write) == index, 1)))];
+foreach (long version in new long[] { 1, 2, 7, 99, 100, 101, 250, 2001 })
+{
+    if (ListenerResult.Version(ResultAt(version)) != version)
+        throw new InvalidOperationException($"A correct result was not taken for version {version}.");
+}
+var wrongResults = new (string Fault, Func<(string Id, string Name, long Version)[]> Result)[]
+{
+    ("a lost change", () => { var result = ResultAt(250); result[ListenerResult.Index(249)].Version = 149; return result; }),
+    ("a change on the wrong document", () =>
+    {
+        var result = ResultAt(250);
+        result[ListenerResult.Index(250)].Version = 150;
+        result[3].Version = 250;
+        return result;
+    }),
+    ("another document's fields", () => { var result = ResultAt(250); result[8].Name = result[9].Name; return result; }),
+    ("two documents swapped", () => { var result = ResultAt(1); (result[4], result[5]) = (result[5], result[4]); return result; }),
+    ("a missing document", () => ResultAt(250)[1..]),
+    ("an empty result", () => []),
+};
+foreach ((string fault, Func<(string Id, string Name, long Version)[]> result) in wrongResults)
+{
+    try
+    {
+        ListenerResult.Version(result());
+    }
+    catch (InvalidDataException)
+    {
+        continue;
+    }
+    throw new InvalidOperationException($"Missed {fault}.");
+}
+Console.WriteLine($"Results with {string.Join(", ", wrongResults.Select(wrong => wrong.Fault))} were refused.");
+
 // A serial callback queue keeps the coordinator test device-free. The mobile runners use the real SDKs.
 static async Task<string[]> Exercise(int seed, bool broken = false, Exception? writeFailure = null)
 {

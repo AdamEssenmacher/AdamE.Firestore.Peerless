@@ -41,6 +41,22 @@ def query_frames(lines, phase, listeners):
     return dict(frames=match[1], full=int(match[2]), changes_only=int(match[3]), not_raised=int(match[4]))
 
 
+def listener_result(lines, phase, frames):
+    """How many documents the phase's listeners listened to, all of them checked in every callback, or None for a run
+    from before it said: those listened to one. Only a larger result shows that changes-only frames were put into the
+    result .NET keeps, so a run that says it had one must have been sent some."""
+    said = [line for line in lines if line.startswith(f"listenerResult: {phase}: ")]
+    if not said:
+        return None
+    match = re.fullmatch(rf"listenerResult: {phase}: ([1-9]\d*) documents, all checked in every callback", said[0])
+    require(len(said) == 1 and match and frames, "Malformed or repeated listener result.")
+    # In the lifecycle check the persistent listener alone gets six updates, each of one document.
+    least = {"stress": 1, "lifecycle": 6}[phase]
+    require(frames["frames"] == "full" or frames["changes_only"] >= least,
+            "Listeners were sent too few changes-only query frames.")
+    return int(match[1])
+
+
 def stress(lines, seed):
     cases = Counter()
     group = set()
@@ -234,6 +250,9 @@ def validate_phases(folder, meta, phases):
             frames = query_frames(lines, phase, 2000 if phase == "stress" else 5)
             if frames:
                 result[phase]["query_frames"] = frames
+            documents = listener_result(lines, phase, frames)
+            if documents:
+                result[phase]["documents"] = documents
             require([row["point"] for row in rows] == names, "Missing settle measurements.")
             expected_size = "1000" if phase == "stress" else "1"
             for row, point in zip(rows, points):

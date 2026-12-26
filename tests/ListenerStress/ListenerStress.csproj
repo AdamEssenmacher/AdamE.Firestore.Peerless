@@ -11,6 +11,7 @@
     <Compile Include="../../benchmarks/Shared/PlainModel.cs" Link="PlainModel.cs" />
     <Compile Include="../../benchmarks/Shared/SeedSpec.cs" Link="SeedSpec.cs" />
     <Compile Include="../../benchmarks/Shared/ListenerLifecycle.cs" Link="ListenerLifecycle.cs" />
+    <Compile Include="../../benchmarks/Shared/ListenerResult.cs" Link="ListenerResult.cs" />
     <Compile Include="../../benchmarks/Shared/ListenerStress.cs" Link="ListenerStress.cs" />
     <None Include="../../benchmarks/Shared/ChangesBackoff.vectors.txt" Link="ChangesBackoff.vectors.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="PatternRuns/**" CopyToOutputDirectory="PreserveNewest" />

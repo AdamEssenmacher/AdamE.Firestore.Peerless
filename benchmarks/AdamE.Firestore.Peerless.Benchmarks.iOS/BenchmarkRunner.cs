@@ -277,17 +277,13 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
                 if (!Guid.TryParseExact(options.LaunchId, "N", out _))
                     throw new ArgumentException("Lifecycle checks require a runner launch ID.");
                 string collection = $"lifecycle-{options.LaunchId}";
-                await Emulator.SeedBatchAsync(collection, 0, 1).ConfigureAwait(false);
+                await Emulator.SeedBatchAsync(collection, 0, ListenerResult.Documents).ConfigureAwait(false);
+                writer.Note("listenerResult", ListenerResult.Describe("lifecycle"));
                 using Query query = Listening.GetCollection(collection);
                 var frames = new FrameTotals();
                 var check = new ListenerLifecycle(
-                    (frame, error) => ListenAsAnApp(query,
-                        snapshot => frame(snapshot.Documents.Count switch
-                        {
-                            0 when snapshot.Metadata.IsFromCache => -1,
-                            1 => snapshot.Documents[0].Fields["version"].AsInteger(),
-                            _ => -2,
-                        }), error, frames),
+                    (frame, error) => ListenAsAnApp(
+                        query, SnapshotAssertions.CheckedVersion(frame, error), error, frames),
                     message => writer.Note("lifecycle", message),
                     () => SettleAsync("lifecycle", 1, "after"));
                 try
@@ -869,22 +865,17 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
     private async Task StressAsync()
     {
         const string collection = "listener-stress";
-        await Emulator.SeedBatchAsync(collection, 0, 1).ConfigureAwait(false);
+        await Emulator.SeedBatchAsync(collection, 0, ListenerResult.Documents).ConfigureAwait(false);
+        Results.Note("listenerResult", ListenerResult.Describe("stress"));
         using Query query = Listening.GetCollection(collection);
         static Task OnMain(Action action) => Probes.OnMainQueueAsync(action);
         // Listeners as an app registers them, so the stress run is of the frames an app gets.
         var frames = new FrameTotals();
         IDisposable ListenStress(int id, Action<long> frame, Action<Exception> error) =>
-            ListenAsAnApp(query, snapshot =>
-            {
-                if (snapshot.Documents.Count == 1)
-                    frame(snapshot.Documents[0].Fields["version"].AsInteger());
-                else
-                    frame(-1);
-            }, error, frames);
+            ListenAsAnApp(query, SnapshotAssertions.CheckedVersion(frame, error), error, frames);
 
         var stress = new ListenerStress(OnMain, ListenStress,
-            version => PrepareUpdate(collection, BenchmarkPlan.DocumentId(0), version)(),
+            version => PrepareUpdate(collection, BenchmarkPlan.DocumentId(ListenerResult.Index(version)), version)(),
             point => SettleAsync("stress", options.StressCycles, point),
             message => results!.Note("stress", message));
         try
