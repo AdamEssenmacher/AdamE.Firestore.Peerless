@@ -238,6 +238,9 @@ benchmark_build_options android android-arm64 "$@"
 benchmark_build
 apk="$(ls "$benchmark_bin"/*-Signed.apk)"
 
+# Stopped before the update as well: Android 17 relaunches an app that is updated while it is in front. That launch can
+# replace the one below, or be replaced by it and stop late, which the app takes for going to the background.
+adb -s "$serial" shell am force-stop "$package"
 adb -s "$serial" install -r "$apk"
 adb -s "$serial" shell am force-stop "$package"
 # Start each run from an empty emulator database.

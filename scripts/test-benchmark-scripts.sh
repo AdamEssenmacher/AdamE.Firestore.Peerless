@@ -423,6 +423,7 @@ contains "device: system warning" "system buffer as 2M, rounded down, and its ex
 contains "device: port reversed" "reverse --no-rebind tcp:8181 tcp:8181" "$calls"
 # Each run gets a fresh process (an app left running would ignore the launch), launched at the reversed address.
 contains "device: app stopped before launch" "shell am force-stop com.adame.firestore.peerless.benchmarks" "$calls"
+contains "device: app stopped before the update too" "shell am force-stop" "${calls%%install -r*}"
 contains "device: launched at the reversed address" "--es host 127.0.0.1 --ei port 8181" "$calls"
 contains "device: launch clears the task" "am start -W --activity-clear-task" "$calls"
 contains "device: port forward removed" "reverse --remove tcp:8181" "$calls"

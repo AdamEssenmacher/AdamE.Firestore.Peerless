@@ -129,12 +129,15 @@ adb -s "$serial" shell am start -n "$activity" --es run "$run" --ez compat "$com
 # This run's lines: everything the app logged under its tag after its own begin marker.
 lines() { tr -d '\r' <"$log" | awk -v begin="MANAGED_TESTS_BEGIN $run" '$0 == begin { on = 1; next } on'; }
 summary() { grep -o 'MANAGED_TESTS passed=[0-9]* failed=[0-9]*' <<<"$1" | tail -n 1 || true; }
+# The app's process ID, "gone" when the device says it has none, or nothing when adb could not ask the device: a
+# connection that failed once is no sign of a crash.
+process() { adb -s "$serial" shell "pidof $package || echo gone" 2>/dev/null | tr -d '\r' || true; }
 # Polls until the summary appears, the process dies (a crash), or the timeout.
 output=""
 for ((waited = 0; waited < timeout_seconds; waited++)); do
   output="$(lines)"
   [[ -n "$(summary "$output")" ]] && break
-  if ((waited > 5)) && ! adb -s "$serial" shell pidof "$package" >/dev/null; then
+  if ((waited > 5)) && [[ "$(process)" == gone ]]; then
     sleep 1 # let the reader catch up with a summary logged just before exiting
     output="$(lines)"
     break
@@ -145,7 +148,18 @@ result="$(summary "$output")"
 
 [[ -z "$output" ]] || printf '%s\n' "$output"
 if [[ -z "$result" ]]; then
-  echo "No MANAGED_TESTS line within ${timeout_seconds}s (the app crashed or hung; see adb -s $serial logcat)." >&2
+  if [[ "$(process)" == gone ]]; then
+    echo "The app ended after about ${waited}s without its MANAGED_TESTS line." >&2
+  else
+    echo "No MANAGED_TESTS line within ${timeout_seconds}s, and the app hasn't ended." >&2
+  fi
+  # A CI emulator is gone by the time anyone reads this, so say here what Android knows: why the app's processes ended
+  # (the force-stop before this launch is one of them), what a crash logged, and the last warnings of the system.
+  {
+    echo "--- exit reasons"; adb -s "$serial" shell dumpsys activity exit-info "$package" | head -n 60
+    echo "--- crash log"; adb -s "$serial" logcat -d -b crash -v threadtime -T "$since" | tail -n 200
+    echo "--- warnings"; adb -s "$serial" logcat -d -b main,system -v threadtime -T "$since" '*:W' | tail -n 100
+  } >&2 || true
   exit 1
 fi
 passed="$(sed 's/.*passed=\([0-9]*\).*/\1/' <<<"$result")"
