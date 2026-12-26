@@ -19,8 +19,6 @@ sys.path (after the standard library) before importing this, as for settle_point
 import re, sys
 from collections import Counter
 
-from settle_points import PATTERN_PHASES
-
 # The most snapshots in a row the shims send in full without asking Firestore what changed, and the same for the
 # builds before changes-only frames shipped, which the published comparisons are of.
 MAX_BACKOFF = 4
@@ -401,6 +399,7 @@ def one_frames_format(with_lines):
 
 
 # The opt-in pattern phases (benchmarks/Shared/PatternPhases.cs), in the order their rows come.
+PATTERN_PHASES = ["local", "local-metadata", "churn", "network", "network-metadata", "limit"]
 # How an 'event:' line says a snapshot of the view reached the measured listener, and the word used for it here:
 # the rule's word for a listener with changes-only frames, and whether the SDK called it for any other.
 CALLBACK, NO_CALLBACK = "callback", "no callback"

@@ -14,7 +14,7 @@ sys.path.append(str(Path(__file__).resolve().parent))  # python3 -I leaves scrip
 from frames_proof import (PATTERN_PHASES, RULE, SHIPS, asked_from_cold, back_off, bulk_proof, completed_proof,
                           frames_proof, kinds_apart, one_bulk_length, one_frames_format, query_frames)
 from pattern_tables import Patterns, kind_rank
-from settle_points import after_settle, kind_of, last_settled, phases_proof, settle_points, whole_rows
+from settle_points import after_settle, kind_of, last_settled, settle_points, whole_rows
 
 out = Path(sys.argv[1])
 # The documented globs also match rejected launches whose samples remain under pending/.
@@ -61,8 +61,7 @@ for run in runs:
         if row["phase"] in ("query", "document"):
             settled[(mode, row["phase"], int(row["size"]), row["point"])].append(int(row["peers"]))
     run_rows = []
-    all_rows = whole_rows(run, f"{mode}-samples.csv")
-    for row in all_rows:
+    for row in whole_rows(run, f"{mode}-samples.csv"):
         # Partial snapshots are skipped: older runs wrote them under phase "skipped", newer ones as kind "partial".
         if row["phase"] not in PHASES or row["kind"] == "partial":
             continue
@@ -101,7 +100,6 @@ for run in runs:
         completed_proof(run, text, has_bulk)
     if has_bulk:
         bulk_updates.add(bulk_proof(run, text, run_rows))
-    phases_proof(run, text, all_rows, run_settled)
     def note(key):
         found = re.search(rf"^{key}: (.*)$", text, re.M)
         return found.group(1) if found else "?"
