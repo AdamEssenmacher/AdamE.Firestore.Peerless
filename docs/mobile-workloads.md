@@ -96,10 +96,11 @@ The normal runner validates the emulator, launch ID, verification and NativeAOT 
   retain the original size and version. Compare the cache and confirm costs to the initial result, especially the
   frame byte column. Ordinary bindings have no encoded frame. This measures network transitions, not local write acknowledgments.
 - Every ordinary update increments the version on the first document, preserving other payload fields. Every
-  Peerless callback also checks that the other documents are all there, in order and as they were seeded. Write start
-  and completed conversion use the same process stopwatch. The callback captures its own version before another
-  frame can replace it. In the samples CSV, `seq` is that version, starting at 1. Both the main and the overlapping
-  limited query must converge on the last version. A replacement must observe current data before the next write.
+  Peerless callback also checks that the other documents are all there, in order and still at the seeded version.
+  It doesn't compare their other fields. Write start and completed conversion use the same process stopwatch. The
+  callback captures its own version before another frame can replace it. In the samples CSV, `seq` is that version,
+  starting at 1. Both the main and the overlapping limited query must converge on the last version. A replacement
+  must observe current data before the next write.
 - REST requests are serialized to avoid late writes overwriting newer versions. Writes are paced independently of
   callbacks between replacement barriers. Slow acknowledgments reduce actual Hz. There is no catch-up burst.
   Latency percentiles only cover observed versions. Fewer updates than writes may indicate coalescing. Check

@@ -220,8 +220,9 @@ internal sealed partial class BenchmarkRunner
             }
         }
 
-        // Every write is of the first document, so the others stay as they were seeded. A changes-only frame leaves
-        // them to the result .NET keeps, through all the updates of a run: hence the look at each of them.
+        // Every write is of the first document, so the others stay at the version they were seeded with. A changes-only
+        // frame leaves them to the result .NET keeps, through all the updates of a run: hence the look at the ID and
+        // version of each of them. ListenerResult, for the runs that aren't timed, compares their names too.
         private static long Version(FirestoreQuerySnapshot snapshot)
         {
             for (int index = 0; index < snapshot.Documents.Count; index++)

@@ -52,8 +52,10 @@ def listener_result(lines, phase, frames):
     require(len(said) == 1 and match and frames, "Malformed or repeated listener result.")
     # The updates that no timing can fold into a listener's first result, each of one document. Stress: in the 125
     # groups of four cycles that wait for the first results, three subjects get one, and so do the witnesses beside
-    # them, and every witness gets the later write. Lifecycle: six versions reach the persistent listener.
-    least = {"stress": 125 * (3 + 3 + 4), "lifecycle": 6}[phase]
+    # them, and every witness gets the later write. In the other 125 the later write follows a result that three of
+    # the witnesses already have. Lifecycle: six versions reach the persistent listener, and each of the three pages
+    # attached after a resume has the even version before the odd one is written.
+    least = {"stress": 125 * (3 + 3 + 4) + 125 * 3, "lifecycle": 6 + 3}[phase]
     require(frames["frames"] == "full" or frames["changes_only"] >= least,
             "Listeners were sent too few changes-only query frames.")
     return int(match[1])

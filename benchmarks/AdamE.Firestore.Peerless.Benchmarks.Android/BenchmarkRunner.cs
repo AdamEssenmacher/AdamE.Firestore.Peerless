@@ -246,7 +246,7 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
                 var frames = new FrameTotals();
                 var check = new ListenerLifecycle(
                     (frame, error) => ListenAsAnApp(
-                        query, SnapshotAssertions.CheckedVersion(frame, error), error, frames),
+                        query, CheckedResult.Version(frame, error), error, frames),
                     message => writer.Note("lifecycle", message),
                     () => SettleAsync("lifecycle", 1, "after"));
                 try
@@ -822,7 +822,7 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
         // Listeners as an app registers them, so the stress run is of the frames an app gets, through both deliveries.
         var frames = new FrameTotals();
         IDisposable ListenStress(int id, Action<long> frame, Action<Exception> error) =>
-            ListenAsAnApp(query, SnapshotAssertions.CheckedVersion(frame, error), error, frames,
+            ListenAsAnApp(query, CheckedResult.Version(frame, error), error, frames,
                 id % 4 < 2 ? FrameDelivery.DirectBuffer : FrameDelivery.ByteArray);
 
         var stress = new ListenerStress(OnMain, ListenStress,

@@ -138,7 +138,7 @@ The listeners get [changes-only frames](mobile-api.md#how-query-snapshots-are-de
 file says which frames they got and how many. The `listenerResult: stress:` line says how many documents they
 listened to. Runs without it, from before that check was added, listened to a single document. A report of a run
 that has it is refused if the listeners asked for changes-only frames and got fewer than the updates that can't
-have been part of a first result: 1,250 in 1,000 cycles. The lifecycle check below takes the same setting and
+have been part of a first result: 1,625 in 1,000 cycles. The lifecycle check below takes the same setting and
 writes the same two lines with `lifecycle:`.
 
 Replay with the same seed and .NET version to repeat the schedule. OS scheduling and SDK timing vary.
