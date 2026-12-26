@@ -535,7 +535,7 @@ public final class PeerlessListeners {
             }
             // The list is paid for by now. For documents changed in place, a changes-only frame made from it was
             // measured to cost about what the full frame does even when it carries the whole result, so nothing is
-            // gained by falling back. (Not measured: documents that move, are added or removed.)
+            // gained by falling back. (Not measured: moves, or more than 50 documents added or removed.)
             if (fits && consistent) {
                 writer.writeQueryChanges(snapshot, changes, carried, sent, baseCount, false);
                 noteEncoded(size, true);

@@ -94,9 +94,9 @@ internal enum QueryFrames
 /// full document.
 /// </para>
 /// <para>
-/// Repeated batch writes that each change a large part of a big result (more than a quarter of it) cost more with
-/// changes-only frames than with full frames when the listener does not include metadata changes, and this switch is
-/// the remedy.
+/// Repeated batch writes that each change a large part of a big result cost more with changes-only frames than with
+/// full frames when the listener does not include metadata changes (measured on a Pixel 9 Pro XL: 1.3 times as much
+/// when each batch wrote a quarter of 1,000 documents), and this switch is the remedy.
 /// </para>
 /// <para>
 /// <b>Stopping.</b> Dispose the returned object to stop listening. It is safe from any thread. Once

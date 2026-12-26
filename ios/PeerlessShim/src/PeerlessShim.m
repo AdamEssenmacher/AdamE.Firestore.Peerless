@@ -374,8 +374,9 @@ static const int AdamEPeerlessMaxBackoff = 4;
 // it, and never less than 32. Such a frame is pure overhead to the app, worth its cost only because it keeps the base.
 // Keeping it over a write and its acknowledgement takes three change lists of the documents written and two frames
 // that carry them. Giving it up at the acknowledgement takes one such list, to learn that the app is shown the next
-// write, and a full frame. An entry of a list costs about what encoding and decoding a document does, so past about a
-// quarter of the result keeping the base no longer pays.
+// write, and a full frame. On a Pixel 9 Pro XL an entry of a list costs nearly what encoding and decoding a document
+// does, so past about a quarter of the result keeping the base no longer pays. On an iPhone SE an entry costs about two
+// fifths of that, and keeping the base pays up to about a third. Both shims use the quarter.
 static const NSUInteger AdamEPeerlessAlwaysSentNotRaised = 32;
 
 static NSUInteger AdamEPeerlessMaxNotRaisedChanges(NSUInteger size) {
@@ -676,7 +677,7 @@ static void AdamEPeerlessEncodeQuery(AdamEPeerlessListener *listener, AdamEPeerl
         }
         // For documents changed in place, a changes-only frame made from a list that is paid for was measured on
         // Android to cost about what the full frame does even when it carries the whole result, so nothing is
-        // gained by falling back. (Not measured: documents that move, are added or removed.)
+        // gained by falling back. (Not measured: moves, or more than 50 documents added or removed.)
         if (sendable) {
             [writer writeQueryChanges:changes documents:listener->_carried fromCache:fromCache hasPendingWrites:pending
                             notRaised:!raise sequence:listener->_sent baseCount:baseCount newCount:(uint32_t)size];
