@@ -60,7 +60,7 @@ def bytes_caption():
 
 def case_kind(settles, row):
     """The sample's kind as the tables name it. A bulk update straight after a settle point gets a row of its own, as
-    an ordinary update does (kind_of): it is the cheapest of its kind of frame in every mode, and how many of a
+    an ordinary update does (kind_of): in every mode it can cost more or less than the others of its kind of frame, and how many of a
     case's callbacks it is depends on how many updates the run asked for. (A peerless-changes case can be two kinds
     of frame, and either row may hold both: the last section tells them apart.)"""
     kind = kind_of(settles, row)
@@ -418,7 +418,7 @@ if bulk:
                   "kind of frame. A full frame here is one the shim's rule sends while it is backing off. That it "
                   "was sent without asking Firestore what changed is the rule, not something a run sees; *encode ms* "
                   "(the Java writer, and the SDK's change list when the shim asks for it) is where asking shows. "
-                  "The commit straight after a settle point is the cheapest of its kind, and the commits the shim "
+                  "The commit straight after a settle point can cost more or less than the others of its kind, and the commits the shim "
                   "asks about can fall on it more often than the rest do, so those callbacks are counted and given "
                   "apart: *wall ms* and *encode ms* are medians over the callbacks that did not come straight "
                   "after a settle point, and the last two columns are medians over the ones that did.", "",

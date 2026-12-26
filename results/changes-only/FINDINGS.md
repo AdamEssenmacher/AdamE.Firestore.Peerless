@@ -93,15 +93,29 @@ matches the two unexplained Pixel timeouts in
 
 ## Reproduction
 
+To measure it again, run each mode into a new folder and compare those runs. Without `RESULTS_DIR` the launchers
+write under `results/android` and `results/ios`, where the commands for the archived tables below do not look.
+
 ```bash
 firebase emulators:start --only firestore --project demo-peerless
-ALLOW_DEVICE=1 scripts/run-android-benchmark.sh <adb-serial> peered-changes   # or peered / peerless-direct
-scripts/compare-android.py results/changes-only/android/COMPARISON-devices.md results/changes-only/android/*-device-r*
+export RESULTS_DIR="$(mktemp -d)"
+for mode in peered peered-changes peerless-direct; do
+  ALLOW_DEVICE=1 scripts/run-android-benchmark.sh <adb-serial> $mode
+done
+scripts/compare-android.py "$RESULTS_DIR/COMPARISON.md" "$RESULTS_DIR"/*
 ```
 
-For the iPhone, start the emulator with `--config firebase.lan.json` and use
-`scripts/run-ios-device-benchmark.sh <udid> peered-changes` (see that script for signing), then
-`scripts/compare-ios.py results/changes-only/ios/COMPARISON-devices.md results/changes-only/ios/*-device-r*`.
+For the iPhone, start the emulator with `--config firebase.lan.json`, run
+`scripts/run-ios-device-benchmark.sh <udid> <mode>` for each mode with `RESULTS_DIR` set the same way (see that script
+for signing), then `scripts/compare-ios.py "$RESULTS_DIR/COMPARISON.md" "$RESULTS_DIR"/*`.
+
+The archived tables come from the runs kept here. These commands write them again from those runs, and read no new
+one:
+
+```bash
+scripts/compare-android.py results/changes-only/android/COMPARISON-devices.md results/changes-only/android/*-device-r*
+scripts/compare-ios.py results/changes-only/ios/COMPARISON-devices.md results/changes-only/ios/*-device-r*
+```
 
 The run files name commit 2aa3435, the parent of the change that adds this mode: the apps were built from that
 commit plus this change, uncommitted at the time.
