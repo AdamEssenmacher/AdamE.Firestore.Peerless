@@ -36,15 +36,16 @@ export PEERLESS_COMPAT_FIXTURE=invalid
 check 2 --compat simulator-udid
 export PEERLESS_COMPAT_FIXTURE=0123456789abcdef0123456789abcdef
 check 42 --compat simulator-udid
-# The compatibility pass over changes-only frames is chosen by name; anything else is refused before the build.
-export PEERLESS_COMPAT_FRAMES=change
-check 2 --compat simulator-udid
-export PEERLESS_COMPAT_FRAMES=
-check 42 --compat simulator-udid
-export PEERLESS_COMPAT_FRAMES=changes
-check 42 --compat simulator-udid
-export PEERLESS_COMPAT_FRAMES=full
-check 42 --compat simulator-udid
+# The compatibility pass is chosen by name: default (also when unset or empty), full or changes-always. Anything else
+# is refused before the build, the names of the two passes there were before the third included.
+for frames in change changes always changes_always Default FULL "changes-always " "full default"; do
+  export PEERLESS_COMPAT_FRAMES="$frames"
+  check 2 --compat simulator-udid
+done
+for frames in "" default full changes-always; do
+  export PEERLESS_COMPAT_FRAMES="$frames"
+  check 42 --compat simulator-udid
+done
 # Receiver tests have no such pass and ignore it.
-export PEERLESS_COMPAT_FRAMES=change
+export PEERLESS_COMPAT_FRAMES=changes
 check 42 simulator-udid

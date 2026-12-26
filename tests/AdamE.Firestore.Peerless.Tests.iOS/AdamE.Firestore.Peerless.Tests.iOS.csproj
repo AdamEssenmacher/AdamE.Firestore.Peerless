@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Runs managed tests against the real iOS receiver (FrameReceiver, its native entry points, GCD) on a simulator:
        scripts/test-ios-managed.sh builds, installs and launches it and reads its MANAGED_TESTS line. Only compatibility
-       tests configure the default Firebase app and connect to a local emulator; one receiver test configures a named
+       tests configure the default Firebase app and connect to a local emulator; three receiver tests configure a named
        app to reach Firestore's own listen, with the network disabled. -->
   <PropertyGroup>
     <TargetFramework>net11.0-ios</TargetFramework>
@@ -23,11 +23,13 @@
     <Compile Include="../Compatibility/*.cs" Link="Compatibility/%(Filename)%(Extension)" />
     <Compile Include="../../benchmarks/AdamE.Firestore.Peerless.Benchmarks.iOS/PeeredConversion.cs" Link="PeeredConversion.cs" />
     <Compile Include="../../benchmarks/Shared/SnapshotAssertions.cs" Link="SnapshotAssertions.cs" />
-    <!-- Golden frames for the frame-path tests, read with GetManifestResourceStream. The two query frames are a
-         changes-only frame and the full result it applies to (see fixtures/wire/README.md). -->
+    <!-- Golden frames for the frame-path tests, read with GetManifestResourceStream. The three query frames are a
+         full result and the two changes-only frames that follow it, the second of them one the app isn't shown (see
+         fixtures/wire/README.md). -->
     <EmbeddedResource Include="../../fixtures/wire/document-scalars.bin" LogicalName="document-scalars.bin" />
     <EmbeddedResource Include="../../fixtures/wire/query-nested.bin" LogicalName="query-nested.bin" />
     <EmbeddedResource Include="../../fixtures/wire/query-changes.bin" LogicalName="query-changes.bin" />
+    <EmbeddedResource Include="../../fixtures/wire/query-changes-not-raised.bin" LogicalName="query-changes-not-raised.bin" />
   </ItemGroup>
 
   <ItemGroup>

@@ -7,8 +7,16 @@
 # Usage: scripts/test-ios-managed.sh [--compat] <simulator-udid>
 # --compat runs metadata, query and offline parity against demo-peerless on 127.0.0.1:8181.
 # scripts/test-compatibility.py ios <simulator-udid> manages the Firestore emulator.
-# It runs them twice: as an app gets them, then with PEERLESS_COMPAT_FRAMES=changes, where query
-# listeners receive changes-only frames (an internal prototype) and the cases only those need run too.
+# It runs them three times, naming the pass in PEERLESS_COMPAT_FRAMES, which decides what the public query overloads
+# ask the shim for:
+#   default         nothing is set: what an app gets, which is changes-only frames (with the back-off) on an instance
+#                   whose callback queue is the main queue. Also the pass when the variable is unset or empty.
+#   full            the app has set the AdamE.Firestore.Peerless.FullQueryFrames switch: full frames only, and the pass
+#                   fails if one changes-only frame was decoded.
+#   changes-always  the library's test override: a changes-only frame wherever the shim would consider one.
+# Every pass also runs the cases about changes-only frames, each beside an ordinary binding listener. The receiver
+# tests (without --compat) run once, with nothing set, and ask for each mode themselves. One of the cases is a seeded
+# random run; SIMCTL_CHILD_PEERLESS_SEED=<number> in the environment chooses another.
 set -euo pipefail
 
 compat=0
@@ -28,23 +36,21 @@ bundle="com.adame.firestore.peerless.tests"
 timeout_seconds=120
 
 fixture=unused
-frames=full
+frames=default
 if [[ "$compat" == 1 ]]; then
-  # Five cases allow 290 seconds, plus startup and logging.
-  timeout_seconds=330
+  # Five cases allow 290 seconds, plus startup and logging. Every pass adds a count check (10 seconds) and the cases
+  # about changes-only frames: nineteen of 90 seconds each and the random run's 240.
+  timeout_seconds=2290
   fixture="${PEERLESS_COMPAT_FIXTURE:-}"
   if [[ ! "$fixture" =~ ^[0-9a-f]{32}$ ]]; then
     echo "Use scripts/test-compatibility.py to provision the emulator and its isolated access rules." >&2
     exit 2
   fi
-  frames="${PEERLESS_COMPAT_FRAMES:-full}"
-  if [[ "$frames" != full && "$frames" != changes ]]; then
-    echo "PEERLESS_COMPAT_FRAMES must be full or changes." >&2
+  frames="${PEERLESS_COMPAT_FRAMES:-default}"
+  if [[ "$frames" != default && "$frames" != full && "$frames" != changes-always ]]; then
+    echo "PEERLESS_COMPAT_FRAMES must be default, full or changes-always." >&2
     exit 2
   fi
-  # The changes pass adds a count check (10 seconds) and seven cases of 90 seconds each: the four the Android suite
-  # has, and three about Firestore's callback queue.
-  if [[ "$frames" == changes ]]; then timeout_seconds=970; fi
 fi
 
 # Nonincremental when the embedded Firestore framework is missing or of another Firebase version: an incremental build
@@ -142,13 +148,21 @@ fi
 if [[ "$compat" == 1 ]]; then
   required=(metadata-mismatch-diagnostics metadata-reconnect batch-rejection-filter terminal-recovery snapshot-semantics)
   if [[ "$restart" == 1 ]]; then required=(offline-restart); fi
-  if [[ "$frames" == changes ]]; then
-    # Without changes-frames-used the pass could be green without one changes-only frame decoded.
-    required+=(changes-frames-used)
-    if [[ "$restart" != 1 ]]; then
-      required+=(changes-exclude-retention changes-ordered-limit changes-ordered-limit-metadata changes-write-then-outside)
-      required+=(changes-queue-main-target changes-queue-serial changes-queue-concurrent)
-    fi
+  # The count check that ends each launch. Without changes-frames-used a pass could be green without one changes-only
+  # frame decoded, or without one snapshot the app isn't shown; without full-frames-only the full pass could be green
+  # while the switch did nothing.
+  if [[ "$frames" == full ]]; then required+=(full-frames-only); else required+=(changes-frames-used); fi
+  if [[ "$restart" != 1 ]]; then
+    required+=(changes-exclude-retention changes-ordered-limit changes-ordered-limit-metadata changes-write-then-outside)
+    required+=(changes-local-write changes-local-write-metadata changes-equal-writes changes-equal-writes-metadata)
+    required+=(changes-server-timestamp changes-server-timestamp-metadata changes-batch-write)
+    required+=(changes-network-pending changes-network-pending-metadata changes-limit-deletes changes-limit-deletes-metadata)
+    required+=(changes-queue-main-target changes-queue-serial changes-queue-concurrent changes-queue-public changes-random)
+  fi
+  # The app says which pass it ran, so a value that never reached it can't pass for the pass that was asked for.
+  if ! tr -d '\r' <"$log" | grep -aE "(^|[[:space:]])PEERLESS_FRAMES_PASS $frames$" >/dev/null; then
+    echo "The app did not run the $frames pass." >&2
+    exit 1
   fi
   for expected in "${required[@]}"; do
     if ! tr -d '\r' <"$log" | grep -aE "(^|[[:space:]])PASS $expected$" >/dev/null; then
