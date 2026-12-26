@@ -1,10 +1,16 @@
 namespace AdamE.Firestore.Peerless.Benchmarks;
 
-/// <summary>How the shim's rule says a snapshot must reach .NET (<see cref="ChangesBackoff"/>).</summary>
+/// <summary>What the shim's rule does with one snapshot of a query listener's view (<see cref="ChangesBackoff"/>).</summary>
 internal enum FrameDue
 {
-    /// <summary>The shim asks Firestore what changed and sends only that.</summary>
+    /// <summary>The shim asks Firestore what changed and sends only that, and the app is shown the snapshot.</summary>
     ChangesOnly,
+
+    /// <summary>
+    /// The shim asks, and sends the few documents replaced for .NET to put in the result it keeps. The app is not
+    /// shown the snapshot: it is the acknowledgement of a write to a listener that did not ask for metadata changes.
+    /// </summary>
+    NotRaised,
 
     /// <summary>The shim is backing off: it sends the whole result without asking what changed.</summary>
     FullNotAsked,
@@ -14,65 +20,234 @@ internal enum FrameDue
     /// so it sends the whole result.
     /// </summary>
     FullTooLong,
+
+    /// <summary>
+    /// The whole result, without asking and without the back-off having a part in it: the listener's first snapshot,
+    /// one with no result to build on, or one whose size against the result before says so.
+    /// </summary>
+    Full,
+
+    /// <summary>Nothing is sent: the app is not shown the snapshot and .NET is not told of it.</summary>
+    Nothing,
 }
 
 /// <summary>
-/// What the shims (Android's and iOS's, by the same rule) do, in changes mode, with each snapshot of one listener
-/// that could be a changes-only frame: one with a result to build on that was not empty, and no pending writes before
-/// or after. On iOS it must also be delivered on the main thread, as the frame it builds on was, which every
-/// benchmark listener's is. Written from the rule and not from either shim's code, so that a shim which gets the
-/// rule wrong fails the run that measures it.
+/// One snapshot of a query's view, as the shim's callback is given it. A listener registered for changes-only frames
+/// hears every snapshot of the view, whatever the app asked for.
+/// </summary>
+/// <param name="Size">How many documents the result holds.</param>
+/// <param name="Pending">Whether the snapshot has pending writes.</param>
+/// <param name="FromCache">Whether the snapshot is from the cache.</param>
+/// <param name="Changes">
+/// The entries of the change list with metadata changes: every document the SDK replaced since the snapshot before,
+/// one whose pending state alone changed included. Only looked at when the rule asks for the list.
+/// </param>
+/// <param name="Removed">How many of them are removals.</param>
+/// <param name="Structural">How many of them are removals, additions or moves: everything not replaced where it is.</param>
+/// <param name="ChangedWithoutMetadata">
+/// Whether the change list without metadata changes has an entry: whether the SDK would raise the snapshot to a
+/// listener registered without metadata changes that has had its first.
+/// </param>
+internal readonly record struct ViewSnapshot(
+    int Size, bool Pending, bool FromCache, int Changes, int Removed, int Structural, bool ChangedWithoutMetadata)
+{
+    /// <summary>A listener's first snapshot: every document is new to it.</summary>
+    public static ViewSnapshot First(int size, bool fromCache = false) =>
+        new(size, Pending: false, fromCache, Changes: size, Removed: 0, Structural: size, ChangedWithoutMetadata: size > 0);
+
+    /// <summary>Whether the SDK raises it to a listener registered the way the app asked.</summary>
+    public bool Raised(bool appMetadata, bool first) => appMetadata || first || ChangedWithoutMetadata;
+}
+
+/// <summary>
+/// What the shims (Android's and iOS's, by the same rule) do with each snapshot of one query listener that asked for
+/// changes-only frames. Written from the rule and not from either shim's code, so that a shim which gets the rule
+/// wrong fails the run that measures it. scripts/frames_proof.py states it a third time, and both are held to
+/// benchmarks/Shared/ChangesBackoff.vectors.txt.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The rule. Asking Firestore what changed costs about as much per change as sending the document (measured on
-/// Android), and whether a snapshot changed most of its result is only known once the list is there. So after a
-/// large list the shim sends the next snapshots in full without asking: one, then twice as many after each further
-/// large list, up to <see cref="MaxBackoff"/>. The first list that is not large ends that. A list is large when its
-/// entries and the documents it carries (every entry but a removal) together outnumber the result. A list the shim
-/// did ask for is sent as a changes-only frame however much it carries, unless it has more structural changes
-/// (removals, additions, and modifications that move their document) than a frame may hold; documents modified where
-/// they are don't count toward that. Such a list is sent in full. It is large by the same count as any other, and
-/// also when its structural changes are more than a quarter of the result. Of structural changes this class is told
-/// only the removals: its callers' other entries are documents modified where they are.
+/// Which snapshots the app is shown. One that asked for metadata changes is shown all of them. One that did not is
+/// shown the first, and after it each snapshot the SDK would have raised to a listener registered without metadata
+/// changes: one in which a document was added, removed, or changed in what the SDK compares. A snapshot in which only
+/// isFromCache changed, or only the pending state of documents, is not shown.
 /// </para>
 /// <para>
-/// A new listener has nothing to sit out, and its first snapshot is not one the rule counts (there is nothing to
-/// build on). This assumes lists that agree with their snapshot, which Firestore's are; the shim sends a full frame
-/// for one that does not.
+/// Which snapshots are sent in full without asking. The first. One with no result to build on. One whose sizes say
+/// so: either result is empty, the new one is under half or over twice the one before, or they are more than
+/// <see cref="MaxStructuralChanges"/> apart. None of these moves the back-off, with one exception: when a result of
+/// at most <see cref="SmallBase"/> documents more than doubles, the back-off is forgotten. And one sent while backing
+/// off, which uses up one of the back-off's snapshots.
+/// </para>
+/// <para>
+/// The back-off. Asking Firestore what changed costs about as much per change as sending the document, and whether a
+/// snapshot changed most of its result is only known once the list is there. So after a large list the shim sends the
+/// next snapshots in full without asking: one, then twice as many after each further large list, up to the maximum.
+/// The first list that is not large ends that. A list is large when its entries and the documents it carries (every
+/// entry but a removal) together outnumber the result, or when it has more structural changes than a frame may hold
+/// and they are more than a quarter of the result. A list the shim did ask for is sent as a changes-only frame however
+/// much it carries, unless it has more structural changes than that; documents replaced where they are don't count.
+/// </para>
+/// <para>
+/// Snapshots the app is not shown. With nothing pending before or after, only isFromCache changed: nothing is sent and
+/// the result .NET keeps is still good. Otherwise documents were replaced. When the list was asked for and has at most
+/// <see cref="MaxNotRaisedChanges"/> entries, they are sent in a frame the app is not shown. When it is longer, or was
+/// not asked for because the shim is backing off, nothing is sent and .NET's result is behind, so the next snapshot
+/// the app is shown goes in full. If that was the back-off's doing, that full frame uses up one of its snapshots, as
+/// if it had been sent while backing off: so a back-off runs out over an app's own writes and their acknowledgements
+/// too. None of these snapshots starts, lengthens or ends a back-off.
+/// </para>
+/// <para>
+/// This assumes lists that agree with their snapshot, which Firestore's are, and callbacks on the main thread, which
+/// every benchmark listener's are. The shim sends a full frame for a list that does not agree, and on iOS for a
+/// snapshot delivered off the main thread.
 /// </para>
 /// </remarks>
-internal sealed class ChangesBackoff
+/// <param name="appMetadata">Whether the app asked for metadata changes.</param>
+/// <param name="always">The mode that never backs off (<c>QueryFrames.ChangesAlways</c>).</param>
+/// <param name="maxBackoff">
+/// The most snapshots in a row sent in full without asking. The shims' is <see cref="MaxBackoff"/>; another value
+/// says what a shim built with it would do.
+/// </param>
+internal sealed class ChangesBackoff(bool appMetadata = false, bool always = false, int maxBackoff = ChangesBackoff.MaxBackoff)
 {
-    /// <summary>The most snapshots in a row sent in full without asking.</summary>
+    /// <summary>The most snapshots in a row the shims send in full without asking.</summary>
     public const int MaxBackoff = 16;
 
-    // How many the last large list asked for, which the next large list doubles.
-    private int backoff;
+    /// <summary>The longest list sent in a frame the app is not shown.</summary>
+    public const int MaxNotRaisedChanges = 32;
+
+    /// <summary>The largest result whose more than doubling makes the shim forget its back-off.</summary>
+    public const int SmallBase = 32;
+
+    /// <summary>
+    /// The most removals, additions and moves one changes-only frame may hold. The format's own limit
+    /// (<c>Wire.MaxStructuralChanges</c>), restated so this file needs nothing of the library; the benchmark apps
+    /// check the two agree before they measure anything.
+    /// </summary>
+    public const int MaxStructuralChanges = 1024;
+
+    // Whether the last frame sent can be built on, and how many documents its result held.
+    private bool baseValid;
+    private int baseCount;
+
+    // About the last snapshot seen, sent or not.
+    private bool seenFirst;
+    private bool prevPending;
+    private bool prevFromCache;
+
+    // Set when a snapshot the app was not shown cost the result to build on because of the back-off.
+    private bool baseLostToBackOff;
 
     /// <summary>Snapshots still to be sent in full without asking.</summary>
     public int Quiet { get; private set; }
 
+    /// <summary>How many the last large list asked for, which the next large list doubles.</summary>
+    public int Backoff { get; private set; }
+
+    /// <summary>Whether the next snapshot has a result to build on.</summary>
+    public bool HasBase => baseValid;
+
     /// <summary>
-    /// The listener's next such snapshot: its change list has <paramref name="changes"/> entries,
-    /// <paramref name="removed"/> of them removals, and its result has <paramref name="size"/> documents. Says how it
-    /// must arrive. The list is not looked at while the shim is backing off, as the shim does not ask for it then.
+    /// The listener's next snapshot when nothing is or was pending and it came from where the one before did: its
+    /// change list has <paramref name="changes"/> entries, <paramref name="removed"/> of them removals and the rest
+    /// documents replaced where they are, and its result has <paramref name="size"/> documents.
     /// </summary>
-    public FrameDue Next(int changes, int removed, int size)
+    public FrameDue Next(int changes, int removed, int size) =>
+        Next(new ViewSnapshot(size, Pending: false, prevFromCache, changes, removed, Structural: removed,
+            ChangedWithoutMetadata: changes > 0));
+
+    /// <summary>The listener's next snapshot: says what the shim must do with it.</summary>
+    public FrameDue Next(in ViewSnapshot snapshot)
     {
-        if (Quiet > 0)
+        bool usable = baseValid;
+        baseValid = false;
+        bool first = !seenFirst;
+        bool wasPending = prevPending;
+        bool wasFromCache = prevFromCache;
+        seenFirst = true;
+        prevPending = snapshot.Pending;
+        prevFromCache = snapshot.FromCache;
+        int size = snapshot.Size;
+        int quietAfter = Quiet;
+        int backoffAfter = Backoff;
+
+        bool settled = !snapshot.Pending && !wasPending;
+        bool shown = appMetadata || first || (settled && snapshot.FromCache == wasFromCache);
+        bool possible = usable && !SizesSayFull(baseCount, size);
+        if (usable && baseCount <= SmallBase && size > 2L * baseCount)
         {
-            Quiet--;
-            return FrameDue.FullNotAsked;
+            quietAfter = 0;
+            backoffAfter = 0;
         }
 
-        bool tooLong = removed > Wire.MaxStructuralChanges;
-        long carried = changes - removed;
-        if (changes + carried > size || (tooLong && 4L * removed > size))
-            backoff = backoff == 0 ? 1 : Math.Min(2 * backoff, MaxBackoff);
-        else
-            backoff = 0;
-        Quiet = backoff;
-        return tooLong ? FrameDue.FullTooLong : FrameDue.ChangesOnly;
+        bool backingOff = possible && Quiet > 0;
+        if (!possible || backingOff)
+        {
+            // The list is not asked for. A result of another size than the one built on has gained or lost a
+            // document, which the app is always shown.
+            if (!shown && !(usable && size != baseCount) && !snapshot.ChangedWithoutMetadata)
+            {
+                if (settled)
+                    baseValid = usable;
+                else if (backingOff)
+                    baseLostToBackOff = true;
+                return FrameDue.Nothing;
+            }
+
+            bool quietOne = backingOff || baseLostToBackOff;
+            if (quietOne)
+                quietAfter = Quiet - 1;
+            Sent(size, quietAfter, backoffAfter);
+            return quietOne ? FrameDue.FullNotAsked : FrameDue.Full;
+        }
+
+        int count = snapshot.Changes;
+        if (!shown)
+        {
+            bool raised = snapshot.Structural > 0 || (count > 0 && (settled || snapshot.ChangedWithoutMetadata));
+            if (!raised)
+            {
+                if (count == 0)
+                {
+                    baseValid = usable;
+                    return FrameDue.Nothing;
+                }
+
+                if (count > MaxNotRaisedChanges)
+                    return FrameDue.Nothing;
+                Sent(size, quietAfter, backoffAfter);
+                return FrameDue.NotRaised;
+            }
+        }
+
+        if (!always)
+        {
+            backoffAfter = Large(count, count - snapshot.Removed, snapshot.Structural, size) ? NextBackoff(Backoff) : 0;
+            quietAfter = backoffAfter;
+        }
+
+        Sent(size, quietAfter, backoffAfter);
+        return snapshot.Structural <= MaxStructuralChanges ? FrameDue.ChangesOnly : FrameDue.FullTooLong;
+    }
+
+    /// <summary>Whether the sizes of the result built on and of the new one alone say the snapshot is sent in full.</summary>
+    public static bool SizesSayFull(int baseCount, int size) =>
+        baseCount == 0 || size == 0 || 2L * size < baseCount || size > 2L * baseCount
+        || Math.Abs((long)size - baseCount) > MaxStructuralChanges;
+
+    /// <summary>Whether a change list was costly enough to stop asking for a while.</summary>
+    public static bool Large(int changes, int carried, int structural, int size) =>
+        (long)changes + carried > size || (structural > MaxStructuralChanges && 4L * structural > size);
+
+    private int NextBackoff(int backoff) => backoff == 0 ? 1 : Math.Min(2 * backoff, maxBackoff);
+
+    private void Sent(int size, int quietAfter, int backoffAfter)
+    {
+        baseCount = size;
+        baseValid = true;
+        Quiet = quietAfter;
+        Backoff = backoffAfter;
+        baseLostToBackOff = false;
     }
 }

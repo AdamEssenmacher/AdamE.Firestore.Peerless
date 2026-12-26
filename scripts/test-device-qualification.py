@@ -283,6 +283,39 @@ class PhysicalQualification(unittest.TestCase):
                 for private in ("private", "192.168", "127.0.0.1", "8282", "a"*32):
                     self.assertNotIn(private, json.dumps(result))
 
+    def test_query_frames_record_is_optional_and_must_be_what_an_app_gets(self):
+        counted = "full 2000, changes-only 1500, not raised 3, skipped callbacks 3"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root, "android")
+            # Archived runs predate the record.
+            self.assertNotIn("query_frames", report(root)["stress"])
+            stress, lifecycle = (next(root.glob(f"{phase}/*/*-run.txt")) for phase in ("stress", "lifecycle"))
+            original = stress.read_text()
+            stress.write_text(f"{original}\nqueryFrames: stress: changes; {counted}; 2000 listeners")
+            lifecycle.write_text(lifecycle.read_text() + "\nqueryFrames: lifecycle: changes; full 5, changes-only 12, "
+                                 "not raised 0, skipped callbacks 0; 5 listeners")
+            result = report(root)
+            self.assertEqual(result["stress"]["query_frames"],
+                             dict(frames="changes", full=2000, changes_only=1500, not_raised=3))
+            self.assertEqual(result["lifecycle"]["query_frames"],
+                             dict(frames="changes", full=5, changes_only=12, not_raised=0))
+            stress.write_text(f"{original}\nfullQueryFramesSwitch: set\n"
+                              "queryFrames: stress: full; frames not counted; 2000 listeners")
+            self.assertEqual(report(root)["stress"]["query_frames"], dict(frames="full"))
+            for lines in ([f"queryFrames: stress: full; {counted}; 2000 listeners"],
+                          ["fullQueryFramesSwitch: set", f"queryFrames: stress: changes; {counted}; 2000 listeners"],
+                          [f"queryFrames: stress: changes; {counted}; 1999 listeners"],
+                          [f"queryFrames: stress: changes+full; {counted}; 2000 listeners"],
+                          ["queryFrames: stress: changes; frames not counted; 2000 listeners"],
+                          ["queryFrames: stress: changes; full 2000, changes-only 1500, not raised 3, "
+                           "skipped callbacks 2; 2000 listeners"],
+                          [f"queryFrames: stress: changes; {counted}; 2000 listeners"] * 2):
+                with self.subTest(lines=lines):
+                    stress.write_text("\n".join([original, *lines]))
+                    with self.assertRaisesRegex(AssertionError, "stress: .*query frame"):
+                        report(root)
+
     def test_suspension_requires_launch_specific_observations_bracketing_each_write(self):
         for platform, method in (("android", "freezer"), ("iphone", "xctest"), ("ipad", "xctest")):
             with self.subTest(platform=platform), tempfile.TemporaryDirectory() as directory:

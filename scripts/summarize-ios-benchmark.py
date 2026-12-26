@@ -27,6 +27,17 @@ bulk_caption = [
     "point is counted with the rest of its case here; `scripts/compare-ios.py` gives those rows of their own.",
 ] if any(r["phase"] == "bulk" for r in rows) else []
 
+# The opt-in pattern phases (pattern local,churn,...) have rows of their own. A run without them has the caption it
+# always had.
+PATTERNS = ("local", "local-metadata", "churn", "network", "network-metadata", "limit")
+pattern_caption = [
+    "The *" + "*, *".join(phase for phase in PATTERNS if any(r["phase"] == phase for r in rows)) + "* rows are the",
+    "opt-in pattern phases, their kinds the steps a snapshot came from (the run file's `patterns:` line says what",
+    "each did, and its `event:` lines how each snapshot of the query reached the listener). A *not-raised* row is of",
+    "frames the app was not shown: Peerless applied them to the result it keeps and called nobody. A callback straight",
+    "after a settle point is counted with the rest of its kind here; `scripts/compare-ios.py` keeps those apart.",
+] if any(r["phase"] in PATTERNS for r in rows) else []
+
 host = (run / "host.txt").read_text().strip().replace("\n", "  \n") if (run / "host.txt").exists() else ""
 lines = [f"# iOS {mode} summary", "", (run / f"{mode}-run.txt").read_text().strip().replace("\n", "  \n"), "", host, "",
          "Per callback, medians with [min–max]. Wall and CPU in ms; alloc in KiB. *Peers created* counts every NSObject",
@@ -38,7 +49,7 @@ lines = [f"# iOS {mode} summary", "", (run / f"{mode}-run.txt").read_text().stri
          "NSObject_Disposer, which drains on the main queue), so only explicit disposal lowers them inside a callback.",
          "*Update, after a settle* rows are the updates that come straight after a settle point; *update* rows are the",
          "rest (as on Android: right after a settle the previous snapshot's peers are gone, so more are created).",
-         *bulk_caption, "",
+         *bulk_caption, *pattern_caption, "",
          "| phase | docs | kind | n | values | wall ms | main-queue CPU ms | GC pause ms | gen0 GCs | alloc KiB | peers created | table peak | peak over settled | write→callback ms |",
          "|---|---:|---|---:|---:|---|---|---|---:|---:|---|---|---|---:|"]
 # Updates straight after a settle point are their own kind; partial snapshots are left out (counted below).

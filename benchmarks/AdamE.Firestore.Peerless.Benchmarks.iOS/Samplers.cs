@@ -27,8 +27,16 @@ internal sealed record Sample(
     int Gen2Collections,
     double GcPauseMicroseconds,
     NativeSide? Native,
-    string? Error) : IBenchmarkSample
+    string? Error) : IPatternSample
 {
+    /// <summary>
+    /// Set for a frame the app was not shown: no callback ran, and the sample is of applying the frame to the result
+    /// the listener keeps.
+    /// </summary>
+    public bool NotRaised { get; init; }
+
+    int? IPatternSample.FrameBytes => Native?.FrameBytes;
+
     /// <summary>The documents this snapshot converted to (not written to the results; the verify phase compares them).</summary>
     public IReadOnlyList<PlainDocument>? Converted { get; init; }
 
@@ -58,7 +66,8 @@ internal sealed record Sample(
         double? wallMicroseconds = null,
         double? threadCpuMicroseconds = null,
         FrameCounts? frames = null,
-        FirestoreQuerySnapshot? rebuilt = null) =>
+        FirestoreQuerySnapshot? rebuilt = null,
+        bool notRaised = false) =>
         new(
             fromCache,
             documents,
@@ -81,17 +90,9 @@ internal sealed record Sample(
         {
             Frames = frames,
             Rebuilt = rebuilt,
+            NotRaised = notRaised,
         };
 }
-
-/// <summary>
-/// Peerless in changes mode only: the listener's own totals (<see cref="QueryFrameState"/>) once this callback's
-/// frame was applied. Never written to the samples file; the runner checks and notes them.
-/// </summary>
-/// <param name="Full">Full frames applied so far.</param>
-/// <param name="Changes">Changes-only frames applied so far.</param>
-/// <param name="Applied">Changes those frames have listed so far: documents added, removed, moved or replaced.</param>
-internal readonly record struct FrameCounts(long Full, long Changes, long Applied);
 
 /// <summary>Peerless only: what happened before .NET was entered, and the .NET side's share.</summary>
 /// <param name="ToDotnetMicroseconds">Objective-C callback entry to .NET entry: encoding and the call.</param>
@@ -219,7 +220,11 @@ internal sealed class PeeredSampler
     }
 }
 
-/// <summary>A Peerless listener: the Objective-C shim encodes, .NET decodes one frame per snapshot.</summary>
+/// <summary>
+/// A Peerless listener: the Objective-C shim encodes each snapshot the app is shown as one frame, which .NET decodes.
+/// With changes-only frames the shim may also send a frame the app is not shown, which is a sample of its own
+/// (<see cref="Sample.NotRaised"/>), and for some snapshots it sends nothing, which reaches nobody here.
+/// </summary>
 internal sealed class PeerlessSampler : IFrameObserver
 {
     private readonly Channel<Sample> samples = Channel.CreateUnbounded<Sample>();
@@ -240,6 +245,12 @@ internal sealed class PeerlessSampler : IFrameObserver
     /// sampler only reads its counters, after the callback's last probe.
     /// </summary>
     public QueryFrameState? Frames { get; init; }
+
+    /// <summary>Frames that reached .NET, shown to the app or not. Written on the callback thread only.</summary>
+    public long FramesArrived { get; private set; }
+
+    /// <summary>Frames the app was not shown, each of which is a callback that did not run.</summary>
+    public long SkippedCallbacks { get; private set; }
 
     private FrameArrival arrival;
     private ProbeReading before;
@@ -265,12 +276,20 @@ internal sealed class PeerlessSampler : IFrameObserver
         before = ProbeReading.Take();
         arrival = frame;
         pending = null;
+        FramesArrived++;
     }
 
-    // A frame the app isn't shown: no callback ran, so it gives no sample, and what encoding, decoding and applying it
-    // cost is in no row. Its changes are in the state's counters, so the next sample's FrameCounts include them.
+    // A frame the app isn't shown: no callback ran. It is measured as a callback is, from the Objective-C listener's
+    // entry to the frame applied to the result the listener keeps, and published as a sample of its own that says
+    // so. A workload counts callbacks through its sink, and this was none.
     public void Skipped()
     {
+        ProbeReading after = ProbeReading.Take();
+        long done = PeerlessListener.NowNanoseconds();
+        long doneCpu = PeerlessListener.ThreadCpuNanoseconds();
+        SkippedCallbacks++;
+        if (WorkloadSink is null)
+            Publish(Measured(after, done, doneCpu, snapshot: null, notRaised: true));
     }
 
     public void Completed()
@@ -280,6 +299,13 @@ internal sealed class PeerlessSampler : IFrameObserver
         // Read with done, before the harness counts documents and values below, so that counting isn't billed to
         // Peerless (peered mode also takes its readings before counting).
         long doneCpu = PeerlessListener.ThreadCpuNanoseconds();
+        FirestoreSnapshot? snapshot = pending;
+        Latest = snapshot ?? Latest;
+        Publish(Measured(after, done, doneCpu, snapshot, notRaised: false));
+    }
+
+    private Sample Measured(ProbeReading after, long done, long doneCpu, FirestoreSnapshot? snapshot, bool notRaised)
+    {
         var native = new NativeSide(
             (arrival.ArrivedNanos - arrival.StartNanos) / 1000.0,
             arrival.EncodeNanos / 1000.0,
@@ -292,28 +318,77 @@ internal sealed class PeerlessSampler : IFrameObserver
         // the state before the snapshot is handed over.
         FrameCounts? frames = Frames is { } state
             ? new FrameCounts(state.FullFrames, state.ChangesFrames,
-                state.Added + state.Removed + state.Moved + state.Replaced)
+                state.Added + state.Removed + state.Moved + state.Replaced, state.NotRaisedFrames)
             : null;
-        FirestoreQuerySnapshot? rebuilt = Frames is null ? null : pending as FirestoreQuerySnapshot;
-        Latest = pending ?? Latest;
-        Publish(Sample.Build(
-            pending?.Metadata.IsFromCache ?? false,
+        // A workload keeps its samples, and must not keep every result with them.
+        FirestoreQuerySnapshot? rebuilt = Frames is null || WorkloadSink is not null ? null : snapshot as FirestoreQuerySnapshot;
+        if (notRaised)
+        {
+            // The result the listener keeps, which the frame has just changed, is all there is to count.
+            return Sample.Build(
+                Frames?.UniformFromCache ?? false, Frames?.Documents?.Length ?? 0, 0,
+                before,
+                after,
+                after.Peers,
+                error: null,
+                native,
+                wallMicroseconds: (done - arrival.StartNanos) / 1000.0,
+                threadCpuMicroseconds: (doneCpu - arrival.StartCpuNanos) / 1000.0,
+                frames,
+                notRaised: true);
+        }
+
+        return Sample.Build(
+            snapshot?.Metadata.IsFromCache ?? false,
             // As in peered mode, a missing document counts as no documents, so the phase skips it as partial.
-            pending switch
+            snapshot switch
             {
                 null => 0,
                 FirestoreDocumentSnapshot document => document.Document.Exists ? 1 : 0,
-                _ => SnapshotAssertions.DocumentCount(pending),
+                _ => SnapshotAssertions.DocumentCount(snapshot),
             },
-            pending is null ? 0 : PeeredConversion.CountValues(pending),
+            snapshot is null ? 0 : PeeredConversion.CountValues(snapshot),
             before,
             after,
             after.Peers,
-            pending is null ? failure ?? "The frame did not decode." : null,
+            snapshot is null ? failure ?? "The frame did not decode." : null,
             native,
             wallMicroseconds: (done - arrival.StartNanos) / 1000.0,
             threadCpuMicroseconds: (doneCpu - arrival.StartCpuNanos) / 1000.0,
             frames,
-            rebuilt));
+            rebuilt);
+    }
+}
+
+/// <summary>
+/// The pattern phases' second listener (<see cref="IPatternPlatform{TSample}.ListenToPatternAsync"/>): registered
+/// with metadata changes through the ordinary binding, it hears every snapshot of the query's view and reads only
+/// its size and metadata. Both peers are released before it returns, so it leaves none behind.
+/// </summary>
+internal sealed class ViewWatcher
+{
+    private readonly Channel<ViewEvent> events = Channel.CreateUnbounded<ViewEvent>();
+
+    public ChannelReader<ViewEvent> Events => events.Reader;
+
+    public void OnQuery(QuerySnapshot? snapshot, NSError? error)
+    {
+        try
+        {
+            if (snapshot is null)
+            {
+                _ = events.Writer.TryWrite(new ViewEvent(0, false, false,
+                    error is null ? "No snapshot." : $"{error.Code}: {error.LocalizedDescription}"));
+                return;
+            }
+
+            using SnapshotMetadata metadata = snapshot.Metadata;
+            _ = events.Writer.TryWrite(new ViewEvent((int)snapshot.Count, metadata.HasPendingWrites, metadata.IsFromCache));
+            snapshot.Dispose();
+        }
+        catch (Exception exception)
+        {
+            _ = events.Writer.TryWrite(new ViewEvent(0, false, false, exception.ToString()));
+        }
     }
 }

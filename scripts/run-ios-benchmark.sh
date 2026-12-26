@@ -6,17 +6,20 @@
 #   firebase emulators:start --only firestore --project demo-peerless
 #
 # Usage: scripts/run-ios-benchmark.sh <simulator-udid> [peered|peered-changes|peerless|peerless-changes]
-#        [extra launch arguments, e.g. -sizes 10,100]
+#        [extra launch arguments, e.g. -sizes 10,100 -pattern local,churn]
 #   peered-changes is the ordinary binding converting only DocumentChanges.
-#   peerless-changes is Peerless with the internal, off-by-default changes-only frames: a query snapshot is sent as
-#   only its changed documents. After a snapshot whose change list was large (for documents changed in place: more
-#   than half of its result changed), the shim sends the next few in full without asking Firestore what changed,
-#   whatever they hold: one, then 2, 4, 8 and at most 16 each time it happens again. The first snapshot it does ask
-#   about whose list is not large ends that. Its run file has a "frames:" line per query size, and the run fails
-#   unless every one-document update arrived as a changes-only frame. Two things make the shim back off there by
-#   its own rule, and so fail the run: a size of 1 (its one document is the whole result, so the first update makes
-#   the shim send the second in full), and a partial snapshot before the initial one that held under half of the
-#   result (the initial snapshot is then a large list; the failure says a partial snapshot came first).
+#   peerless-changes is Peerless as it ships: its query listeners get the frames the public overloads choose, which
+#   are changes-only frames (a query snapshot is sent as only its changed documents), and the run fails at once if
+#   they are not. peerless asks for full frames by name. Every run file says which frames each query listener really
+#   used and how many frames of each kind it got, in a "queryFrames:" line per listener (one line for all the
+#   listeners of a lifecycle, stress or workload run, which get what an app gets in every Peerless mode);
+#   compare-ios.py refuses a run whose listeners used other frames than its mode says. After a snapshot whose change
+#   list was large (for documents changed in place: more than half of its result changed), the shim sends the next few
+#   in full without asking Firestore what changed, whatever they hold: one, then 2, 4, 8 and at most 16 each time it
+#   happens again. The first snapshot it does ask about whose list is not large ends that. Its run file has a
+#   "frames:" line per query size, and the run fails unless every one-document update arrived as a changes-only frame.
+#   A size of 1 makes the shim back off there by its own rule, and so fails the run: its one document is the whole
+#   result, so the first update makes the shim send the second in full.
 #   Add -bulkUpdates N (peered-changes, peerless and peerless-changes only) for one more phase after the usual
 #   ones: a 1,000-document query where one commit changes 250 documents, N times over, then 750, then all 1,000.
 #   Its samples have phase "bulk" and kind "update-250", "update-750" or "update-1000", and its run file has a
@@ -29,6 +32,28 @@
 #   line of a callback that failed the run ends "; failed the check", and compare-ios.py does not read it.
 #   compare-ios.py gives each bulk case's mean cost in a section of its own. Without the argument a run does
 #   exactly what it did before.
+#   Add -pattern <names> (peered-changes, peerless and peerless-changes only) for the pattern phases, which
+#   come after the usual ones and the bulk phase. The names, separated by commas:
+#     local             the app's own writes: one batch sets a field on 1, then 50, 250 and 750 of 1,000 documents
+#     local-metadata    the same, with the listener asking for metadata changes
+#     churn             20 commits that each change every document, then 24 single-document updates, twice over
+#     network           the network disabled and enabled again, then one update, 5 times over
+#     network-metadata  the same, with the listener asking for metadata changes
+#     limit             deletes and inserts of 1, then 50 documents under "the first 1,000 by name"
+#   -patternSize N sets the size of the result (default 1000), -patternChanged 1,50 the cases of
+#   local, local-metadata and limit, -patternRounds N how often each case runs (default 10; 5 for network,
+#   2 for churn), -patternChurn N and -patternTrickle N the churn's commits and updates (default 20
+#   and 24). Their samples have the pattern as phase and the step as kind ("write-50", "ack-50", "churn",
+#   "trickle", "offline", "online", "update", "delete-1", "insert-1"; "not-raised" for a frame the app was not
+#   shown). The run file has an "event:" line per snapshot of the query, saying what it held and how it reached
+#   the listener, and a "step:" line per step with the CPU time the callback thread used over it. In
+#   peerless-changes the app follows the shim's rule snapshot by snapshot and fails the run when a frame is not
+#   the kind the rule sends. compare-ios.py checks the lines against its own statement of the rule, refuses
+#   to pool runs whose "patterns:" lines differ, and prints the patterns' sections. For the single-document update
+#   at other result sizes, give the usual phases those sizes (-sizes 100,1000,5000,10000).
+#   Add -fullQueryFrames YES to set the app's AdamE.Firestore.Peerless.FullQueryFrames switch, as an app
+#   that wants full frames does: the lifecycle, stress and workload listeners then get full frames (the run file's
+#   "queryFrames:" line says so), and a peerless-changes run fails, since it could not measure what its name says.
 #   FIRESTORE_PORT  the Firestore emulator's port (default 8181, as in firebase.json); the simulator shares the host's
 #                   network, so the app reaches it at 127.0.0.1:<port>
 #   The runner supplies -host, -port, -runFiles and -mode. Use FIRESTORE_PORT to select a different local emulator port.

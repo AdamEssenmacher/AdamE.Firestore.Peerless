@@ -2,6 +2,7 @@
 import csv
 import importlib.util
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -323,6 +324,52 @@ class Workloads(unittest.TestCase):
                 path.write_text("\n".join(lines))
                 with self.assertRaisesRegex(ValueError, "secondary convergence"):
                     report.summarize(self.out, "smoke", "peerless")
+
+    def test_query_frames_line_is_reported_and_must_be_what_an_app_gets(self):
+        def run_with(mode, *lines):
+            self.fixture("smoke", mode)
+            path = self.out / f"{mode}-run.txt"
+            path.write_text(path.read_text() + "\n" + "\n".join(lines))
+            return report.summarize(self.out, "smoke", mode)
+
+        counted = "full 6, changes-only 40, not raised 2, skipped callbacks 2; 6 listeners"
+        # A run from before the line was written says nothing about its frames, and its summary is what it was.
+        self.fixture("smoke", "peerless")
+        self.assertNotIn("query listeners", report.summarize(self.out, "smoke", "peerless"))
+        summary = run_with("peerless", f"queryFrames: workload: changes; {counted}")
+        self.assertIn("Its 6 query listeners got what an app's get, changes-only frames: 40 of them and 6 full "
+                      "frames, and 2 frames the app was not shown", summary)
+        summary = run_with("peerless-direct", "fullQueryFramesSwitch: set",
+                           "queryFrames: workload: full; full 46, changes-only 0, not raised 0, skipped callbacks 0; 6 listeners")
+        self.assertIn("The app's full-frames switch was set, so its 6 query listeners got full frames: 46", summary)
+        self.assertNotIn("query listeners", run_with("peered", "queryFrames: workload: binding"))
+        for mode, lines, reason in [
+                ("peerless", [f"queryFrames: workload: full; {counted}"], "query frames other than an app's"),
+                ("peerless", ["fullQueryFramesSwitch: set", f"queryFrames: workload: changes; {counted}"],
+                 "query frames other than an app's"),
+                ("peerless", [f"queryFrames: workload: changes+full; {counted}"], "unreadable queryFrames"),
+                ("peerless", ["queryFrames: workload: changes; frames not counted; 6 listeners"], "unreadable queryFrames"),
+                ("peerless", ["queryFrames: workload: changes; full 6, changes-only 40, not raised 2, "
+                              "skipped callbacks 1; 6 listeners"], "inconsistent queryFrames counts"),
+                ("peerless", [f"queryFrames: workload: changes; {counted}"] * 2, "repeated queryFrames"),
+                ("peered", [f"queryFrames: workload: changes; {counted}"], "ordinary binding with Peerless frames")]:
+            with self.subTest(mode=mode, lines=lines), self.assertRaisesRegex(Exception, re.escape(reason)):
+                run_with(mode, *lines)
+
+    def test_full_frames_switch_is_the_only_extra_workload_argument(self):
+        for platform, args in (("android", ["--es", "workload", "smoke", "--ez", "fullQueryFrames", "true"]),
+                               ("ios", ["-workload", "smoke", "-fullQueryFrames", "YES"])):
+            def check(extras, **env):
+                return subprocess.run(
+                    ["bash", "-c", 'source "$0"; check_workload_launch "$@"', SCRIPTS / "lib" / "benchmark-checks.sh",
+                     platform, *extras],
+                    env=dict(os.environ, PEERLESS_WORKLOAD="smoke", **env), capture_output=True, text=True).returncode
+            with self.subTest(platform=platform):
+                self.assertEqual(check(args, PEERLESS_FULL_QUERY_FRAMES="1"), 0)
+                self.assertEqual(check(args), 2)
+                self.assertEqual(check(args[:-1] + ["false"], PEERLESS_FULL_QUERY_FRAMES="1"), 2)
+                self.assertEqual(check([" ".join(args)], PEERLESS_FULL_QUERY_FRAMES="1"), 2)
+                self.assertEqual(check(args + ["--ei", "updates", "1"], PEERLESS_FULL_QUERY_FRAMES="1"), 2)
 
     def test_launchers_reject_direct_or_mismatched_workload_arguments(self):
         for platform in ("android", "ios", "ios-device"):

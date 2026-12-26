@@ -6,6 +6,13 @@ both platforms ('frames:', 'bulk:', 'bulkUpdates:', 'outcome:'), so the checks a
 scripts/compare-android.py and scripts/compare-ios.py both call them. A check that fails ends the comparison with
 the reason (sys.exit), naming the run to leave out.
 
+Since changes-only frames ship, a run file also says which frames each query listener really used and how many of
+each kind it got ('queryFrames:'), and a run with pattern phases says what each did ('patterns:'), how every
+snapshot of the query reached the listener ('event:') and what a step cost the callback thread ('step:'). The
+second half of this file reads those, and restates the shims' rule for when a snapshot is sent as a changes-only
+frame (ChangesBackoff, held to benchmarks/Shared/ChangesBackoff.vectors.txt as the apps' statement of it is) so a
+run's 'event:' lines can be replayed through it.
+
 The scripts are run with `python3 -I`, which leaves the script's folder off sys.path, so each appends scripts/ to
 sys.path (after the standard library) before importing this, as for settle_points.py.
 """
@@ -112,3 +119,303 @@ def one_bulk_length(bulk_updates):
         sys.exit("The runs with a bulk phase repeated each case a different number of times (bulkUpdates: "
                  + ", ".join(sorted("unknown" if n is None else str(n) for n in bulk_updates))
                  + "), so their bulk rows can't be pooled. Compare runs with one bulkUpdates value.")
+
+
+# The shims' rule for changes-only frames, restated: what a shim does with each snapshot of one query listener's
+# view. benchmarks/Shared/ChangesBackoff.cs is the apps' statement of it and says the rule in words; this one lets a
+# comparison check a run file's frames without believing the app's own check, and replay a run's snapshots under
+# another back-off maximum. Both are held to benchmarks/Shared/ChangesBackoff.vectors.txt.
+MAX_BACKOFF = 16
+MAX_NOT_RAISED_CHANGES = 32
+SMALL_BASE = 32
+MAX_STRUCTURAL_CHANGES = 1024
+# What the rule does with a snapshot, in the vectors' words.
+CHANGES, NOT_RAISED, FULL_BACKING_OFF, FULL_TOO_LONG, FULL, NOTHING = (
+    "changes", "not-raised", "full-backing-off", "full-too-long", "full", "nothing")
+
+
+def sizes_say_full(base_count, size):
+    return (base_count == 0 or size == 0 or 2 * size < base_count or size > 2 * base_count
+            or abs(size - base_count) > MAX_STRUCTURAL_CHANGES)
+
+
+def large(changes, carried, structural, size):
+    return changes + carried > size or (structural > MAX_STRUCTURAL_CHANGES and 4 * structural > size)
+
+
+class ChangesBackoff:
+    """One listener's encoder, as far as the rule goes. `metadata`: the app asked for metadata changes. `always`: the
+    mode that never backs off. `max_backoff`: the most snapshots in a row sent in full without asking."""
+
+    def __init__(self, metadata=False, always=False, max_backoff=MAX_BACKOFF):
+        self.metadata, self.always, self.max_backoff = metadata, always, max_backoff
+        self.base_valid, self.base_count = False, 0
+        self.seen_first, self.prev_pending, self.prev_from_cache = False, False, False
+        self.base_lost_to_back_off = False
+        self.quiet = self.backoff = 0
+
+    def _sent(self, size, quiet, backoff):
+        self.base_count, self.base_valid = size, True
+        self.quiet, self.backoff = quiet, backoff
+        self.base_lost_to_back_off = False
+
+    def next(self, size, pending, from_cache, changes, removed, structural, changed_without_metadata):
+        """The listener's next snapshot: its result's size, whether it has pending writes and is from the cache,
+        its change list with metadata changes (entries, removals, entries not replaced where they are) and whether
+        its change list without metadata changes has an entry. Answers what the shim does with it."""
+        usable, self.base_valid = self.base_valid, False
+        first, was_pending, was_from_cache = not self.seen_first, self.prev_pending, self.prev_from_cache
+        self.seen_first, self.prev_pending, self.prev_from_cache = True, pending, from_cache
+        quiet, backoff = self.quiet, self.backoff
+
+        settled = not pending and not was_pending
+        shown = self.metadata or first or (settled and from_cache == was_from_cache)
+        possible = usable and not sizes_say_full(self.base_count, size)
+        if usable and self.base_count <= SMALL_BASE and size > 2 * self.base_count:
+            quiet = backoff = 0
+        backing_off = possible and self.quiet > 0
+        if not possible or backing_off:
+            if not shown and not (usable and size != self.base_count) and not changed_without_metadata:
+                if settled:
+                    self.base_valid = usable
+                elif backing_off:
+                    self.base_lost_to_back_off = True
+                return NOTHING
+            quiet_one = backing_off or self.base_lost_to_back_off
+            if quiet_one:
+                quiet = self.quiet - 1
+            self._sent(size, quiet, backoff)
+            return FULL_BACKING_OFF if quiet_one else FULL
+
+        if not shown and not (structural > 0 or (changes > 0 and (settled or changed_without_metadata))):
+            if changes == 0:
+                self.base_valid = usable
+                return NOTHING
+            if changes > MAX_NOT_RAISED_CHANGES:
+                return NOTHING
+            self._sent(size, quiet, backoff)
+            return NOT_RAISED
+        if not self.always:
+            if large(changes, changes - removed, structural, size):
+                backoff = 1 if self.backoff == 0 else min(2 * self.backoff, self.max_backoff)
+            else:
+                backoff = 0
+            quiet = backoff
+        self._sent(size, quiet, backoff)
+        return CHANGES if structural <= MAX_STRUCTURAL_CHANGES else FULL_TOO_LONG
+
+
+def rule_vectors(text):
+    """Runs benchmarks/Shared/ChangesBackoff.vectors.txt (its text) through ChangesBackoff. Returns how many
+    snapshots it checked and what went wrong, one line per wrong answer."""
+    wrong, checked, name, rule = [], 0, None, None
+    for number, line in enumerate(text.splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("case "):
+            name, rule = line[5:], None
+        elif line.startswith("options "):
+            words = line.split()[1:]
+            rule = ChangesBackoff(metadata=words[0] == "metadata", always="always" in words,
+                                  max_backoff=next((int(w[4:]) for w in words if w.startswith("max=")), MAX_BACKOFF))
+        else:
+            size, pending, cache, changes, removed, structural, changed, equals, due, quiet, backoff = line.split()
+            got = rule.next(int(size), pending == "p", cache == "c", int(changes), int(removed), int(structural),
+                            changed == "y")
+            checked += 1
+            if (got, rule.quiet, rule.backoff) != (due, int(quiet), int(backoff)):
+                wrong.append(f"line {number} ({name}): {line}: got {got} {rule.quiet} {rule.backoff}")
+    return checked, wrong
+
+
+# Which frames a mode's measured query listeners must have used, in the words of the run file's 'queryFrames:'
+# lines: the ordinary binding has none, the Peerless modes named for a delivery are full frames asked for by name,
+# and peerless-changes is whatever the public overloads choose, which has to be changes-only frames.
+FRAMES_OF_MODE = {"peered": "binding", "peered-changes": "binding", "peerless": "full", "peerless-direct": "full",
+                  "peerless-bytes": "full", "peerless-changes": "changes"}
+# The 'queryFrames:' lines of the harnesses that listen as an app does: one line for all of a harness's listeners.
+HARNESSES = ("lifecycle", "stress", "workload", "memoryStudy")
+QUERY_FRAMES_LINE = re.compile(
+    r"queryFrames: ([\w-]+): ([\w+-]+)"
+    r"(?:; full (\d+), changes-only (\d+), not raised (\d+), skipped callbacks (\d+)|; frames not counted)?"
+    r"(?:; (\d+) listeners)?$")
+# What the captions say of peerless-changes: a run file with 'queryFrames:' lines is of Peerless as it ships, and
+# one without is of the builds before, where the app asked for the frames itself.
+SHIPS = (" peerless-changes is Peerless as it ships: a query listener gets the frames the public overloads choose, "
+         "which the run files show were changes-only frames (their `queryFrames:` lines). A snapshot is sent as only "
+         "its changed documents, and .NET applies them to the result it kept.")
+RULE = (BACKOFF + " A snapshot under half the size of the one before it, over twice its size or more than 1,024 "
+        "documents apart from it is sent in full without asking as well, and leaves that count where it was.")
+
+
+def query_frames(run, run_text, mode, rows):
+    """Reads a run file's 'queryFrames:' lines: which frames each query listener really used, and how many frames
+    of each kind it got. Stops when a measured listener used other frames than the run's mode says (the mode's rows
+    would then be another mode's figures), or when a listener whose rows are compared has no line. Returns
+    label -> (frames, full, changes-only, not raised, skipped callbacks, listeners), counts None where the line has
+    none; empty for a run from before the lines were written, which says nothing either way."""
+    said = {}
+    for line in re.findall(r"^queryFrames: .*$", run_text, re.M):
+        found = QUERY_FRAMES_LINE.match(line)
+        if not found:
+            sys.exit(f"{run}: a 'queryFrames:' line that can't be read ({line}). Leave the run out.")
+        label, frames = found.group(1), found.group(2)
+        if label in said:
+            sys.exit(f"{run}: two 'queryFrames:' lines for {label}, where a run writes one, so the run file is not "
+                     "of one run. Leave the run out.")
+        said[label] = (frames, *(None if n is None else int(n) for n in found.groups()[2:]))
+        if label in HARNESSES:
+            continue
+        if frames != FRAMES_OF_MODE[mode]:
+            sys.exit(f"{run}: a {mode} run whose {label} listener used '{frames}' frames ({line}), where {mode} "
+                     f"measures '{FRAMES_OF_MODE[mode]}'. Its rows are not this mode's. Leave the run out.")
+        if frames != "binding" and (said[label][1] is None or said[label][3] != said[label][4]):
+            sys.exit(f"{run}: the {label} listener's frames are not counted, or its frames the app was not shown "
+                     f"are not its skipped callbacks ({line}). Leave the run out.")
+    if said:
+        for label in sorted({f"{row['phase']}-{row['size']}" for row in rows if row["phase"] != "document"}):
+            if label not in said:
+                sys.exit(f"{run}: no 'queryFrames:' line for {label}, whose rows are compared, so nothing shows "
+                         "which frames its listener used. Leave the run out.")
+    return said
+
+
+def one_frames_format(with_lines):
+    """Stops unless the peerless-changes runs all have 'queryFrames:' lines or all lack them (with_lines: the set of
+    which). The ones without are of the builds before changes-only frames shipped, and the caption can only be of
+    one of the two."""
+    if len(with_lines) > 1:
+        sys.exit("Some of the peerless-changes runs have 'queryFrames:' lines in their run files and some have "
+                 "none: the ones without are of builds from before changes-only frames were what an app gets, and "
+                 "the two can't be pooled. Compare them apart.")
+
+
+# The opt-in pattern phases (benchmarks/Shared/PatternPhases.cs), in the order their rows come.
+PATTERN_PHASES = ["local", "local-metadata", "churn", "network", "network-metadata", "limit"]
+# How an 'event:' line says a snapshot of the view reached the measured listener, and the word used for it here:
+# the rule's word for a listener with changes-only frames, and whether the SDK called it for any other.
+CALLBACK, NO_CALLBACK = "callback", "no callback"
+EVENT_HOW = [(r"changes-only frame listing (\d+) changes", CHANGES),
+             (r"changes-only frame, not raised, listing (\d+) changes", NOT_RAISED),
+             (r"full frame \(backing off\)", FULL_BACKING_OFF),
+             (r"full frame \(too many changes to list\)", FULL_TOO_LONG),
+             (r"full frame", FULL), (r"nothing sent", NOTHING), (r"callback", CALLBACK), (r"no callback", NO_CALLBACK)]
+EVENT_LINE = re.compile(
+    r"event: ([\w-]+) (\d+) (\d+) ([\w-]+): size (\d+), (pending|settled), (cache|server); "
+    r"list (\d+) \((\d+) removed, (\d+) structural\), (changed|metadata only); (.+?)(?:; (\d+) bytes)?$")
+STEP_LINE = re.compile(r"step: ([\w-]+) (\d+) ([\w-]+) (\d+): events (\d+)-(\d+); callback-thread CPU ([\d.]+) ms$")
+# In the tables' words.
+ARRIVAL_NAMES = {CHANGES: "changes-only frame", NOT_RAISED: "changes-only frame, not raised",
+                 FULL_BACKING_OFF: "full frame, backing off", FULL_TOO_LONG: "full frame, too many changes to list",
+                 FULL: "full frame", NOTHING: "nothing sent", CALLBACK: "callback", NO_CALLBACK: "no callback"}
+
+
+def patterns_said(run, run_text):
+    """A run's 'patterns:' line, as pattern -> what the run did under that name."""
+    said = re.findall(r"^patterns: (.*)$", run_text, re.M)
+    if len(said) != 1:
+        sys.exit(f"{run}: a run with pattern rows and {len(said)} 'patterns:' lines in its run file, where a run "
+                 "writes one. Leave the run out.")
+    return dict(part.split(": ", 1) for part in said[0].split("; "))
+
+
+def pattern_proof(run, run_text, mode, rows, frames):
+    """For a run with pattern rows (rows: those rows; frames: what query_frames returned): stops unless its run
+    file shows, snapshot by snapshot, what the view gave and how the measured listener got it, the samples are of
+    those snapshots, and, for a listener with changes-only frames, each arrived as this module's statement of the
+    shims' rule sends it. The app checks the same against its own statement of the rule and fails the run; this
+    does not take its word. Gives each row its event (row["event"]: the kind of the snapshot it is of, which a
+    frame the app was not shown has no other record of) and how it arrived (row["arrival"]). Returns the run's
+    events and steps, in file order, as dictionaries."""
+    outcomes = re.findall(r"^outcome: (.*)$", run_text, re.M)
+    if outcomes != ["completed"]:
+        sys.exit(f"{run}: a run with pattern rows whose run file does not say 'outcome: completed' "
+                 f"({', '.join('outcome: ' + ended for ended in outcomes) if outcomes else 'no outcome line'}). "
+                 "A callback's sample is written before the callback is checked, so the samples of a failed or "
+                 "cut-short run can include the callback that failed it. Leave the run out.")
+    asked = patterns_said(run, run_text)
+    events, by_case = [], {}
+    for line in re.findall(r"^event: .*$", run_text, re.M):
+        found = EVENT_LINE.match(line)
+        how = found and next(((word, said) for pattern, word in EVENT_HOW
+                              if (said := re.fullmatch(pattern, found.group(12)))), None)
+        if not how:
+            sys.exit(f"{run}: an 'event:' line that is not a snapshot the run's check passed ({line}). A failed run "
+                     "has such lines. Leave the run out.")
+        event = dict(phase=found.group(1), size=int(found.group(2)), seq=int(found.group(3)), kind=found.group(4),
+                     view=(int(found.group(5)), found.group(6) == "pending", found.group(7) == "cache",
+                           int(found.group(8)), int(found.group(9)), int(found.group(10)), found.group(11) == "changed"),
+                     arrival=how[0], listed=int(how[1].group(1)) if how[1].groups() else None,
+                     bytes=int(found.group(13)) if found.group(13) else None, rows=[])
+        case = by_case.setdefault((event["phase"], event["size"]), [])
+        if event["phase"] not in asked or event["seq"] != len(case):
+            sys.exit(f"{run}: its 'event:' lines are not one run's snapshots in order ({line}). Leave the run out.")
+        case.append(event)
+        events.append(event)
+
+    for (phase, size), case in by_case.items():
+        label = f"{phase}-{size}"
+        if label not in frames:
+            sys.exit(f"{run}: no 'queryFrames:' line for {label}, so nothing shows which frames its listener used. "
+                     "Leave the run out.")
+        used = frames[label][0]
+        metadata = phase.endswith("-metadata")
+        rule = ChangesBackoff(metadata=metadata) if used == "changes" else None
+        for event in case:
+            if rule:
+                due = rule.next(*event["view"])
+            else:
+                due = CALLBACK if metadata or event["seq"] == 0 or event["view"][6] else NO_CALLBACK
+            if event["arrival"] != due or event["listed"] not in (None, event["view"][3]):
+                sys.exit(f"{run}: snapshot {event['seq']} of {label} ({event['kind']}) reached the listener as "
+                         f"'{ARRIVAL_NAMES[event['arrival']]}'"
+                         + (f" listing {event['listed']} changes" if event["listed"] is not None else "")
+                         + f", where {'the rule for changes-only frames' if rule else 'the SDK'} gives "
+                         f"'{ARRIVAL_NAMES[due]}' for a snapshot whose list has {event['view'][3]}. Leave the run out.")
+        if used != "binding":
+            sent = [event["arrival"] for event in case]
+            counted = (sum(1 for how in sent if how in (FULL, FULL_BACKING_OFF, FULL_TOO_LONG, CALLBACK)),
+                       sent.count(CHANGES), sent.count(NOT_RAISED), sent.count(NOT_RAISED))
+            if frames[label][1:5] != counted:
+                sys.exit(f"{run}: the {label} listener counted full {frames[label][1]}, changes-only "
+                         f"{frames[label][2]}, not raised {frames[label][3]} frames and {frames[label][4]} skipped "
+                         f"callbacks, but its 'event:' lines are of {counted[0]}, {counted[1]}, {counted[2]} and "
+                         f"{counted[3]}. Leave the run out.")
+
+    for row in rows:
+        case = by_case.get((row["phase"], int(row["size"])), [])
+        seq = int(row["seq"])
+        event = case[seq] if 0 <= seq < len(case) else None
+        if (event is None or event["rows"] or event["arrival"] in (NOTHING, NO_CALLBACK)
+                or row["kind"] != ("not-raised" if event["arrival"] == NOT_RAISED else event["kind"])):
+            sys.exit(f"{run}: the {row['phase']} {row['size']} sample {row['kind']} {row['seq']} is not of a "
+                     "snapshot its run file says reached the listener that way, so the run file and the samples "
+                     "are not of the same callbacks. Leave the run out.")
+        event["rows"].append(row)
+        row["event"], row["arrival"] = event["kind"], event["arrival"]
+    missing = [event for event in events if not event["rows"] and event["arrival"] not in (NOTHING, NO_CALLBACK)]
+    if missing:
+        sys.exit(f"{run}: 'event:' lines with no sample ("
+                 + ", ".join(f"{e['phase']} {e['size']} {e['seq']}" for e in missing[:5])
+                 + "), so the run file and the samples are not of the same callbacks. Leave the run out.")
+
+    steps, covered = [], {}
+    for line in re.findall(r"^step: .*$", run_text, re.M):
+        found = STEP_LINE.match(line)
+        step = found and dict(phase=found.group(1), size=int(found.group(2)), name=found.group(3),
+                              number=int(found.group(4)), first=int(found.group(5)), last=int(found.group(6)),
+                              cpu_ms=float(found.group(7)))
+        case = by_case.get((step["phase"], step["size"]), []) if step else []
+        # Each step's snapshots follow the step before's, from the first after the initial one.
+        if not step or step["first"] != covered.get((step["phase"], step["size"]), 0) + 1 or not (
+                step["first"] <= step["last"] < len(case)):
+            sys.exit(f"{run}: a 'step:' line that is not the next step of its phase ({line}). Leave the run out.")
+        covered[(step["phase"], step["size"])] = step["last"]
+        step["events"] = case[step["first"]:step["last"] + 1]
+        steps.append(step)
+    for key, case in by_case.items():
+        if covered.get(key, 0) != len(case) - 1:
+            sys.exit(f"{run}: the 'step:' lines of {key[0]} {key[1]} do not cover its {len(case)} snapshots. "
+                     "Leave the run out.")
+    return asked, events, steps

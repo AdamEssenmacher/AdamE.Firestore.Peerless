@@ -12,12 +12,16 @@
 # Usage: scripts/run-ios-device-benchmark.sh <device-udid> [peered|peered-changes|peerless|peerless-changes]
 #        [extra launch arguments, e.g. -sizes 10,100]
 #   The modes are those of scripts/run-ios-benchmark.sh, whose header describes them: peerless-changes is Peerless
-#   with the internal, off-by-default changes-only frames, its run file has a "frames:" line per query size, and the
-#   run fails unless every one-document update arrived as a changes-only frame (so not with a size of 1, nor after a
-#   partial first snapshot that held under half of the result: the shim backs off there by its own rule).
+#   as it ships, whose query listeners get the frames the public overloads choose (changes-only frames, or the run
+#   fails); its run file has a "frames:" line per query size, and the run fails unless every one-document update
+#   arrived as a changes-only frame (so not with a size of 1: the shim backs off there by its own rule). Every run
+#   file has a "queryFrames:" line per query listener saying which frames it really used.
 #   Add -bulkUpdates N (peered-changes, peerless and peerless-changes only) for the bulk-change phase, as there:
 #   one commit changes 250, then 750, then all of 1,000 documents, N times each, with a "bulk:" line per callback
 #   in the run file. Compare runs with the same N.
+#   Add -pattern <names> for the pattern phases (local, local-metadata, churn, network, network-metadata, limit), with
+#   -patternSize, -patternChanged, -patternRounds, -patternChurn and -patternTrickle as there, and -fullQueryFrames YES
+#   to set the app's full-frames switch.
 #   CODESIGN_KEY        the signing identity (e.g. "Apple Development: Name (ID)"); required
 #   CODESIGN_PROVISION  the provisioning profile's name; it must cover com.adame.firestore.peerless.benchmarks and the
 #                       device (a team wildcard development profile does); required

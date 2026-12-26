@@ -1,5 +1,15 @@
 using AdamE.Firestore.Peerless.Benchmarks;
 
+// The rule the benchmark apps check their changes-only frames against, held to its hand-worked vectors.
+Console.WriteLine($"The restated rule for changes-only frames gave all {ChangesBackoffVectors.Run(Path.Combine(AppContext.BaseDirectory, "ChangesBackoff.vectors.txt"))} expected answers.");
+
+// The pattern phases, run on a platform made of nothing: what they write is what the comparison scripts' tests read.
+int patternFiles = await PatternRunFixtures.RunAsync(
+    Path.Combine(AppContext.BaseDirectory, "PatternRuns"), Environment.GetEnvironmentVariable("PEERLESS_WRITE_PATTERN_RUNS"));
+Console.WriteLine(Environment.GetEnvironmentVariable("PEERLESS_WRITE_PATTERN_RUNS") is { } written
+    ? $"Wrote the pattern phases' {patternFiles} run files to {written}."
+    : $"The pattern phases wrote their {patternFiles} committed run files again, byte for byte.");
+
 // A serial callback queue keeps the coordinator test device-free. The mobile runners use the real SDKs.
 static async Task<string[]> Exercise(int seed, bool broken = false, Exception? writeFailure = null)
 {

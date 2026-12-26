@@ -6,7 +6,7 @@ using System.Text.Json;
 namespace AdamE.Firestore.Peerless.Benchmarks;
 
 /// <summary>
-/// Seeds and updates documents through the Firestore emulator's REST API, with .NET's own HTTP stack, so writing
+/// Seeds, updates and deletes documents through the Firestore emulator's REST API, with .NET's own HTTP stack, so writing
 /// creates no Java or Objective-C objects: the process-wide counts the runs record (JNI global references, Objective-C peers)
 /// hold only what listening costs (issue #23). Every write is a <c>documents:commit</c>.
 /// </summary>
@@ -107,6 +107,37 @@ internal sealed class EmulatorWriter : IDisposable
                 WriteUpdate(writer, collection, documentId, fields);
         });
         string what = $"The update of {documentIds.Count} documents of {collection} to version {version}";
+        return () => SendAsync(body, what);
+    }
+
+    /// <summary>Prepares deleting documents in one commit, which a listener sees as one snapshot.</summary>
+    public Func<Task> PrepareDeletes(string collection, IReadOnlyList<string> documentIds)
+    {
+        byte[] body = Commit(writer =>
+        {
+            foreach (string documentId in documentIds)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("delete", $"{Database}/documents/{collection}/{documentId}");
+                writer.WriteEndObject();
+            }
+        });
+        string what = $"The delete of {documentIds.Count} documents of {collection}";
+        return () => SendAsync(body, what);
+    }
+
+    /// <summary>
+    /// Prepares setting <see cref="SeedSpec.Document"/> for these indexes in one commit: a document that was deleted
+    /// is there again as it was seeded.
+    /// </summary>
+    public Func<Task> PrepareSeeds(string collection, IReadOnlyList<int> indexes)
+    {
+        byte[] body = Commit(writer =>
+        {
+            foreach (int index in indexes)
+                WriteSet(writer, collection, BenchmarkPlan.DocumentId(index), SeedSpec.Document(index));
+        });
+        string what = $"The write of {indexes.Count} documents of {collection}";
         return () => SendAsync(body, what);
     }
 

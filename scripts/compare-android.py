@@ -11,14 +11,17 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.append(str(Path(__file__).resolve().parent))  # python3 -I leaves scripts/ off sys.path
-from frames_proof import BACKOFF, bulk_repeated, completed_proof, frames_proof, one_bulk_length
+from frames_proof import (BACKOFF, PATTERN_PHASES, RULE, SHIPS, bulk_repeated, completed_proof, frames_proof,
+                          one_bulk_length, one_frames_format, query_frames)
+from pattern_tables import Patterns, kind_rank
 from settle_points import after_settle, kind_of, last_settled, settle_points
 
 out = Path(sys.argv[1])
 MODES = ["peered", "peered-changes", "peerless-direct", "peerless-changes", "peerless-bytes"]
 # The phases compared, in the order their rows come. "bulk" is the opt-in phase (--ei bulkUpdates N) where one commit
-# changes many documents of a 1,000-document query; a run without it has no such rows.
-PHASES = ["query", "document", "bulk"]
+# changes many documents of a 1,000-document query; a run without it has no such rows. The pattern phases are opt-in
+# too (--es pattern local,churn; scripts/pattern_tables.py has their sections).
+PHASES = ["query", "document", "bulk", *PATTERN_PHASES]
 
 
 def mode_of(run):
@@ -76,6 +79,8 @@ settled = defaultdict(list)  # (mode, phase, size, point) -> gref
 art = defaultdict(list)      # (mode, phase, size, point) -> ART global refs
 notes = []
 bulk_updates = set()         # how many times the runs with a bulk phase repeated each of its cases
+patterns = Patterns(direct="peerless-direct", encode="java_encode_us", unit="KB", native="the Java writer")
+ships = set()                # whether each peerless-changes run file says which frames its listeners used
 for run in runs:
     mode = mode_of(run)
     run_settled = list(csv.DictReader(open(run / f"{mode}-settled.csv")))
@@ -96,6 +101,9 @@ for run in runs:
             base = last_settled(settles, row)
             if base is not None:
                 row["gref_peak_over_settled"] = str(float(row["gref_peak"]) - base)
+        # A pattern row is named once its run file has said which snapshot it is of (below).
+        if row["phase"] in PATTERN_PHASES:
+            continue
         # Updates that come straight after a settle point are reported on their own, in every mode: forced GCs at the
         # settle point make some of the following peered callbacks run GC storms (see results/android-peered).
         kind = case_kind(settles, row)
@@ -103,8 +111,16 @@ for run in runs:
         if row["phase"] == "bulk" and row["kind"].startswith("update-"):
             row["settled"] = after_settle(settles, row)
             commits[(mode, int(row["size"]), row["kind"])].append(row)
+    # Which frames the run's listeners really used, where its run file says (runs from before it did say nothing):
+    # a run whose listeners used other frames than its mode is named for is refused.
+    frames = query_frames(run, run_text, mode, run_rows)
     if mode == "peerless-changes":
+        ships.add(bool(frames))
         frames_proof(run, run_text, run_rows)
+    pattern_rows = [row for row in run_rows if row["phase"] in PATTERN_PHASES]
+    if pattern_rows:
+        for row, kind in patterns.add(run, run_text, mode, pattern_rows, settles, frames):
+            samples[(mode, row["phase"], int(row["size"]), kind)].append(row)
     has_bulk = any(row["phase"] == "bulk" for row in run_rows)
     # A run that failed or was cut short is not pooled when its samples can include the callback that failed it
     # (frames_proof.completed_proof says which runs those are).
@@ -146,10 +162,13 @@ def cell(value, digits=1):
 present = [m for m in MODES if any(k[0] == m for k in samples)]
 # Kinds sort by name, a number in one by its value (update-250 before update-1000).
 cases = sorted({k[1:] for k in samples},
-               key=lambda c: (PHASES.index(c[0]), c[1], re.sub(r"\d+", lambda n: n.group().zfill(9), c[2])))
+               key=lambda c: (PHASES.index(c[0]), c[1], kind_rank(c[0], c[2]),
+                              re.sub(r"\d+", lambda n: n.group().zfill(9), c[2])))
 bulk = any(c[0] == "bulk" for c in cases)
 # Runs that repeated the bulk cases a different number of times measured different things under one name.
 one_bulk_length(bulk_updates)
+# Nor are peerless-changes runs of Peerless as it ships and runs of the builds before it one mode's runs.
+one_frames_format(ships)
 
 # Each ordinary mode's figure over Peerless's, when both were run: (mode, the Peerless mode it is divided by, heading).
 RATIOS = [(m, "peerless-direct", f"{m} ÷ direct") for m in ("peered", "peered-changes")
@@ -159,8 +178,10 @@ if "peered-changes" in present and "peerless-changes" in present:
     RATIOS.append(("peered-changes", "peerless-changes", "peered-changes ÷ peerless-changes"))
 CHANGES = (" peered-changes converts only `DocumentChanges`, into a list it keeps; the other modes convert every document. "
            "Its document-listener rows do the same work as peered." if "peered-changes" in present else "")
-CHANGES += (" peerless-changes is Peerless sending a query snapshot as only its changed documents (an internal "
-            "prototype, off by default); .NET applies them to the result it kept." + BACKOFF
+# The runs published before changes-only frames shipped keep the caption they were published with, word for word.
+CHANGES += ((SHIPS + RULE if ships == {True} else
+             " peerless-changes is Peerless sending a query snapshot as only its changed documents (an internal "
+             "prototype, off by default); .NET applies them to the result it kept." + BACKOFF)
             + " Its document-listener rows do the same work as peerless-direct."
             if "peerless-changes" in present else "")
 CHANGES += (" In the bulk rows one commit changed that many of the query's 1,000 documents at once (`update-250`: "
@@ -170,6 +191,7 @@ CHANGES += (" In the bulk rows one commit changed that many of the query's 1,000
             + (" A peerless-changes bulk row can hold both kinds of frame, so its median (and its *frame KB*) is of "
                "whichever kind the callback in the middle was; the last section tells the kinds apart."
                if "peerless-changes" in present else "") if bulk else "")
+CHANGES += patterns.caption()
 
 lines = ["# Android: peered vs Peerless (generated)", "",
          f"Generated by `scripts/compare-android.py` from {len(runs)} runs. Every cell is a median over all callbacks of "
@@ -180,7 +202,7 @@ lines = ["# Android: peered vs Peerless (generated)", "",
          "|---|---|---|---|---|", *notes, ""]
 
 
-SUFFIX = {"document": " (doc)", "bulk": " (bulk)"}
+SUFFIX = {"document": " (doc)", "bulk": " (bulk)", **{phase: f" ({phase})" for phase in PATTERN_PHASES}}
 # The bulk phase settles after every quarter of a case's commits, and after its last.
 BULK_CADENCE = ""
 if bulk:
@@ -328,6 +350,8 @@ if bulk:
                                           f"{cell(med(apart[settled], 'java_encode_us', 1000), 2)}"
                                           for settled in (False, True)) + " |")
         lines.append("")
+
+lines += patterns.sections(present)
 
 out.write_text("\n".join(lines) + "\n")
 print("\n".join(lines))

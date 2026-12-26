@@ -2,6 +2,7 @@
 import argparse
 import csv
 import math
+import re
 from collections import defaultdict
 from pathlib import Path
 from statistics import median
@@ -117,6 +118,32 @@ def read_run(directory, mode):
         run[key].append(value)
     require(run["backlogVersion"] in ([], ["2"]), "unknown backlog format")
     return run
+
+
+def query_frames(run, mode):
+    """What the run file says the workload's query listeners were sent ('queryFrames: workload: ...'), as a sentence
+    for the summary; empty for a run from before the line was written. A Peerless workload listens as an app does:
+    changes-only frames, or full frames when the run set the app's switch for them."""
+    said = run["queryFrames"]
+    if not said:
+        return ""
+    require(len(said) == 1, "repeated queryFrames")
+    if mode == "peered":
+        require(said == ["workload: binding"], "ordinary binding with Peerless frames")
+        return ""
+    found = re.fullmatch(r"workload: (changes|full); full (\d+), changes-only (\d+), not raised (\d+), "
+                         r"skipped callbacks (\d+); (\d+) listeners", said[0])
+    require(found, "unreadable queryFrames")
+    switch = run["fullQueryFramesSwitch"] == ["set"]
+    require(found[1] == ("full" if switch else "changes"), "query frames other than an app's")
+    full, changes, hidden, skipped, listeners = map(int, found.groups()[1:])
+    require(hidden == skipped and listeners > 0 and (found[1] == "changes" or changes == hidden == 0),
+            "inconsistent queryFrames counts")
+    if switch:
+        return (f"The app's full-frames switch was set, so its {listeners} query listeners got full frames: "
+                f"{full} of them.")
+    return (f"Its {listeners} query listeners got what an app's get, changes-only frames: {changes} of them and "
+            f"{full} full frames, and {hidden} frames the app was not shown (as many callbacks that did not run).")
 
 
 def partial(directory, profile, mode):
@@ -281,8 +308,10 @@ def summarize(directory, profile, mode):
     samples, settled = rows("samples"), rows("settled")
     require(set(samples) == set(settled) == set(resources) == set(cases), "incomplete workload matrix")
     host = (directory / "host.txt").read_text().splitlines()
+    sent = query_frames(run, mode)
     lines = [f"# {profile} / {mode}", "", *[s for s in host if s.startswith("host load ")],
              "", f"Device {run['device'][0]}. Native memory uses {run['nativeMemory'][0]}.",
+             *([sent] if sent else []),
              "", "Percentiles use nearest rank p50 / p95 / p99. Latency covers REST send to completed conversion "
              "for observed versions only. Gaps can reflect coalescing. Display misses estimate scheduler intervals, "
              "not GPU presentation. Compare equivalent device and host conditions only.", "",

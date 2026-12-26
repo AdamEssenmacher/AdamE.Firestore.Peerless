@@ -3,9 +3,10 @@
 # the script (exit 1) when it fails.
 # shellcheck shell=bash
 
-# Workload app arguments, timeouts and reporting must be selected together.
+# Workload app arguments, timeouts and reporting must be selected together. The one argument a workload takes besides
+# its profile is the app's full-frames switch, which scripts/run-workload.sh adds for PEERLESS_FULL_QUERY_FRAMES=1.
 check_workload_launch() {
-  local platform="$1" profile="${PEERLESS_WORKLOAD:-}" arg
+  local platform="$1" profile="${PEERLESS_WORKLOAD:-}" arg want words
   shift
   case "$profile" in
     "")
@@ -20,8 +21,14 @@ check_workload_launch() {
     smoke|matrix|soak|repeat|backlog|backlog-reverse)
       if [[ "$platform" == android ]]; then
         [[ $# == 3 && "$1" == --es && "$2" == workload && "$3" == "$profile" ]] && return 0
+        want="--es workload $profile --ez fullQueryFrames true" words=6
       else
         [[ $# == 2 && "$1" == -workload && "$2" == "$profile" ]] && return 0
+        want="-workload $profile -fullQueryFrames YES" words=4
+      fi
+      # Each word its own argument.
+      if [[ "${PEERLESS_FULL_QUERY_FRAMES:-0}" == 1 && "$*" == "$want" && $# == "$words" ]]; then
+        return 0
       fi
       ;;
   esac

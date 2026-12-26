@@ -2,7 +2,7 @@
 # Tests the benchmark runner scripts' device-free parts: the shared checks (scripts/lib/benchmark-checks.sh), the
 # logcat buffer-size helpers (scripts/lib/logcat-buffers.sh), and run-android-benchmark.sh end to end against a fake
 # adb (with dotnet, curl and the APK lookup stubbed), to see which logcat buffers it enlarges and that it puts each one
-# back. Needs only bash and python3; runs in about a second.
+# back; then the summarizers and comparisons over committed and made-up runs. Needs only bash and python3.
 #
 # Usage: scripts/test-benchmark-scripts.sh
 set -euo pipefail
@@ -1165,6 +1165,167 @@ contains "ios summary bulk rows: where the time goes" "| bulk | 1000 | update-10
 contains "ios summary bulk caption" "*Bulk* rows are the opt-in phase" "$(cat "$work/py/ios/frames-r1/summary.md")"
 contains "ios summary bulk caption: after a settle is not apart here" "point is counted with the rest of its case here" "$(cat "$work/py/ios/frames-r1/summary.md")"
 lacks "ios summary: no bulk caption without the bulk phase" "*Bulk* rows" "$(cat "$work/py/ios/20261103-155704-peerless-r1/summary.md")"
+# --- changes-only frames as they ship: the restated rule, 'queryFrames:' lines and the pattern phases ---------------
+# The scripts' statement of the shims' rule gives the answers the apps' statement of it is held to
+# (benchmarks/Shared/ChangesBackoff.vectors.txt; tests/ListenerStress runs the same file through the C# one).
+expect "rule vectors" "198 snapshots, 0 wrong" "$(python3 -I - "$root" <<'PY'
+import sys
+from pathlib import Path
+sys.dont_write_bytecode = True
+sys.path.append(str(Path(sys.argv[1]) / "scripts"))
+from frames_proof import rule_vectors
+checked, wrong = rule_vectors((Path(sys.argv[1]) / "benchmarks/Shared/ChangesBackoff.vectors.txt").read_text())
+print(f"{checked} snapshots, {len(wrong)} wrong", *wrong, sep="\n")
+PY
+)"
+# A run file with 'queryFrames:' lines says which frames each query listener really used. Such a peerless-changes
+# run is of Peerless as it ships, and its caption says so; the runs from before keep the caption they had.
+says_frames() { # <run dir> <its mode> <frames its query listeners used>: adds the lines the app writes
+  python3 -I - "$1" "$2" "$3" <<'PY'
+import csv, sys
+from pathlib import Path
+run, mode, frames = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+rows = list(csv.DictReader(open(run / f"{mode}-samples.csv")))
+labels = sorted({f"{row['phase']}-{row['size']}" for row in rows if row["phase"] in ("query", "bulk")})
+counts = "" if frames == "binding" else "; full 1, changes-only 20, not raised 0, skipped callbacks 0"
+with open(run / f"{mode}-run.txt", "a") as run_file:
+    run_file.writelines(f"queryFrames: {label}: {frames}{counts}\n" for label in labels)
+PY
+}
+for platform in android ios; do
+  direct=peerless; [ "$platform" = ios ] || direct=peerless-direct
+  cp -R "$work/py/$platform/frames-r1" "$work/py/$platform/ships-r1"
+  says_frames "$work/py/$platform/ships-r1" peerless-changes changes
+  python3 -I "$root/scripts/compare-$platform.py" "$work/ships-$platform.md" "$work/py/$platform/ships-r1" > /dev/null ||
+    fail "compare-$platform.py failed with a peerless-changes run that says which frames it used"
+  contains "$platform ships: caption" "peerless-changes is Peerless as it ships: a query listener gets the frames the public overloads choose" "$(cat "$work/ships-$platform.md")"
+  contains "$platform ships: the size rule" "over twice its size or more than 1,024 documents apart" "$(cat "$work/ships-$platform.md")"
+  lacks "$platform ships: no prototype" "prototype" "$(cat "$work/ships-$platform.md")"
+  contains "$platform before it shipped: the caption it was published with" "(an internal prototype, off by default)" "$(cat "$work/frames-$platform.md")"
+  status=0
+  said="$( { python3 -I "$root/scripts/compare-$platform.py" "$work/ships-mixed.md" "$work/py/$platform/"{ships-r1,frames-r1} > /dev/null; } 2>&1)" || status=$?
+  expect "$platform ships: mixed with a run from before: status" 1 "$status"
+  contains "$platform ships: mixed with a run from before" "Some of the peerless-changes runs have 'queryFrames:' lines in their run files and some have none" "$said"
+  # A run whose listeners used other frames than its mode is named for is refused, in either direction.
+  cp -R "$work/py/$platform/frames-r1" "$work/py/$platform/ships-full"
+  says_frames "$work/py/$platform/ships-full" peerless-changes full
+  status=0
+  said="$( { python3 -I "$root/scripts/compare-$platform.py" "$work/ships-refused.md" "$work/py/$platform/ships-full" > /dev/null; } 2>&1)" || status=$?
+  expect "$platform ships: full frames under the changes mode: status" 1 "$status"
+  contains "$platform ships: full frames under the changes mode" "a peerless-changes run whose bulk-1000 listener used 'full' frames" "$said"
+  mode_run "$work/py/$platform/frames-r1" peerless-changes "$work/py/$platform/ships-direct" "$direct"
+  sed -i.bak -e '/^frames: /d' "$work/py/$platform/ships-direct/$direct-run.txt"
+  says_frames "$work/py/$platform/ships-direct" "$direct" changes
+  status=0
+  said="$( { python3 -I "$root/scripts/compare-$platform.py" "$work/ships-refused.md" "$work/py/$platform/ships-direct" > /dev/null; } 2>&1)" || status=$?
+  expect "$platform ships: changes-only frames under the full mode: status" 1 "$status"
+  contains "$platform ships: changes-only frames under the full mode" "a $direct run whose bulk-1000 listener used 'changes' frames" "$said"
+  # A listener whose rows are compared has to have its line once any listener has one.
+  sed -i.bak -e '/^queryFrames: query-1000:/d' "$work/py/$platform/ships-full/peerless-changes-run.txt"
+  sed -i.bak -e 's/^\(queryFrames: [a-z0-9-]*\): full;/\1: changes;/' "$work/py/$platform/ships-full/peerless-changes-run.txt"
+  status=0
+  said="$( { python3 -I "$root/scripts/compare-$platform.py" "$work/ships-refused.md" "$work/py/$platform/ships-full" > /dev/null; } 2>&1)" || status=$?
+  expect "$platform ships: a listener without its line: status" 1 "$status"
+  contains "$platform ships: a listener without its line" "no 'queryFrames:' line for query-1000, whose rows are compared" "$said"
+done
+
+# The pattern phases. Their run files here are the ones tests/ListenerStress has the apps' own code write
+# (PatternRunFixtures.cs: it fails unless it writes these files again byte for byte), so the lines the comparisons
+# read are the lines the apps write. Their figures are made up.
+pattern_runs="$root/tests/ListenerStress/PatternRuns"
+for platform in android ios; do
+  direct=peerless; [ "$platform" = ios ] || direct=peerless-direct
+  rm -rf "$work/patterns"
+  mkdir "$work/patterns"
+  cp -R "$pattern_runs/peered-changes" "$pattern_runs/peerless-changes" "$work/patterns/"
+  mode_run "$pattern_runs/peerless-direct" peerless-direct "$work/patterns/$direct" "$direct"
+  pattern_modes=(peered-changes "$direct" peerless-changes)
+  compare_patterns() { # <folder of the three runs> [more run dirs]: prints what the script wrote to stderr
+    local from="$1"
+    shift
+    { python3 -I "$root/scripts/compare-$platform.py" "$work/patterns-$platform.md" "${pattern_modes[@]/#/$from/}" "$@" > /dev/null; } 2>&1
+  }
+  compare_patterns "$work/patterns" > /dev/null || fail "compare-$platform.py failed with pattern runs"
+  compared="$(cat "$work/patterns-$platform.md")"
+  lacks "$platform patterns: no prototype" "prototype" "$compared"
+  contains "$platform patterns: what the runs did" '`churn`: 2 rounds of 12 commits changing 100 of 100 documents, then 10 single-document updates' "$compared"
+  # A frame the app was not shown has a row of its own, which only peerless-changes has; an acknowledgement whose
+  # list is too long for one has no row at all.
+  contains "$platform patterns: a frame the app was not shown" "| 100 (local) | ack-1, not raised | – | – | 0.04 |" "$compared"
+  lacks "$platform patterns: nothing sent is no row" "| 100 (local) | ack-50" "$(awk '/^## Wall time/ { on = 1 } /^## Main/ { on = 0 } on' "$work/patterns-$platform.md")"
+  contains "$platform patterns: the callback after a settle is apart" "| 100 (local) | write-50, after a settle | 1.54 | 3.04 | 1.54 |" "$compared"
+  # The two scripts round a ratio differently, as they always have.
+  ratios=' 0.02× | 1.0× |'; [ "$platform" = ios ] || ratios=' 0.023× | 1× |'
+  contains "$platform patterns: steps in the order they ran" "$(printf '| 100 (local-metadata) | write-1, after a settle | 0.07 | 3.04 | 0.07 |%s\n| 100 (local-metadata) | ack-1 |' "$ratios")" "$compared"
+  contains "$platform patterns: what a step costs" "| 100 (network) | offline | 1 | 0 | – | 0.12 | 1 | 0 | – | 0.12 | 1 | 0 | – | 0.19 |" "$compared"
+  contains "$platform patterns: a write and its acknowledgement are one step" "| 100 (local-metadata) | write-50 | 1 | 2 | 1.58 | 2.31 | 1 | 2 | 6.08 | 7.00 | 1 | 2 | 3.08 | 3.88 |" "$compared"
+  contains "$platform patterns: how a snapshot arrived" "| 100 (local) | ack-50 | nothing sent | 2 | – | – | – |" "$compared"
+  contains "$platform patterns: the write after a lost acknowledgement" "| 100 (local) | write-50 | full frame | 1 |" "$compared"
+  contains "$platform patterns: a refill is two changes a document" "| 100 (limit) | insert-50 | full frame, backing off | 2 |" "$compared"
+  contains "$platform patterns: churn, place by place" "$(printf '| trickle 7 | full frame, backing off | 0.07 | 3.04 | 3.04 |\n| trickle 8 | changes-only frame | 0.07 | 3.04 | 0.07 |')" "$compared"
+  contains "$platform patterns: a lower maximum" "| 4, estimated | 4 / 8 | 3 / 7 | 36.48 | 9.61 | 46.09 |" "$compared"
+  contains "$platform patterns: the maximum the shims have" "| 16, estimated from its own means | 4 / 8 | 7 / 3 | 36.48 | 21.49 | 57.97 |" "$compared"
+  contains "$platform patterns: measured, for scale" "| peerless-changes, measured | | | 36.48 | 21.49 | 57.97 |" "$compared"
+  # The summary of one run has the pattern rows too, and says what they are.
+  python3 -I "$root/scripts/summarize-$( [ "$platform" = ios ] && echo ios- )benchmark.py" "$work/patterns/peerless-changes" > /dev/null ||
+    fail "the $platform summary failed with pattern rows"
+  contains "$platform summary: pattern rows" "| local | 100 | not-raised | 2 |" "$(cat "$work/patterns/peerless-changes/summary.md")"
+  contains "$platform summary: pattern caption" "opt-in pattern phases" "$(cat "$work/patterns/peerless-changes/summary.md")"
+
+  # What makes a run's pattern rows untrustworthy, each refused with its reason.
+  pattern_refused() { # <description> <words of the reason> <mode> <file suffix> <sed script over that file>
+    local description="$1" reason="$2" file="$work/spoiled/$3/$3-$4" status=0 said
+    rm -rf "$work/spoiled"
+    cp -R "$work/patterns" "$work/spoiled"
+    sed -i.bak -e "$5" "$file"
+    cmp -s "$file" "$file.bak" && fail "$platform patterns: $description: the fixture has nothing to spoil"
+    rm "$file.bak"
+    said="$(compare_patterns "$work/spoiled")" || status=$?
+    expect "$platform patterns: $description: status" 1 "$status"
+    contains "$platform patterns: $description" "$reason" "$said"
+  }
+  pattern_refused "full-frame listener with changes-only frames" "a $direct run whose local-100 listener used 'changes' frames" \
+    "$direct" run.txt 's/^queryFrames: local-100: full;/queryFrames: local-100: changes;/'
+  pattern_refused "changes listener with full frames" "a peerless-changes run whose churn-100 listener used 'full' frames" \
+    peerless-changes run.txt 's/^queryFrames: churn-100: changes;/queryFrames: churn-100: full;/'
+  pattern_refused "a listener without its line" "no 'queryFrames:' line for limit-100" \
+    peerless-changes run.txt '/^queryFrames: limit-100:/d'
+  pattern_refused "frame counts that are not the snapshots'" "but its 'event:' lines are of 2, 3, 2 and 2" \
+    peerless-changes run.txt 's/^queryFrames: local-100: changes; full 2,/queryFrames: local-100: changes; full 3,/'
+  pattern_refused "skipped callbacks that are not the frames not shown" "are not its skipped callbacks" \
+    peerless-changes run.txt 's/^\(queryFrames: local-100: .*\)skipped callbacks 2$/\1skipped callbacks 1/'
+  pattern_refused "a frame the rule does not send" "reached the listener as 'changes-only frame' listing 1 changes, where the rule for changes-only frames gives 'full frame, backing off'" \
+    peerless-changes run.txt '/^event: churn 100 13 /s/full frame (backing off); 70064 bytes/changes-only frame listing 1 changes; 764 bytes/'
+  pattern_refused "a list of another length" "listing 2 changes, where the rule for changes-only frames gives 'changes-only frame' for a snapshot whose list has 1" \
+    peerless-changes run.txt '/^event: local 100 1 /s/listing 1 changes/listing 2 changes/'
+  pattern_refused "a callback the SDK does not make" "reached the listener as 'callback', where the SDK gives 'no callback'" \
+    peered-changes run.txt '/^event: network 100 1 /s/; no callback$/; callback/'
+  pattern_refused "a snapshot that failed the run" "an 'event:' line that is not a snapshot the run's check passed" \
+    peerless-changes run.txt '/^event: local 100 3 /s/$/; failed the check/'
+  pattern_refused "a failed run whose lines read well" "a run with pattern rows whose run file does not say 'outcome: completed' (outcome: failed)" \
+    peered-changes run.txt 's/^outcome: completed$/outcome: failed/'
+  pattern_refused "a snapshot missing" "its 'event:' lines are not one run's snapshots in order" \
+    peered-changes run.txt '/^event: network 100 3 /d'
+  pattern_refused "a snapshot without its sample" "'event:' lines with no sample (local 100 2)" \
+    peerless-changes samples.csv '/^local,100,2,not-raised,/d'
+  pattern_refused "a frame not shown under a callback's kind" "the local 100 sample ack-1 2 is not of a snapshot its run file says reached the listener that way" \
+    peerless-changes samples.csv 's/^local,100,2,not-raised,/local,100,2,ack-1,/'
+  pattern_refused "a sample of nothing sent" "the local 100 sample ack-50 6 is not of a snapshot" \
+    peerless-changes samples.csv 's/^local,100,5,write-50,\(.*\)$/local,100,5,write-50,\1\
+local,100,6,ack-50,\1/'
+  pattern_refused "a step gone" "the 'step:' lines of limit 100 do not cover its 9 snapshots" \
+    peerless-changes run.txt '/^step: limit 100 insert-50 2:/d'
+  pattern_refused "no patterns line" "a run with pattern rows and 0 'patterns:' lines" \
+    peerless-changes run.txt '/^patterns: /d'
+  pattern_refused "runs that did different things" "The runs did different things as the pattern 'local'" \
+    peered-changes run.txt 's/^patterns: local: 2 writes/patterns: local: 3 writes/'
+  # Nor is a pattern run pooled with a peerless-changes run from before the run file said which frames were used.
+  status=0
+  said="$(compare_patterns "$work/patterns" "$work/py/$platform/frames-r1")" || status=$?
+  expect "$platform patterns: with a run from before: status" 1 "$status"
+  contains "$platform patterns: with a run from before" "the two can't be pooled" "$said"
+done
+
 # The published comparisons come out of their run folders as they were published: no mode or phase added since
 # changes a comparison of runs that don't have it.
 republished() { # <comparison script> <published comparison> <its run folders...>

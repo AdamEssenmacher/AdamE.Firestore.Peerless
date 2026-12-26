@@ -1,0 +1,167 @@
+mode: peerless-changes
+patterns: local: 2 writes each of 1, 50 of 100 documents; local-metadata: 2 writes each of 1, 50 of 100 documents; churn: 2 rounds of 12 commits changing 100 of 100 documents, then 10 single-document updates; network: 2 rounds of network off, on and one update, 100 documents; network-metadata: 2 rounds of network off, on and one update, 100 documents; limit: 2 deletes and inserts each of 1, 50 documents, first 100 by name
+event: local 100 0 initial: size 100, settled, server; list 100 (0 removed, 100 structural), changed; full frame; 70064 bytes
+event: local 100 1 write-1: size 100, pending, server; list 1 (0 removed, 0 structural), changed; changes-only frame listing 1 changes; 764 bytes
+event: local 100 2 ack-1: size 100, settled, server; list 1 (0 removed, 0 structural), metadata only; changes-only frame, not raised, listing 1 changes; 764 bytes
+step: local 100 write-1 1: events 1-2; callback-thread CPU 0.812 ms
+event: local 100 3 write-1: size 100, pending, server; list 1 (0 removed, 0 structural), changed; changes-only frame listing 1 changes; 764 bytes
+event: local 100 4 ack-1: size 100, settled, server; list 1 (0 removed, 0 structural), metadata only; changes-only frame, not raised, listing 1 changes; 764 bytes
+step: local 100 write-1 2: events 3-4; callback-thread CPU 0.812 ms
+event: local 100 5 write-50: size 100, pending, server; list 50 (0 removed, 0 structural), changed; changes-only frame listing 50 changes; 35064 bytes
+event: local 100 6 ack-50: size 100, settled, server; list 50 (0 removed, 0 structural), metadata only; nothing sent
+step: local 100 write-50 1: events 5-6; callback-thread CPU 2.125 ms
+event: local 100 7 write-50: size 100, pending, server; list 50 (0 removed, 0 structural), changed; full frame; 70064 bytes
+event: local 100 8 ack-50: size 100, settled, server; list 50 (0 removed, 0 structural), metadata only; nothing sent
+step: local 100 write-50 2: events 7-8; callback-thread CPU 3.688 ms
+queryFrames: local-100: changes; full 2, changes-only 3, not raised 2, skipped callbacks 2
+event: local-metadata 100 0 initial: size 100, settled, server; list 100 (0 removed, 100 structural), changed; full frame; 70064 bytes
+event: local-metadata 100 1 write-1: size 100, pending, server; list 1 (0 removed, 0 structural), changed; changes-only frame listing 1 changes; 764 bytes
+event: local-metadata 100 2 ack-1: size 100, settled, server; list 1 (0 removed, 0 structural), metadata only; changes-only frame listing 1 changes; 764 bytes
+step: local-metadata 100 write-1 1: events 1-2; callback-thread CPU 0.812 ms
+event: local-metadata 100 3 write-1: size 100, pending, server; list 1 (0 removed, 0 structural), changed; changes-only frame listing 1 changes; 764 bytes
+event: local-metadata 100 4 ack-1: size 100, settled, server; list 1 (0 removed, 0 structural), metadata only; changes-only frame listing 1 changes; 764 bytes
+step: local-metadata 100 write-1 2: events 3-4; callback-thread CPU 0.812 ms
+event: local-metadata 100 5 write-50: size 100, pending, server; list 50 (0 removed, 0 structural), changed; changes-only frame listing 50 changes; 35064 bytes
+event: local-metadata 100 6 ack-50: size 100, settled, server; list 50 (0 removed, 0 structural), metadata only; changes-only frame listing 50 changes; 35064 bytes
+step: local-metadata 100 write-50 1: events 5-6; callback-thread CPU 3.875 ms
+event: local-metadata 100 7 write-50: size 100, pending, server; list 50 (0 removed, 0 structural), changed; changes-only frame listing 50 changes; 35064 bytes
+event: local-metadata 100 8 ack-50: size 100, settled, server; list 50 (0 removed, 0 structural), metadata only; changes-only frame listing 50 changes; 35064 bytes
+step: local-metadata 100 write-50 2: events 7-8; callback-thread CPU 3.875 ms
+queryFrames: local-metadata-100: changes; full 1, changes-only 8, not raised 0, skipped callbacks 0
+event: churn 100 0 initial: size 100, settled, server; list 100 (0 removed, 100 structural), changed; full frame; 70064 bytes
+event: churn 100 1 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; changes-only frame listing 100 changes; 70064 bytes
+step: churn 100 churn 1: events 1-1; callback-thread CPU 3.500 ms
+event: churn 100 2 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 churn 2: events 2-2; callback-thread CPU 3.500 ms
+event: churn 100 3 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; changes-only frame listing 100 changes; 70064 bytes
+step: churn 100 churn 3: events 3-3; callback-thread CPU 3.500 ms
+event: churn 100 4 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 churn 4: events 4-4; callback-thread CPU 3.500 ms
+event: churn 100 5 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 churn 5: events 5-5; callback-thread CPU 3.500 ms
+event: churn 100 6 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; changes-only frame listing 100 changes; 70064 bytes
+step: churn 100 churn 6: events 6-6; callback-thread CPU 3.500 ms
+event: churn 100 7 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 churn 7: events 7-7; callback-thread CPU 3.500 ms
+event: churn 100 8 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 churn 8: events 8-8; callback-thread CPU 3.500 ms
+event: churn 100 9 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 churn 9: events 9-9; callback-thread CPU 3.500 ms
+event: churn 100 10 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 churn 10: events 10-10; callback-thread CPU 3.500 ms
+event: churn 100 11 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; changes-only frame listing 100 changes; 70064 bytes
+step: churn 100 churn 11: events 11-11; callback-thread CPU 3.500 ms
+event: churn 100 12 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 churn 12: events 12-12; callback-thread CPU 3.500 ms
+event: churn 100 13 trickle: size 100, settled, server; list 1 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 trickle 1: events 13-13; callback-thread CPU 3.500 ms
+event: churn 100 14 trickle: size 100, settled, server; list 1 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 trickle 2: events 14-14; callback-thread CPU 3.500 ms
+event: churn 100 15 trickle: size 100, settled, server; list 1 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 trickle 3: events 15-15; callback-thread CPU 3.500 ms
+event: churn 100 16 trickle: size 100, settled, server; list 1 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 trickle 4: events 16-16; callback-thread CPU 3.500 ms
+event: churn 100 17 trickle: size 100, settled, server; list 1 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 trickle 5: events 17-17; callback-thread CPU 3.500 ms
+event: churn 100 18 trickle: size 100, settled, server; list 1 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 trickle 6: events 18-18; callback-thread CPU 3.500 ms
+event: churn 100 19 trickle: size 100, settled, server; list 1 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 trickle 7: events 19-19; callback-thread CPU 3.500 ms
+event: churn 100 20 trickle: size 100, settled, server; list 1 (0 removed, 0 structural), changed; changes-only frame listing 1 changes; 764 bytes
+step: churn 100 trickle 8: events 20-20; callback-thread CPU 0.406 ms
+event: churn 100 21 trickle: size 100, settled, server; list 1 (0 removed, 0 structural), changed; changes-only frame listing 1 changes; 764 bytes
+step: churn 100 trickle 9: events 21-21; callback-thread CPU 0.406 ms
+event: churn 100 22 trickle: size 100, settled, server; list 1 (0 removed, 0 structural), changed; changes-only frame listing 1 changes; 764 bytes
+step: churn 100 trickle 10: events 22-22; callback-thread CPU 0.406 ms
+event: churn 100 23 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; changes-only frame listing 100 changes; 70064 bytes
+step: churn 100 churn 13: events 23-23; callback-thread CPU 3.500 ms
+event: churn 100 24 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 churn 14: events 24-24; callback-thread CPU 3.500 ms
+event: churn 100 25 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; changes-only frame listing 100 changes; 70064 bytes
+step: churn 100 churn 15: events 25-25; callback-thread CPU 3.500 ms
+event: churn 100 26 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 churn 16: events 26-26; callback-thread CPU 3.500 ms
+event: churn 100 27 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 churn 17: events 27-27; callback-thread CPU 3.500 ms
+event: churn 100 28 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; changes-only frame listing 100 changes; 70064 bytes
+step: churn 100 churn 18: events 28-28; callback-thread CPU 3.500 ms
+event: churn 100 29 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 churn 19: events 29-29; callback-thread CPU 3.500 ms
+event: churn 100 30 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 churn 20: events 30-30; callback-thread CPU 3.500 ms
+event: churn 100 31 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 churn 21: events 31-31; callback-thread CPU 3.500 ms
+event: churn 100 32 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 churn 22: events 32-32; callback-thread CPU 3.500 ms
+event: churn 100 33 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; changes-only frame listing 100 changes; 70064 bytes
+step: churn 100 churn 23: events 33-33; callback-thread CPU 3.500 ms
+event: churn 100 34 churn: size 100, settled, server; list 100 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 churn 24: events 34-34; callback-thread CPU 3.500 ms
+event: churn 100 35 trickle: size 100, settled, server; list 1 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 trickle 11: events 35-35; callback-thread CPU 3.500 ms
+event: churn 100 36 trickle: size 100, settled, server; list 1 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 trickle 12: events 36-36; callback-thread CPU 3.500 ms
+event: churn 100 37 trickle: size 100, settled, server; list 1 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 trickle 13: events 37-37; callback-thread CPU 3.500 ms
+event: churn 100 38 trickle: size 100, settled, server; list 1 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 trickle 14: events 38-38; callback-thread CPU 3.500 ms
+event: churn 100 39 trickle: size 100, settled, server; list 1 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 trickle 15: events 39-39; callback-thread CPU 3.500 ms
+event: churn 100 40 trickle: size 100, settled, server; list 1 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 trickle 16: events 40-40; callback-thread CPU 3.500 ms
+event: churn 100 41 trickle: size 100, settled, server; list 1 (0 removed, 0 structural), changed; full frame (backing off); 70064 bytes
+step: churn 100 trickle 17: events 41-41; callback-thread CPU 3.500 ms
+event: churn 100 42 trickle: size 100, settled, server; list 1 (0 removed, 0 structural), changed; changes-only frame listing 1 changes; 764 bytes
+step: churn 100 trickle 18: events 42-42; callback-thread CPU 0.406 ms
+event: churn 100 43 trickle: size 100, settled, server; list 1 (0 removed, 0 structural), changed; changes-only frame listing 1 changes; 764 bytes
+step: churn 100 trickle 19: events 43-43; callback-thread CPU 0.406 ms
+event: churn 100 44 trickle: size 100, settled, server; list 1 (0 removed, 0 structural), changed; changes-only frame listing 1 changes; 764 bytes
+step: churn 100 trickle 20: events 44-44; callback-thread CPU 0.406 ms
+queryFrames: churn-100: changes; full 31, changes-only 14, not raised 0, skipped callbacks 0
+event: network 100 0 initial: size 100, settled, server; list 100 (0 removed, 100 structural), changed; full frame; 70064 bytes
+event: network 100 1 offline: size 100, settled, cache; list 0 (0 removed, 0 structural), metadata only; nothing sent
+step: network 100 offline 1: events 1-1; callback-thread CPU 0.188 ms
+event: network 100 2 online: size 100, settled, server; list 0 (0 removed, 0 structural), metadata only; nothing sent
+step: network 100 online 1: events 2-2; callback-thread CPU 0.188 ms
+event: network 100 3 update: size 100, settled, server; list 1 (0 removed, 0 structural), changed; changes-only frame listing 1 changes; 764 bytes
+step: network 100 update 1: events 3-3; callback-thread CPU 0.406 ms
+event: network 100 4 offline: size 100, settled, cache; list 0 (0 removed, 0 structural), metadata only; nothing sent
+step: network 100 offline 2: events 4-4; callback-thread CPU 0.188 ms
+event: network 100 5 online: size 100, settled, server; list 0 (0 removed, 0 structural), metadata only; nothing sent
+step: network 100 online 2: events 5-5; callback-thread CPU 0.188 ms
+event: network 100 6 update: size 100, settled, server; list 1 (0 removed, 0 structural), changed; changes-only frame listing 1 changes; 764 bytes
+step: network 100 update 2: events 6-6; callback-thread CPU 0.406 ms
+queryFrames: network-100: changes; full 1, changes-only 2, not raised 0, skipped callbacks 0
+event: network-metadata 100 0 initial: size 100, settled, server; list 100 (0 removed, 100 structural), changed; full frame; 70064 bytes
+event: network-metadata 100 1 offline: size 100, settled, cache; list 0 (0 removed, 0 structural), metadata only; changes-only frame listing 0 changes; 64 bytes
+step: network-metadata 100 offline 1: events 1-1; callback-thread CPU 0.375 ms
+event: network-metadata 100 2 online: size 100, settled, server; list 0 (0 removed, 0 structural), metadata only; changes-only frame listing 0 changes; 64 bytes
+step: network-metadata 100 online 1: events 2-2; callback-thread CPU 0.375 ms
+event: network-metadata 100 3 update: size 100, settled, server; list 1 (0 removed, 0 structural), changed; changes-only frame listing 1 changes; 764 bytes
+step: network-metadata 100 update 1: events 3-3; callback-thread CPU 0.406 ms
+event: network-metadata 100 4 offline: size 100, settled, cache; list 0 (0 removed, 0 structural), metadata only; changes-only frame listing 0 changes; 64 bytes
+step: network-metadata 100 offline 2: events 4-4; callback-thread CPU 0.375 ms
+event: network-metadata 100 5 online: size 100, settled, server; list 0 (0 removed, 0 structural), metadata only; changes-only frame listing 0 changes; 64 bytes
+step: network-metadata 100 online 2: events 5-5; callback-thread CPU 0.375 ms
+event: network-metadata 100 6 update: size 100, settled, server; list 1 (0 removed, 0 structural), changed; changes-only frame listing 1 changes; 764 bytes
+step: network-metadata 100 update 2: events 6-6; callback-thread CPU 0.406 ms
+queryFrames: network-metadata-100: changes; full 1, changes-only 6, not raised 0, skipped callbacks 0
+event: limit 100 0 initial: size 100, settled, server; list 100 (0 removed, 100 structural), changed; full frame; 70064 bytes
+event: limit 100 1 delete-1: size 100, settled, server; list 2 (1 removed, 2 structural), changed; changes-only frame listing 2 changes; 804 bytes
+step: limit 100 delete-1 1: events 1-1; callback-thread CPU 0.406 ms
+event: limit 100 2 insert-1: size 100, settled, server; list 2 (1 removed, 2 structural), changed; changes-only frame listing 2 changes; 804 bytes
+step: limit 100 insert-1 1: events 2-2; callback-thread CPU 0.406 ms
+event: limit 100 3 delete-1: size 100, settled, server; list 2 (1 removed, 2 structural), changed; changes-only frame listing 2 changes; 804 bytes
+step: limit 100 delete-1 2: events 3-3; callback-thread CPU 0.406 ms
+event: limit 100 4 insert-1: size 100, settled, server; list 2 (1 removed, 2 structural), changed; changes-only frame listing 2 changes; 804 bytes
+step: limit 100 insert-1 2: events 4-4; callback-thread CPU 0.406 ms
+event: limit 100 5 delete-50: size 100, settled, server; list 100 (50 removed, 100 structural), changed; changes-only frame listing 100 changes; 37064 bytes
+step: limit 100 delete-50 1: events 5-5; callback-thread CPU 1.938 ms
+event: limit 100 6 insert-50: size 100, settled, server; list 100 (50 removed, 100 structural), changed; full frame (backing off); 70064 bytes
+step: limit 100 insert-50 1: events 6-6; callback-thread CPU 3.500 ms
+event: limit 100 7 delete-50: size 100, settled, server; list 100 (50 removed, 100 structural), changed; changes-only frame listing 100 changes; 37064 bytes
+step: limit 100 delete-50 2: events 7-7; callback-thread CPU 1.938 ms
+event: limit 100 8 insert-50: size 100, settled, server; list 100 (50 removed, 100 structural), changed; full frame (backing off); 70064 bytes
+step: limit 100 insert-50 2: events 8-8; callback-thread CPU 3.500 ms
+queryFrames: limit-100: changes; full 3, changes-only 6, not raised 0, skipped callbacks 0
+outcome: completed
