@@ -131,19 +131,28 @@ lines() { tr -d '\r' | awk -v begin="MANAGED_TESTS_BEGIN $run" '$0 == begin { on
 summary() { grep -o 'MANAGED_TESTS passed=[0-9]* failed=[0-9]*' <<<"$1" | tail -n 1 || true; }
 # The app's process ID, "gone" when the device says it has none, or nothing when adb could not ask the device.
 process() { adb -s "$serial" shell "pidof $package || echo gone" 2>/dev/null | tr -d '\r' || true; }
+# This run's lines so far. The reader ends with the connection it had, and then the device's own log has the rest, by
+# way of "adb shell", because "adb logcat" waits forever for a device that is gone.
+output_now() {
+  local kept=""
+  if ! kill -0 "$reader" 2>/dev/null; then
+    kept="$(adb -s "$serial" shell "logcat -d -v raw -s '$tag:I' -T '$since'" 2>/dev/null | lines || true)"
+  fi
+  if [[ -n "$kept" ]]; then printf '%s\n' "$kept"; else lines <"$log"; fi
+}
 # Polls until the summary appears, the process dies (a crash), or the timeout. A connection that failed once is no
 # sign of a crash, but a device adb has not reached 30 times in a row isn't coming back.
 output=""
 state=""
 unreached=0
 for ((waited = 0; waited < timeout_seconds; waited++)); do
-  output="$(lines <"$log")"
+  output="$(output_now)"
   [[ -n "$(summary "$output")" ]] && break
   if ((waited > 5)); then
     state="$(process)"
     if [[ "$state" == gone ]]; then
       sleep 1 # let the reader catch up with a summary logged just before exiting
-      output="$(lines <"$log")"
+      output="$(output_now)"
       break
     elif [[ -n "$state" ]]; then
       unreached=0
@@ -153,12 +162,6 @@ for ((waited = 0; waited < timeout_seconds; waited++)); do
   fi
   sleep 1
 done
-# The reader ends with the connection it had, so a run may have passed without its last lines getting here. Through
-# "adb shell", because "adb logcat" waits forever for a device that is gone.
-if [[ -z "$(summary "$output")" ]]; then
-  again="$(adb -s "$serial" shell "logcat -d -v raw -s '$tag:I' -T '$since'" 2>/dev/null | lines || true)"
-  [[ -z "$(summary "$again")" ]] || output="$again"
-fi
 result="$(summary "$output")"
 
 [[ -z "$output" ]] || printf '%s\n' "$output"
