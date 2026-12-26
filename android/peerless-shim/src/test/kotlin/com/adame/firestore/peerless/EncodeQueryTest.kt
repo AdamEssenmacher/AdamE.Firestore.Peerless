@@ -476,6 +476,32 @@ class EncodeQueryTest {
         assertEquals("FCCc", settled.trace)
         assertEquals(listOf("", "m", "md", "md"), settled.lists)
 
+        // Nor does the acknowledgement of a long write, here together with sixty changes from outside: it has nothing
+        // pending either, and the long write is no longer the snapshot just before. Without a base only the list
+        // without metadata changes is built for the acknowledgement, which makes no difference.
+        for (hasBase in listOf(true, false)) {
+            val acknowledged = listening()
+            acknowledged.local(*many(90, "here", pending = true))
+            if (!hasBase) assertTrue(acknowledged.encoder.takeBase())
+            acknowledged.server(*many(90, "here"), *Array(60) { doc("d${100 + it}", 100L + it, "outside") })
+            assertFalse(acknowledged.lastSnapshot.metadata.hasPendingWrites())
+            acknowledged.local(doc("d0", 0, "again", pending = true))
+            acknowledged.server(doc("d0", 0, "again"))
+            assertEquals("base $hasBase", if (hasBase) "FCCCc" else "FCFCc", acknowledged.trace)
+            assertEquals("base $hasBase", listOf("", "md", if (hasBase) "dm" else "d", "md", "md"), acknowledged.lists)
+        }
+
+        // A snapshot that still has the long write's documents pending, but is sent in full for its size, with no list
+        // built: the write before it is no longer the snapshot just before. What follows acknowledges one document,
+        // which is sent.
+        val shrunk = listening()
+        shrunk.local(*many(90, "here", pending = true))
+        shrunk.server(*Array(110) { gone("d${90 + it}") })
+        assertTrue(shrunk.lastSnapshot.metadata.hasPendingWrites())
+        shrunk.server(doc("d0", 0, "here"))
+        assertEquals("FCFc", shrunk.trace)
+        assertEquals(listOf("", "md", "", "md"), shrunk.lists)
+
         // A long write followed by a short one, both pending. The short one is asked about first, for all the encoder
         // knows it is the acknowledgement; the app is shown it, so the frame's list is needed after all. That list was
         // short, so the acknowledgement of both has its list built, and it is too long to send.
@@ -562,6 +588,18 @@ class EncodeQueryTest {
         unknown.server(*many(100, "here"))
         assertEquals("FF-", unknown.trace)
         assertEquals(listOf("", "d", "md"), unknown.lists)
+
+        // A long write after a long write, for which the frame's list can't be built: the other list was asked for
+        // first, and counts.
+        val again = Listener(PeerlessListeners.FRAMES_CHANGES_ALWAYS)
+        again.server(*many(200))
+        again.local(*many(100, "here", pending = true))
+        again.failChanges = IllegalStateException("no list")
+        again.local(*many(100, "again", pending = true))
+        again.failChanges = null
+        again.server(*many(100, "again"))
+        assertEquals("FCF-", again.trace)
+        assertEquals(listOf("", "md", "dm", "d"), again.lists)
     }
 
     // The snapshot after a long write need not be its acknowledgement alone. When the app is shown it, the frame's
