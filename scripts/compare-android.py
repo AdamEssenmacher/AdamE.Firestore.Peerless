@@ -14,7 +14,7 @@ sys.path.append(str(Path(__file__).resolve().parent))  # python3 -I leaves scrip
 from frames_proof import (PATTERN_PHASES, RULE, SHIPS, asked_from_cold, back_off, bulk_proof, completed_proof,
                           frames_proof, kinds_apart, one_bulk_length, one_frames_format, query_frames)
 from pattern_tables import Patterns, kind_rank
-from settle_points import after_settle, kind_of, last_settled, settle_points, whole_rows
+from settle_points import after_settle, kind_of, last_settled, phases_proof, settle_points, whole_rows
 
 out = Path(sys.argv[1])
 MODES = ["peered", "peered-changes", "peerless-direct", "peerless-changes", "peerless-bytes"]
@@ -92,7 +92,8 @@ for run in runs:
     settles = settle_points(run_settled, "gref")
     run_text = (run / f"{mode}-run.txt").read_text()
     run_rows = []
-    for row in whole_rows(run, f"{mode}-samples.csv"):
+    all_rows = whole_rows(run, f"{mode}-samples.csv")
+    for row in all_rows:
         # Partial snapshots are skipped: older runs wrote them under phase "skipped", newer ones as kind "partial".
         if row["phase"] not in PHASES or row["kind"] == "partial":
             continue
@@ -129,6 +130,7 @@ for run in runs:
         completed_proof(run, run_text, has_bulk)
     if has_bulk:
         bulk_updates.add(bulk_proof(run, run_text, run_rows))
+    phases_proof(run, run_text, all_rows, run_settled)
     summary = (run / "summary.md").read_text() if (run / "summary.md").exists() else ""
     summary = summary.split("## ART's JNI tables", 1)[1] if "## ART's JNI tables" in summary else ""
     for m in re.finditer(r"^\| (\w+) \| (\d+) \| ([\w-]+) \| (\d+) \| (\d+) \|", summary, re.M):
