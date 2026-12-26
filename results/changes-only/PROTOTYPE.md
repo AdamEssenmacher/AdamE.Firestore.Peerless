@@ -277,16 +277,32 @@ How the port is checked:
 
 ## Reproduction
 
+To measure it again, run each mode into a new folder and compare those runs. Without `RESULTS_DIR` the launchers
+write under `results/android` and `results/ios`, where the commands for the archived tables below do not look.
+
 ```bash
 firebase emulators:start --only firestore --project demo-peerless
-scripts/run-android-benchmark.sh emulator-5650 peerless-changes --ei bulkUpdates 20   # also peerless-direct, peered-changes
-scripts/compare-android.py results/changes-only/android/COMPARISON-prototype.md results/changes-only/android/*-backoff-r*
-ALLOW_DEVICE=1 scripts/run-android-benchmark.sh <adb-serial> peerless-changes --ei bulkUpdates 20
-scripts/compare-android.py results/changes-only/android/COMPARISON-prototype-pixel.md results/changes-only/android/*-backoff-pixel-r*
+export RESULTS_DIR="$(mktemp -d)"
+for mode in peerless-changes peerless-direct peered-changes; do
+  scripts/run-android-benchmark.sh emulator-5650 $mode --ei bulkUpdates 20   # a phone: ALLOW_DEVICE=1 and its adb serial
+done
+scripts/compare-android.py "$RESULTS_DIR/COMPARISON.md" "$RESULTS_DIR"/*
+export RESULTS_DIR="$(mktemp -d)"
+for mode in peerless-changes peerless peered-changes; do
+  scripts/run-ios-benchmark.sh <simulator-udid> $mode -bulkUpdates 20
+done
+scripts/compare-ios.py "$RESULTS_DIR/COMPARISON.md" "$RESULTS_DIR"/*
 python3 scripts/test-compatibility.py android emulator-5650   # both passes; stop the emulator above first
-RESULTS_DIR=results/changes-only/ios RUN_LABEL=backoff-r1 scripts/run-ios-benchmark.sh <simulator-udid> peerless-changes -bulkUpdates 20   # also peerless, peered-changes; then r2
+python3 scripts/test-compatibility.py ios <simulator-udid>    # both passes; stop the emulator above first
+```
+
+The archived tables come from the runs kept here. These commands write them again from those runs, and read no new
+one:
+
+```bash
+scripts/compare-android.py results/changes-only/android/COMPARISON-prototype.md results/changes-only/android/*-backoff-r*
+scripts/compare-android.py results/changes-only/android/COMPARISON-prototype-pixel.md results/changes-only/android/*-backoff-pixel-r*
 scripts/compare-ios.py results/changes-only/ios/COMPARISON-prototype.md results/changes-only/ios/*-backoff-r*
-python3 scripts/test-compatibility.py ios <simulator-udid>   # both passes; stop the emulator above first
 ```
 
 The format is in [docs/wire-format.md](../../docs/wire-format.md) (version 1.1). The run files name commit
