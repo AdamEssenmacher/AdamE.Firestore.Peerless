@@ -157,7 +157,8 @@ public final class PeerlessListeners {
                 }
                 try {
                     encoder.writer.writeDocumentSnapshot(snapshot);
-                } catch (RuntimeException | OutOfMemoryError failure) {
+                } catch (RuntimeException | AssertionError | OutOfMemoryError failure) {
+                    // AssertionError: see onQueryEvent.
                     encoder.encodingFailed(failure);
                     return;
                 }
@@ -296,7 +297,10 @@ public final class PeerlessListeners {
                 if (BuildConfig.TRACE_RACE)
                     trace("encoding");
                 encoded = encodeQuery(snapshot, usable);
-            } catch (RuntimeException | OutOfMemoryError failure) {
+            } catch (RuntimeException | AssertionError | OutOfMemoryError failure) {
+                // The SDK asserts its own invariants while a document's fields are read too: getData() throws an
+                // AssertionError for a value of a type this SDK version doesn't know, or a reference it can't parse.
+                // Only the SDK and the writer run in here, never .NET's callback, so no error of the app's is caught.
                 if (BuildConfig.TRACE_RACE)
                     trace("encode-error");
                 encodingFailed(failure);
