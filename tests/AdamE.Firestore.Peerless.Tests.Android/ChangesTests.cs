@@ -1208,7 +1208,8 @@ internal sealed partial class MetadataTests
         int shownWithout = 0, shownWith = 0;
         FirestoreSnapshot? lastWithout = null, lastWith = null;
         List<Task> writes = [];
-        async Task Carry(string phase, MixedStep step)
+        // Carries a step out. `expected` is what the query shows once the server has everything written so far.
+        async Task Carry(string phase, MixedStep step, long[] expected)
         {
             TestRunner.Write($"MIXED {phase}: {step}");
             switch (step.Kind)
@@ -1234,7 +1235,7 @@ internal sealed partial class MetadataTests
             {
                 await Task.WhenAll(writes).WaitAsync(TimeSpan.FromSeconds(30));
                 writes.Clear();
-                await watcher.Reach(phase, Server, Expected());
+                await watcher.Reach(phase, Server, expected);
             }
 
             List<FirestoreSnapshot> first = await without.Drain(phase, Barrier);
@@ -1248,7 +1249,10 @@ internal sealed partial class MetadataTests
         try
         {
             for (int index = 1; index <= steps; index++)
-                await Carry($"step {index}", plan.Next());
+            {
+                MixedStep step = plan.Next();
+                await Carry($"step {index}", step, Expected());
+            }
         }
         finally
         {
@@ -1258,13 +1262,13 @@ internal sealed partial class MetadataTests
         }
 
         if (plan.Finish() is { } finish)
-            await Carry("last step", finish);
+            await Carry("last step", finish, Expected());
 
         // A last write from outside that both listeners are certainly shown: the lowest document goes lower still.
         (string lowestId, _) = plan.Documents[0];
-        await Carry("closing write", new MixedStep(MixedKind.Outside, [(lowestId, 0)]));
-        string[] paths = [.. ExpectedPaths().Skip(1).Prepend($"{Collection}/{root}/{lowestId}")];
         long[] ranks = [0, .. Expected().Skip(1)];
+        await Carry("closing write", new MixedStep(MixedKind.Outside, [(lowestId, 0)]), ranks);
+        string[] paths = [.. ExpectedPaths().Skip(1).Prepend($"{Collection}/{root}/{lowestId}")];
         foreach ((string name, FirestoreSnapshot? last) in new[] { ("without", lastWithout), ("with", lastWith) })
         {
             var result = (FirestoreQuerySnapshot)(last ?? throw new TestFailure($"The listeners {name} metadata changes were shown nothing."));

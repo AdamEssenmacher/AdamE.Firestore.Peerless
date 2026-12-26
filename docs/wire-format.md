@@ -267,11 +267,12 @@ correct one.
 **After a write of many documents, step 3 asks in the other order.** The acknowledgement of such a write has a long
 list with metadata changes, which would be built only to be thrown away (see the next section). So for every snapshot
 with pending writes the encoder remembers how long its change list was: the one with metadata changes if it asked for
-that, otherwise the one without, and 0 if it built neither. When the snapshot before had pending writes and its
-number is more than a frame that isn't raised may list at the new result's size, the encoder asks for the list without
-metadata changes first. If that is empty, the app isn't shown the snapshot, and the encoder sends nothing and gives up
-the base without asking for the other list. If it isn't, the snapshot is shown, and the encoder asks for the list with
-metadata changes and goes on as usual.
+that, otherwise the one without, and 0 if it built neither. When the snapshot before had pending writes, its number
+is more than a frame that isn't raised may list at the new result's size, and the result is as long as the base, the
+encoder asks for the list without metadata changes first. If that is empty, the app isn't shown the snapshot, and the
+encoder sends nothing and gives up the base without asking for the other list. If it isn't, the snapshot is shown, and
+the encoder asks for the list with metadata changes and goes on as usual. (A result of another length has gained or
+lost a document, which is always shown, so there is nothing to ask first.)
 
 On iOS reading a document allocates, so the encoder reads the carried ones last. A carried document that contradicts
 its snapshot is therefore found only after step 3 has decided, and that decision stands.

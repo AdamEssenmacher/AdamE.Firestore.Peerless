@@ -534,6 +534,14 @@ class EncodeQueryTest {
         assertEquals("FCC-", both.trace)
         assertEquals(listOf("", "md", "dm", "d"), both.lists)
 
+        // The acknowledgement together with a document added from outside: a result of another size is always shown,
+        // so the frame's list is asked for at once, and it says so by itself.
+        val added = listening()
+        added.local(*many(100, "here", pending = true))
+        added.server(*many(100, "here"), doc("e0", 1000, "outside"))
+        assertEquals("FCC", added.trace)
+        assertEquals(listOf("", "md", "m"), added.lists)
+
         // Going offline while a long write is pending: nothing was replaced, which only the frame's list would have
         // said, so the base goes with it.
         val offline = listening()

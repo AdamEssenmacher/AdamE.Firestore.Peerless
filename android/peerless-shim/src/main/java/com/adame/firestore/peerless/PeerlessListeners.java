@@ -382,8 +382,9 @@ public final class PeerlessListeners {
             // made from would be built only to be thrown away. So after such a write the SDK is asked first for the
             // list without metadata changes, which for an acknowledgement is empty and costs next to nothing.
             // (written is above zero only after a snapshot with pending writes, and shown is false after one only for
-            // an app that didn't ask for metadata changes.)
-            if (asking && !shown && written > notRaisedCap(size)) {
+            // an app that didn't ask for metadata changes. A result of another size than the base's has gained or lost
+            // a document, which the app is always shown, so then there is nothing to find out first.)
+            if (asking && !shown && size == baseCount && written > notRaisedCap(size)) {
                 int told = countWithoutMetadata(snapshot);
                 if (pending)
                     prevPendingChanges = Math.max(told, 0);
