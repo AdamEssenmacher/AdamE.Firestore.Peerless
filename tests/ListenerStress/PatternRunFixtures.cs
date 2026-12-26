@@ -17,6 +17,8 @@ using AdamE.Firestore.Peerless.Benchmarks;
 /// snapshot held, so that they are the same on every machine; they say nothing about what anything costs.
 /// The listener with changes-only frames gets its frames from <see cref="ChangesBackoff"/>, the rule the phases
 /// check it against, so this shows that the phases follow a listener that keeps the rule, not that a shim does.
+/// The phases must also take as many turns of the callback thread for a step in every mode: a turn is work on that
+/// thread which the step's CPU figure holds, and the figure is there to compare the modes.
 /// Set PEERLESS_WRITE_PATTERN_RUNS to the PatternRuns folder to write the files anew after a deliberate change.
 /// </remarks>
 internal static class PatternRunFixtures
@@ -35,6 +37,7 @@ internal static class PatternRunFixtures
     public static async Task<int> RunAsync(string directory, string? writeTo)
     {
         int files = 0;
+        IReadOnlyList<string>? turnsOfFirst = null;
         foreach (string mode in Modes)
         {
             var platform = new Platform(mode);
@@ -42,6 +45,17 @@ internal static class PatternRunFixtures
             platform.Note("patterns", Plan.Describe());
             await PatternPhases.RunAsync(platform, Plan);
             platform.Note("outcome", "completed");
+            turnsOfFirst ??= platform.StepTurns;
+            if (platform.StepTurns.Count == 0)
+                throw new InvalidOperationException($"{mode}: the run has no steps.");
+            if (!platform.StepTurns.SequenceEqual(turnsOfFirst, StringComparer.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    "The phases do not take as many turns of the callback thread for a step in every mode. "
+                    + $"Only in {mode}: {string.Join("; ", platform.StepTurns.Except(turnsOfFirst).Take(3))}. "
+                    + $"Only in {Modes[0]}: {string.Join("; ", turnsOfFirst.Except(platform.StepTurns).Take(3))}.");
+            }
+
             foreach ((string name, string text) in platform.Files())
             {
                 files++;
@@ -102,6 +116,12 @@ internal static class PatternRunFixtures
         private double cpu;
         private double harness;
 
+        // Turns of the callback thread the phases have taken since the last step's line.
+        private int turns;
+
+        /// <summary>Each step, with the turns of the callback thread the phases took up to its line.</summary>
+        public List<string> StepTurns { get; } = [];
+
         public IEnumerable<(string Name, string Text)> Files() =>
         [
             ($"{mode}-run.txt", run.ToString()),
@@ -109,7 +129,14 @@ internal static class PatternRunFixtures
             ($"{mode}-settled.csv", settled.ToString()),
         ];
 
-        public void Note(string key, string value) => run.Append(key).Append(": ").Append(value).Append('\n');
+        public void Note(string key, string value)
+        {
+            run.Append(key).Append(": ").Append(value).Append('\n');
+            if (key != "step")
+                return;
+            StepTurns.Add($"{value[..value.IndexOf(':')]}, {turns} turns");
+            turns = 0;
+        }
 
         public Task SeedBatchAsync(string collection, int start, int count)
         {
@@ -301,7 +328,11 @@ internal static class PatternRunFixtures
             return Task.CompletedTask;
         }
 
-        public Task<CallbackThreadCpu> CallbackThreadCpuAsync() => Task.FromResult(new CallbackThreadCpu(cpu, harness));
+        public Task<CallbackThreadCpu> CallbackThreadCpuAsync()
+        {
+            turns++;
+            return Task.FromResult(new CallbackThreadCpu(cpu, harness));
+        }
 
         public int AtVersion(Sample sample, object? latest, long version) => sample.Versions.Count(held => held == version);
 

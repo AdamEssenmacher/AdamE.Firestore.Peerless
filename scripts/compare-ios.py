@@ -159,12 +159,14 @@ CHANGES += ((SHIPS + RULE if SHIPPED else
              "prototype, off by default); .NET applies them to the result it kept." + back_off(ships=False))
             + " Its document-listener rows do the same work as peerless."
             if "peerless-changes" in present else "")
+# Where the bulk cases' means are: the last section, unless the pattern phases' sections follow it.
+MEANS = "section *Bulk changes: mean cost per commit*" if patterns else "last section"
 CHANGES += (" In the bulk rows one commit changed that many of the query's 1,000 documents at once (`update-250`: "
             "250 of them), so the listener got them in one snapshot. Each was modified where it is (the query has no "
-            "order or limit), so the bulk rows say nothing about documents added, removed or moved. The last section "
-            "gives each bulk case's means instead of its medians."
+            "order or limit), so the bulk rows say nothing about documents added, removed or moved. The "
+            f"{MEANS} gives each bulk case's means instead of its medians."
             + (" A peerless-changes bulk row can hold both kinds of frame, so its median (and its *frame KiB*) is of "
-               "whichever kind the callback in the middle was; the last section tells the kinds apart."
+               f"whichever kind the callback in the middle was; the {MEANS} tells the kinds apart."
                if "peerless-changes" in present and not SHIPPED else "") if bulk else "")
 CHANGES += (" The callbacks of one peerless-changes row can have arrived as both kinds of frame, which cost nothing "
             "alike. Such a row gives each kind's median with how many callbacks it is of, and no figure over the two."

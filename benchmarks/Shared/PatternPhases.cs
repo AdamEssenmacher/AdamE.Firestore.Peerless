@@ -273,8 +273,9 @@ internal sealed record PatternPlan(
 /// used over the whole step, less the harness's own work there (<see cref="HarnessWork"/>, which the line gives apart).
 /// What is left is the callbacks, the shim's work for snapshots it sent nothing for, which no sample has, and the
 /// SDK's and the binding's own part in handing each snapshot to both listeners. It also holds the thread's turns the
-/// driver takes to read that clock, which are the same in every mode. The comparison scripts replay the <c>event:</c>
-/// lines through their own statement of the rule.
+/// driver takes, to read that clock and to see that nothing follows a snapshot the app is not shown. Those are as many
+/// in every mode, whether or not the mode's listener gets a frame for such a snapshot. The comparison scripts replay
+/// the <c>event:</c> lines through their own statement of the rule.
 /// </para>
 /// <para>
 /// Settle points: before listening, after the initial snapshot, after the last step of each case
@@ -608,10 +609,11 @@ internal static class PatternPhases
 
             // What the rule does with it, or for a listener without changes-only frames whether the SDK calls it.
             FrameDue? due = rule?.Next(expected);
-            bool called = due is { } frame ? frame != FrameDue.Nothing : expected.Raised(metadata, first);
+            bool shown = expected.Raised(metadata, first);
+            bool called = due is { } frame ? frame != FrameDue.Nothing : shown;
             first = false;
 
-            TSample? sample;
+            TSample? sample = null;
             string? wrong = null;
             if (called)
             {
@@ -619,12 +621,13 @@ internal static class PatternPhases
                 if (sample.Error is not null)
                     throw new InvalidOperationException($"Listener failed: {sample.Error}");
             }
-            else
-            {
+
+            // A listener with changes-only frames can get a frame for a snapshot the app is not shown, where the other
+            // modes' gets nothing. All of them wait it out, so that a step has as many of these turns in every mode.
+            if (!shown)
                 await QuietAsync().ConfigureAwait(false);
-                if (listener.Samples.TryRead(out sample))
-                    wrong = "the listener was given it, where the app is not shown such a snapshot and nothing is sent for it";
-            }
+            if (!called && listener.Samples.TryRead(out sample))
+                wrong = "the listener was given it, where the app is not shown such a snapshot and nothing is sent for it";
 
             string how;
             if (sample is null)

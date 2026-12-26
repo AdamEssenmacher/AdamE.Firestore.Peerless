@@ -1168,7 +1168,7 @@ lacks "ios summary: no bulk caption without the bulk phase" "*Bulk* rows" "$(cat
 # --- changes-only frames as they ship: the restated rule, 'queryFrames:' lines and the pattern phases ---------------
 # The scripts' statement of the shims' rule gives the answers the apps' statement of it is held to
 # (benchmarks/Shared/ChangesBackoff.vectors.txt; tests/ListenerStress runs the same file through the C# one).
-expect "rule vectors" "314 snapshots, 0 wrong" "$(python3 -I - "$root" <<'PY'
+expect "rule vectors" "335 snapshots, 0 wrong" "$(python3 -I - "$root" <<'PY'
 import sys
 from pathlib import Path
 sys.dont_write_bytecode = True
@@ -1220,6 +1220,29 @@ for platform in android ios; do
   lacks "$platform ships: the old caveat" "whichever kind the callback in the middle was" "$(cat "$work/ships-$platform.md")"
   lacks "$platform before it shipped: no split rows" "update-1000, 1 full" "$(cat "$work/frames-$platform.md")"
   contains "$platform before it shipped: the caption it was published with" "(an internal prototype, off by default)" "$(cat "$work/frames-$platform.md")"
+  contains "$platform bulk caption: where the means are" "The last section gives each bulk case's means instead of its medians." "$(cat "$work/ships-$platform.md")"
+  # The summary of one run gives the two kinds of frame rows of their own as well: of the case's three commits, 10 and
+  # 38 ms changes-only and 12 ms in full. A run from before keeps its one row of all three, and its caption.
+  summarize=summarize-ios-benchmark.py; [ "$platform" = ios ] || summarize=summarize-benchmark.py
+  python3 -I "$root/scripts/$summarize" "$work/py/$platform/ships-r1" > /dev/null || fail "$summarize failed with a run that says which frames it used"
+  python3 -I "$root/scripts/$summarize" "$work/py/$platform/frames-r1" > /dev/null || fail "$summarize failed with a run from before"
+  summary="$(cat "$work/py/$platform/ships-r1/summary.md")"
+  contains "$platform summary: both kinds of frame" "A bulk or pattern kind whose callbacks arrived as both kinds of frame has a row for each" "$summary"
+  contains "$platform summary: a bulk case's changes-only frames" "| bulk | 1000 | update-1000, changes-only | 2 |" "$summary"
+  contains "$platform summary: their wall time" "| 24.0 [10.0–38.0] |" "$(grep '^| bulk | 1000 | update-1000, changes-only |' <<< "$summary" | head -1)"
+  contains "$platform summary: the case's full frames" "| bulk | 1000 | update-1000, full | 1 |" "$summary"
+  contains "$platform summary: both kinds where the time goes" "| bulk | 1000 | update-1000, full | " "$(awk '/^## Where the time goes/ { on = 1 } on' <<< "$summary")"
+  lacks "$platform summary: no row over both" "| bulk | 1000 | update-1000 |" "$summary"
+  contains "$platform summary: a case of one kind is one row" "| bulk | 1000 | update-250 | 3 |" "$summary"
+  summary="$(cat "$work/py/$platform/frames-r1/summary.md")"
+  contains "$platform summary: a run from before, one row" "| bulk | 1000 | update-1000 | 3 |" "$summary"
+  lacks "$platform summary: a run from before, no caption" "both kinds of frame" "$summary"
+  # A failed run can be summarized, and the callback that failed it has a line that does not say what it was.
+  cp -R "$work/py/$platform/ships-r1" "$work/py/$platform/ships-failed"
+  sed -i.bak -e '/^bulk: update-1000 6:/s/$/; failed the check/' "$work/py/$platform/ships-failed/peerless-changes-run.txt"
+  python3 -I "$root/scripts/$summarize" "$work/py/$platform/ships-failed" > /dev/null || fail "$summarize failed with a failed run"
+  contains "$platform summary: a failed run" "| bulk | 1000 | update-1000, of a kind the run file does not say | 1 |" "$(cat "$work/py/$platform/ships-failed/summary.md")"
+  rm -rf "$work/py/$platform/ships-failed"
   status=0
   said="$( { python3 -I "$root/scripts/compare-$platform.py" "$work/ships-mixed.md" "$work/py/$platform/"{ships-r1,frames-r1} > /dev/null; } 2>&1)" || status=$?
   expect "$platform ships: mixed with a run from before: status" 1 "$status"
@@ -1283,6 +1306,7 @@ for platform in android ios; do
   # A step's thread CPU is what the callback thread used without the harness's own part, which the line gives apart.
   contains "$platform patterns: what a step costs" "| 200 (network) | offline | 1 | 0 | – | 0.00 | 1 | 0 | – | 0.00 | 1 | 0 | – | 0.06 |" "$compared"
   contains "$platform patterns: what the thread CPU leaves out" "less the harness's own work on it, which the apps measure and take off" "$compared"
+  contains "$platform patterns: what every mode's thread CPU holds" "the few turns of the thread the harness takes, to read its clock and to wait out a snapshot the app is not shown, which are as many in every mode." "$compared"
   contains "$platform patterns: a write and its acknowledgement are one step" "| 200 (local-metadata) | write-50 | 1 | 2 | 1.58 | 2.06 | 1 | 2 | 12.08 | 13.00 | 1 | 2 | 4.08 | 4.41 |" "$compared"
   contains "$platform patterns: steps of both kinds" "14 (changes-only), 6 (full) | 1 | 0.08 (changes-only), 6.04 (full) | 0.29 (changes-only), 6.50 (full) |" "$compared"
   contains "$platform patterns: how a snapshot arrived" "| 200 (local) | ack-80 | nothing sent | 2 | – | – | – |" "$compared"
@@ -1305,10 +1329,31 @@ for platform in android ios; do
   # The runs' own rounds: 12 commits, 4 of them asked about, and 10 updates, 3 of them in full.
   contains "$platform patterns: measured, for scale" "| peerless-changes | 80.5 | 18.7 | 99.2 |" "$compared"
   # The summary of one run has the pattern rows too, and says what they are.
-  python3 -I "$root/scripts/summarize-$( [ "$platform" = ios ] && echo ios- )benchmark.py" "$work/patterns/peerless-changes" > /dev/null ||
+  summarize=summarize-ios-benchmark.py; [ "$platform" = ios ] || summarize=summarize-benchmark.py
+  python3 -I "$root/scripts/$summarize" "$work/patterns/peerless-changes" > /dev/null ||
     fail "the $platform summary failed with pattern rows"
   contains "$platform summary: pattern rows" "| local | 200 | not-raised | 4 |" "$(cat "$work/patterns/peerless-changes/summary.md")"
   contains "$platform summary: pattern caption" "opt-in pattern phases" "$(cat "$work/patterns/peerless-changes/summary.md")"
+  summary="$(cat "$work/patterns/peerless-changes/summary.md")"
+  contains "$platform summary: pattern rows of both kinds of frame" "*trickle, changes-only* and *trickle, full*" "$summary"
+  contains "$platform summary: the updates sent as changes" "| churn | 200 | trickle, changes-only | 14 | 15 | 0.1 [0.1–0.1] |" "$summary"
+  contains "$platform summary: the updates sent in full" "| churn | 200 | trickle, full | 6 | 3000 | 6.0 [6.0–6.0] |" "$summary"
+  contains "$platform summary: the size of each" "| churn | 200 | trickle, changes-only | 0.7 |" "$summary"
+  lacks "$platform summary: no pattern row over both" "| churn | 200 | trickle |" "$summary"
+  contains "$platform summary: a write sent both ways" "| local | 200 | write-80, full | 1 |" "$summary"
+  # The other modes have one kind of callback, and nothing to say of frames.
+  python3 -I "$root/scripts/$summarize" "$work/patterns/$direct" > /dev/null || fail "$summarize failed with the full-frame pattern run"
+  contains "$platform summary: full frames only" "| churn | 200 | trickle | 20 |" "$(cat "$work/patterns/$direct/summary.md")"
+  lacks "$platform summary: full frames only, no caption" "both kinds of frame" "$(cat "$work/patterns/$direct/summary.md")"
+
+  # With bulk rows in the comparison as well, the pattern sections follow the bulk cases' means, which are then not in
+  # the last section, so the caption names theirs.
+  python3 -I "$root/scripts/compare-$platform.py" "$work/both-$platform.md" "${pattern_modes[@]/#/$work/patterns/}" \
+    "$work/py/$platform/"{changes-r1,ships-r1} > /dev/null || fail "compare-$platform.py failed with bulk and pattern runs"
+  contains "$platform bulk and patterns: where the means are" "The section *Bulk changes: mean cost per commit* gives each bulk case's means instead of its medians." "$(cat "$work/both-$platform.md")"
+  contains "$platform bulk and patterns: that section" "## Bulk changes: mean cost per commit" "$(cat "$work/both-$platform.md")"
+  lacks "$platform bulk and patterns: it is not the last" "last section" "$(cat "$work/both-$platform.md")"
+  expect "$platform bulk and patterns: the last section" "## Churn, then a trickle (200 documents): cost per snapshot" "$(grep '^## ' "$work/both-$platform.md" | tail -1)"
 
   # What makes a run's pattern rows untrustworthy, each refused with its reason.
   pattern_refused() { # <description> <words of the reason> <mode> <file suffix> <sed script over that file>

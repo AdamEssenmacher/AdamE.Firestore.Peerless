@@ -152,9 +152,10 @@ class Patterns:
                  "a snapshot held, keeping its sample, and the listener that watches the query's view beside the "
                  "measured one). What is left is the callbacks, the shim's work on a snapshot it sent nothing for "
                  "(which no sample has), what the SDK and the binding do on that thread to hand each snapshot to "
-                 "both listeners, and the few turns of the thread the harness takes to read its clock. The last two "
-                 "are there in every mode, so read a step of a fraction of a millisecond against the other modes, "
-                 "not as the listener's own cost."
+                 "both listeners, and the few turns of the thread the harness takes, to read its clock and to wait out a "
+                 "snapshot the app is not shown, which are as many in every mode. The last two are there whatever the "
+                 "listener does, so read a step of a fraction of a millisecond against the other modes, not as the "
+                 "listener's own cost."
                  + (" Steps of peerless-changes that sent different kinds of frame are given apart." if
                     "peerless-changes" in modes else ""),
                  "",

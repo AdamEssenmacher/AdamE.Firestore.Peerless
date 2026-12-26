@@ -334,7 +334,29 @@ options plain
 1000 - - 1 0 0 1 = full 0 0
 1000 - - 1 0 0 1 = changes 0 0
 
-case and so does one that changed only where the result came from, which after a short write is kept
+case it does in the mode that never backs off too, whichever list the long write's length is from
+options plain always
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 p - 400 0 0 400 = changes 0 0
+1000 p - 10 0 0 0 = nothing 0 0
+1000 - - 390 0 0 0 = nothing 0 0
+1000 p - 400 0 0 400 = full 0 0
+1000 p - 10 0 0 0 = nothing 0 0
+1000 - - 390 0 0 0 = nothing 0 0
+1000 - - 1 0 0 1 = full 0 0
+1000 - - 1 0 0 1 = changes 0 0
+
+case and a quarter is that mode's longest list for a frame the app is not shown
+options plain always
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 p - 250 0 0 250 = changes 0 0
+1000 - - 250 0 0 0 = not-raised 0 0
+1000 p - 1 0 0 1 = changes 0 0
+1000 p - 251 0 0 0 = nothing 0 0
+1000 - - 1 0 0 1 = full 0 0
+1000 - - 1 0 0 1 = changes 0 0
+
+case a snapshot that changed only where the result came from costs it too, after a short write it does not
 options plain
 1000 - - 1000 0 1000 1000 = full 0 0
 1000 p - 400 0 0 400 = changes 0 0
@@ -423,6 +445,14 @@ options metadata
 1000 - - 1 0 0 1 = full-backing-off 0 4
 1000 p - 400 0 0 400 = changes 0 0
 1000 - - 400 0 0 0 = changes 0 0
+
+case the same in the mode that never backs off: every list is asked for and sent
+options metadata always
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 p - 400 0 0 400 = changes 0 0
+1000 - - 400 0 0 0 = changes 0 0
+1000 p - 750 0 0 750 = changes 0 0
+1000 - - 750 0 0 0 = changes 0 0
 
 case the network goes and comes back, without metadata changes
 options plain

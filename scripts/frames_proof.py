@@ -288,13 +288,17 @@ RULE = (back_off(ships=True) + " A snapshot whose result or whose base is empty,
         "than doubles forgets it.")
 # The kinds of frame a row can hold (row["frame"]), and the words for them.
 FRAME_KINDS = (("changes", "changes-only"), ("full", "full"))
+# The words for a row whose run file does not say: in the summary of a failed run, the callback that failed it.
+FRAME_NOT_SAID = "of a kind the run file does not say"
 
 
 def kinds_apart(rows):
     """Rows apart by the kind of frame they measured, as (its words, its rows). One entry with no words when they are
-    not of both kinds: a median over the two is the cost of neither."""
-    apart = [(words, [row for row in rows if row.get("frame") == frame]) for frame, words in FRAME_KINDS]
-    return apart if all(of_kind for _, of_kind in apart) else [("", rows)]
+    all of one kind: a median over two is the cost of neither."""
+    apart = [(words, [row for row in rows if row.get("frame") == frame])
+             for frame, words in (*FRAME_KINDS, (None, FRAME_NOT_SAID))]
+    apart = [(words, of_kind) for words, of_kind in apart if of_kind]
+    return apart if len(apart) > 1 else [("", rows)]
 
 
 def query_frames(run, run_text, mode, rows):
@@ -360,6 +364,43 @@ ARRIVAL_NAMES = {CHANGES: "changes-only frame", NOT_RAISED: "changes-only frame,
                  FULL: "full frame", NOTHING: "nothing sent", CALLBACK: "callback", NO_CALLBACK: "no callback"}
 
 
+def event_arrival(found):
+    """How the snapshot of an 'event:' line (its EVENT_LINE match) reached the measured listener, as (the word for it,
+    the changes the frame listed or None). None when the line does not say it in the words of a snapshot that passed
+    the run's check."""
+    for pattern, word in EVENT_HOW:
+        said = re.fullmatch(pattern, found.group(12))
+        if said:
+            return word, int(said.group(1)) if said.groups() else None
+    return None
+
+
+def frames_told(mode, run_text, rows):
+    """For the summary of one run: gives each bulk and pattern row the kind of frame its callback arrived as
+    (row["frame"], as frames_proof and pattern_proof do), from the run file's 'bulk:' and 'event:' lines, and returns
+    whether it did. It checks nothing, so a failed run can be summarized too; a row whose line can't be read is left
+    without. Only a peerless-changes run has both kinds of frame, and one from before the 'queryFrames:' lines keeps
+    the summary it was published with."""
+    if mode != "peerless-changes" or not re.search(r"^queryFrames: ", run_text, re.M):
+        return False
+    told = {}
+    for line in re.findall(r"^bulk: .*$", run_text, re.M):
+        if said := BULK_LINE.match(line):
+            told[("bulk", said.group(1), said.group(2))] = (
+                "changes" if said.group(3).startswith("changes-only") else "full")
+    for line in re.findall(r"^event: .*$", run_text, re.M):
+        if (found := EVENT_LINE.match(line)) and (how := event_arrival(found)):
+            told[found.group(1, 2, 3)] = "changes" if how[0] in (CHANGES, NOT_RAISED) else "full"
+    named = False
+    for row in rows:
+        # A bulk phase's initial snapshot has no line, and is always a full frame.
+        if row["phase"] in PATTERN_PHASES or row["phase"] == "bulk" and row["kind"].startswith("update-"):
+            key = "kind" if row["phase"] == "bulk" else "size"
+            row["frame"] = told.get((row["phase"], row[key], row["seq"]))
+            named = True
+    return named
+
+
 def patterns_said(run, run_text):
     """A run's 'patterns:' line, as pattern -> what the run did under that name."""
     said = re.findall(r"^patterns: (.*)$", run_text, re.M)
@@ -388,15 +429,14 @@ def pattern_proof(run, run_text, mode, rows, frames):
     events, by_case = [], {}
     for line in re.findall(r"^event: .*$", run_text, re.M):
         found = EVENT_LINE.match(line)
-        how = found and next(((word, said) for pattern, word in EVENT_HOW
-                              if (said := re.fullmatch(pattern, found.group(12)))), None)
+        how = found and event_arrival(found)
         if not how:
             sys.exit(f"{run}: an 'event:' line that is not a snapshot the run's check passed ({line}). A failed run "
                      "has such lines. Leave the run out.")
         event = dict(phase=found.group(1), size=int(found.group(2)), seq=int(found.group(3)), kind=found.group(4),
                      view=(int(found.group(5)), found.group(6) == "pending", found.group(7) == "cache",
                            int(found.group(8)), int(found.group(9)), int(found.group(10)), int(found.group(11))),
-                     arrival=how[0], listed=int(how[1].group(1)) if how[1].groups() else None,
+                     arrival=how[0], listed=how[1],
                      bytes=int(found.group(13)) if found.group(13) else None, rows=[])
         case = by_case.setdefault((event["phase"], event["size"]), [])
         if event["phase"] not in asked or event["seq"] != len(case):
