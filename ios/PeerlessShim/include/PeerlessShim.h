@@ -96,9 +96,9 @@ void *adame_peerless_listen_query(void *query, void *context, adame_peerless_fra
 /// In the two changes modes every frame is version 1.1 and carries a sequence, and a snapshot may be sent as only its
 /// changes since the listener's previous frame. The receiver must decode each frame, in the order on_frame delivers
 /// them, against one state per listener. A changes-only frame is sent only from a callback that runs on the main
-/// thread, and only when the frame before it was sent there too: any other callback sends the whole result, because
-/// on a concurrent queue Firestore's snapshots may arrive out of order and the shim can't tell a serial queue from
-/// one (see the contract above).
+/// thread, and only when the frame before it was sent there too: any other callback that sends a frame sends the
+/// whole result, because on a concurrent queue Firestore's snapshots may arrive out of order and the shim can't tell a
+/// serial queue from one (see the contract above).
 ///
 /// In the two changes modes the listener is registered with Firestore WITH metadata changes, whatever
 /// `include_metadata_changes` says. Only then is the shim handed every document Firestore replaces: a listener
@@ -107,9 +107,11 @@ void *adame_peerless_listen_query(void *query, void *context, adame_peerless_fra
 /// `include_metadata_changes` is still what the app asked for, and decides which snapshots the app is shown. With it
 /// nonzero that is every one. With 0 it is the snapshots Firestore itself would have raised to a listener registered
 /// without metadata changes: the first, and after it each one whose change list without metadata changes isn't
-/// empty. For a snapshot the app isn't shown the shim either sends nothing (no on_frame call at all, and no sequence
-/// number used), or sends a changes-only frame whose flags say "not raised", which the receiver must apply to the
-/// result it keeps without calling the app. A full frame is always one the app is shown.
+/// empty. "The first" is the first callback to run, so this is exact on a queue that delivers in order (the main queue,
+/// or any serial queue); on a concurrent queue a later snapshot can overtake Firestore's initial one and be taken for
+/// the first. For a snapshot the app isn't shown the shim either sends nothing (no on_frame call at all, and no
+/// sequence number used), or sends a changes-only frame whose flags say "not raised", which the receiver must apply to
+/// the result it keeps without calling the app. A full frame is always one the app is shown.
 ///
 /// Two things follow for the app: Firestore's snapshots-in-sync event also fires for the metadata-only updates of
 /// such a query, and each of those updates costs one callback on Firestore's callback queue.

@@ -45,7 +45,8 @@ internal static unsafe class Native
     public const int FramesChanges = 1;
 
     /// <summary>
-    /// <c>ADAME_PEERLESS_FRAMES_CHANGES_ALWAYS</c>: version 1.1, a changes-only frame whenever one is valid (tests).
+    /// <c>ADAME_PEERLESS_FRAMES_CHANGES_ALWAYS</c>: version 1.1, as <see cref="FramesChanges"/> but never backing off;
+    /// snapshots the sizes alone send in full still are (tests).
     /// </summary>
     public const int FramesChangesAlways = 2;
 

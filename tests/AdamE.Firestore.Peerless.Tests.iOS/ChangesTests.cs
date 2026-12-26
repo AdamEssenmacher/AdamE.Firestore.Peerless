@@ -28,21 +28,39 @@ internal sealed partial class MetadataTests
     private static readonly FirestoreSnapshotMetadata Pending = new(false, true);
     private static readonly FirestoreSnapshotMetadata CachePending = new(true, true);
 
-    // The cases of one launch. A pass that went green without the frames it is about would have proved nothing about
-    // them, so each launch ends with a count: in the default pass and the changes-always pass every case that listens
-    // to a query must have decoded a changes-only frame, and the launch must have decoded one the app wasn't shown;
-    // in the full pass no case may have decoded any. The counts are the whole process's, so what they show depends on
-    // who listened. In metadata-reconnect, snapshot-semantics and offline-restart every query listener that gets such
-    // frames is checked against the binding beside it (metadata-reconnect's warm listener, which is checked against
-    // nothing, asks for full frames, as every watcher below does). terminal-recovery has no binding listener: there
-    // the count shows only that denial, recovery and replacement work over changes-only frames, each snapshot checked
-    // against what the case wrote.
+    // The cases of one launch. The first is named after the pass and checks that it was applied, in both launches. A
+    // pass that went green without the frames it is about would have proved nothing about them, so the frames are
+    // counted: in the default pass and the changes-always pass each of the shared cases that listens to a query must
+    // have decoded a changes-only frame, and the launch as a whole must have decoded one the app wasn't shown; in the
+    // full pass none may be decoded. The cases added below check their own frame counts; the callback-queue cases among
+    // them require that no changes-only frame is sent where the queue rules it out.
+    //
+    // The counts are the whole process's, so what they show depends on who listened. In metadata-reconnect,
+    // snapshot-semantics and offline-restart every query listener that gets such frames is checked against the binding
+    // beside it (metadata-reconnect's warm listener, which is checked against nothing, asks for full frames, as every
+    // watcher below does). terminal-recovery has no binding listener: there the count shows only that denial, recovery
+    // and replacement work over changes-only frames, each snapshot checked against what the case wrote.
     private static IReadOnlyList<TestCase> InPass(TestCase[] cases, Lazy<MetadataTests> tests, bool restart, FramesPass pass)
     {
         bool full = pass == FramesPass.Full;
         long before = QueryFrameState.TotalChangesFrames;
         long notRaisedBefore = QueryFrameState.TotalNotRaisedFrames;
-        List<TestCase> all = [.. cases.Select(test => WithoutQueryListener.Contains(test.Name) ? test : test with
+        TestCase applied = new($"pass-{pass switch
+        {
+            FramesPass.Full => "full",
+            FramesPass.ChangesAlways => "changes-always",
+            _ => "default",
+        }}", () =>
+        {
+            bool switched = AppContext.TryGetSwitch(PeerlessSwitches.FullQueryFramesName, out bool enabled) && enabled;
+            Check.That(switched == full, $"The full frames switch is {(switched ? "set" : "not set")} in the {pass} pass.");
+            Check.That(PeerlessListener.QueryFramesOverride == (pass == FramesPass.ChangesAlways ? QueryFrames.ChangesAlways : null),
+                $"The test override is {PeerlessListener.QueryFramesOverride?.ToString() ?? "not set"} in the {pass} pass.");
+            QueryFrames frames = PeerlessListener.ResolveQueryFrames(tests.Value.query), expected = tests.Value.Expected(mainQueue: true);
+            Check.That(frames == expected, $"A public query listener would get {frames} in the {pass} pass, not {expected}.");
+            return Task.CompletedTask;
+        });
+        List<TestCase> all = [applied, .. cases.Select(test => WithoutQueryListener.Contains(test.Name) ? test : test with
         {
             Run = async () =>
             {
@@ -70,7 +88,8 @@ internal sealed partial class MetadataTests
             all.Add(new("changes-equal-writes-metadata", () => Tests().EqualWrites(include: true), TimeoutSeconds: 90));
             all.Add(new("changes-server-timestamp", () => Tests().ServerTimestamps(include: false), TimeoutSeconds: 90));
             all.Add(new("changes-server-timestamp-metadata", () => Tests().ServerTimestamps(include: true), TimeoutSeconds: 90));
-            all.Add(new("changes-batch-write", () => Tests().BatchWrite(), TimeoutSeconds: 90));
+            all.Add(new("changes-batch-write", () => Tests().BatchWrite(include: false), TimeoutSeconds: 90));
+            all.Add(new("changes-batch-write-metadata", () => Tests().BatchWrite(include: true), TimeoutSeconds: 90));
             all.Add(new("changes-network-pending", () => Tests().NetworkPending(include: false), TimeoutSeconds: 90));
             all.Add(new("changes-network-pending-metadata", () => Tests().NetworkPending(include: true), TimeoutSeconds: 90));
             all.Add(new("changes-limit-deletes", () => Tests().LimitDeletes(include: false), TimeoutSeconds: 90));
@@ -82,6 +101,7 @@ internal sealed partial class MetadataTests
             all.Add(new("changes-queue-serial", () => Tests().OffMainQueue(concurrent: false), TimeoutSeconds: 90));
             all.Add(new("changes-queue-concurrent", () => Tests().OffMainQueue(concurrent: true), TimeoutSeconds: 90));
             all.Add(new("changes-queue-public", () => Tests().PublicOnQueue(), TimeoutSeconds: 90));
+            all.Add(new("changes-mixed-writes", () => Tests().SeededMixedWrites(), TimeoutSeconds: 240));
             all.Add(new("changes-random", () => Tests().RandomWrites(), TimeoutSeconds: 240));
         }
 
@@ -718,16 +738,25 @@ internal sealed partial class MetadataTests
         compared.Log(name);
     }
 
-    // Batches of writes, to a listener that left metadata changes out, on a result of forty documents. A batch from
-    // this device is one snapshot when it is written and one when it is acknowledged, which the app isn't shown. For
-    // five documents the acknowledgement is sent as a frame that isn't raised; for all forty it is longer than the
-    // shim sends for a snapshot nobody is shown, so nothing is sent, the base is given up, and the next snapshot the
-    // app is shown comes in full. Then a batch from outside that changes thirty documents: with the back-off, which
-    // is what an app gets, the next snapshot is sent in full without asking what changed, and the one after is a
-    // changes-only frame again.
-    private async Task BatchWrite()
+    // Batches of writes, on a result of forty documents. A batch from this device is one snapshot when it is written
+    // and one when it is acknowledged.
+    //
+    // A listener that left metadata changes out isn't shown the second. For five documents it is sent as a frame that
+    // isn't raised. For all forty its list is longer than the shim sends for a snapshot nobody is shown (over forty
+    // documents: 32), so nothing is sent, the base is given up, and the next snapshot the app is shown comes in full.
+    // The shim doesn't ask Firestore for that list in either changes mode, only whether the app is shown the snapshot:
+    // with the back-off because the write's own list was large, and without it because the write's list was too long.
+    //
+    // A listener that asked for metadata changes is shown the acknowledgement like any other snapshot. That of all forty
+    // is a full frame with the back-off, and a changes-only frame that carries the whole result without it. Either way
+    // the next snapshot has a base.
+    //
+    // Then, for both, a batch from outside that changes thirty documents: with the back-off, which is what an app gets,
+    // the next snapshot is sent in full without asking what changed, and the one after is a changes-only frame again.
+    private async Task BatchWrite(bool include)
     {
-        const string root = "changes/batch";
+        string name = $"changes-batch-write{(include ? "-metadata" : "")}";
+        string root = $"changes/{(include ? "batch-metadata" : "batch")}";
         const int size = 40;
         string[] ids = [.. Enumerable.Range(0, size).Select(index => $"d{index:00}")];
         string[] paths = Paths(root, ids);
@@ -747,45 +776,60 @@ internal sealed partial class MetadataTests
         var watcher = new Watcher("batch");
         using IDisposable watching = Watch(ordered, watcher);
         await watcher.Until("seeded", Server, ranks);
-        using Compared compared = Compare(ordered, include: false, watcher);
+        using Compared compared = Compare(ordered, include, watcher);
         SnapshotPair pair = compared.Pair;
         FirestoreDocument[] start = await pair.Expect("start", Server, paths);
         compared.Count("start", new Frames(Full: 1));
 
-        // 1. Five documents: a changes-only frame that carries them, then their acknowledgement, not raised.
+        // The server has accepted a batch that set n in the first `count` documents, and the watcher has seen them settle.
+        // A listener that asked for metadata changes is called for it once, and one that didn't isn't.
+        async Task Acknowledged(string phase, Task batch, int count, long n)
+        {
+            await batch.WaitAsync(TimeSpan.FromSeconds(15));
+            await watcher.Until(phase, "the batch settled", snapshot => snapshot.Metadata == Server && Hold(snapshot.Documents.Take(count), n));
+            if (include)
+            {
+                FirestoreDocument[] settled = await pair.Expect(phase, Server, paths);
+                Check.That(Hold(settled[..count], n) && settled.All(d => d.Metadata == Server),
+                    $"{phase}: every document should be settled, the first {count} with the write");
+            }
+
+            await Settle();
+            pair.AssertQuiet(phase);
+        }
+
+        // 1. Five documents: a changes-only frame that carries them, then another for their acknowledgement, which the
+        // app is shown only if it asked for metadata changes.
         Task write = Batch(paths[..5], 1);
         FirestoreDocument[] few = await pair.Expect("batch of five", Pending, paths);
         Check.That(Hold(few[..5], 1) && few[..5].All(d => d.Metadata == Pending) && few[5..].All(d => d.Metadata == Server),
             "batch of five: the first five documents should hold the write and be the only pending ones");
         Check.That(!compared.Tracks || few[5..].Zip(start[5..]).All(d => ReferenceEquals(d.First, d.Second)),
             "batch of five: the other documents should be the first snapshot's");
-        await write.WaitAsync(TimeSpan.FromSeconds(15));
-        await watcher.Until("five acknowledged", "the five settled", snapshot => snapshot.Metadata == Server && Hold(snapshot.Documents.Take(5), 1));
-        await Settle();
-        pair.AssertQuiet("five acknowledged");
-        compared.Count("five acknowledged", new Frames(Changes: 2, Replaced: 10, NotRaised: 1));
+        await Acknowledged("five acknowledged", write, 5, 1);
+        compared.Count("five acknowledged", new Frames(Changes: 2, Replaced: 10, NotRaised: include ? 0 : 1));
 
-        // 2. All forty: a changes-only frame that carries the whole result, and nothing for the acknowledgement.
+        // 2. All forty: a changes-only frame that carries the whole result. For the acknowledgement, nothing where the app
+        // isn't shown it. Where it is, a full frame if the shim is backing off after that list, or else the whole result
+        // again as changes.
         write = Batch(paths, 2);
         FirestoreDocument[] all = await pair.Expect("batch of all", Pending, paths);
         Check.That(Hold(all, 2) && all.All(d => d.Metadata == Pending), "batch of all: every document should hold the write, pending");
-        await write.WaitAsync(TimeSpan.FromSeconds(15));
-        await watcher.Until("all acknowledged", "all settled", snapshot => snapshot.Metadata == Server && Hold(snapshot.Documents, 2));
-        await Settle();
-        pair.AssertQuiet("all acknowledged");
-        compared.Count("all acknowledged", new Frames(Changes: 1, Replaced: size, Silent: 1));
+        await Acknowledged("all acknowledged", write, size, 2);
+        compared.Count("all acknowledged", new Frames(Changes: 1, Replaced: size) + (!include ? new Frames(Silent: 1)
+            : compared.Mode == QueryFrames.Changes ? new Frames(Full: 1) : new Frames(Changes: 1, Replaced: size)));
 
-        // 3. The next snapshot the app is shown has nothing to build on, so it is sent in full: every document
-        // settled.
+        // 3. Where nothing was sent the next snapshot the app is shown has nothing to build on, so it is sent in full:
+        // every document settled. Where the acknowledgement was sent it is one document's change.
         string last = $"{root}/{ids[^1]}";
         await PublishOutside(last, 1139);
         FirestoreDocument[] rebuilt = await pair.Expect("outside after the batch", Server, paths);
-        compared.Count("outside after the batch", new Frames(Full: 1));
+        compared.Count("outside after the batch", include ? new Frames(Changes: 1, Replaced: 1) : new Frames(Full: 1));
         Check.That(Hold(rebuilt[..^1], 2) && rebuilt.All(d => d.Metadata == Server) && rebuilt[^1].Fields["rank"].AsInteger() == 1139,
             "outside after the batch: every document should be settled, the first thirty-nine with the write");
 
-        // 4. And the one after it is a changes-only frame again, with the back-off too: the full frame was the one
-        // snapshot it had to sit out.
+        // 4. And the one after it is a changes-only frame, with the back-off too: the one snapshot it had to sit out was
+        // a full frame before this.
         await PublishOutside(last, 1140);
         FirestoreDocument[] resumed = await pair.Expect("changes again", Server, paths);
         compared.Count("changes again", new Frames(Changes: 1, Replaced: 1));
@@ -812,7 +856,7 @@ internal sealed partial class MetadataTests
 
         await Settle();
         pair.AssertQuiet("end");
-        compared.Log("changes-batch-write");
+        compared.Log(name);
     }
 
     // The network going off and on, which changes where the result is said to come from and nothing else, around
@@ -1154,19 +1198,171 @@ internal sealed partial class MetadataTests
         Check.That(peerless.Length == 4 && offMain == 4, $"{offMain} of {peerless.Length} callbacks ran off the main thread, and four were expected");
     }
 
+    // The seed of the two random cases below. SIMCTL_CHILD_PEERLESS_SEED in the environment of
+    // scripts/test-ios-managed.sh chooses another run of both.
+    private const int DefaultSeed = 20_261_225;
+
+    private static int RandomSeed() =>
+        int.TryParse(Environment.GetEnvironmentVariable("PEERLESS_SEED"), out int chosen) ? chosen : DefaultSeed;
+
+    // One seeded run of everything at once, planned by the generator both hosts share (MixedWrites): writes by the
+    // device and from outside, one document or several, creations, deletes and writes that change nothing, with the
+    // network going off and on, against a limited query, so documents enter and leave the result as well. The default
+    // seed has batches that change enough of the result at once for the shim to back off. Two pairs of listeners are on
+    // the query, one registered with metadata changes and one without, and after every step each pair must have been
+    // shown the same snapshots, callback for callback.
+    private async Task SeededMixedWrites()
+    {
+        const string root = "changes/mixed";
+        const int steps = 60;
+        const int limit = 8;
+        int seed = RandomSeed();
+        var plan = new MixedWrites(seed, documents: 16, existing: 12);
+        await CommitOutside(plan.Documents.Select(document => ($"{root}/{document.Id}", (int?)document.Rank)));
+        long[] Ranks() => [.. plan.Documents.Take(limit).Select(document => (long)document.Rank)];
+        string[] Held() => Paths(root, [.. plan.Documents.Take(limit).Select(document => document.Id)]);
+        Query lowest = db.GetCollection($"{Collection}/{root}").OrderedBy("rank").LimitedTo(limit);
+        TestRunner.Write($"MIXED seed={seed} steps={steps}");
+
+        var watcher = new Watcher("mixed");
+        using IDisposable watching = Watch(lowest, watcher);
+        await watcher.Until("seeded", Server, Ranks());
+        using Compared plain = Compare(lowest, include: false, watcher);
+        using Compared informed = Compare(lowest, include: true, watcher);
+        await plain.Pair.Expect("start", Server, Held());
+        await informed.Pair.Expect("start", Server, Held());
+
+        Task Local(MixedStep step)
+        {
+            static Dictionary<object, object> Fields(int rank) => new() { ["rank"] = NSNumber.FromInt64(rank) };
+            string At(string id) => $"{Collection}/{root}/{id}";
+            if (step.Writes.Count == 1)
+            {
+                (string id, int? rank) = step.Writes[0];
+                return rank is int value ? db.GetDocument(At(id)).SetDataAsync(Fields(value)) : Delete(db, At(id));
+            }
+
+            using WriteBatch batch = db.CreateBatch();
+            foreach ((string id, int? rank) in step.Writes)
+            {
+                if (rank is int value)
+                    batch.SetData(Fields(value), db.GetDocument(At(id)));
+                else
+                    batch.DeleteDocument(db.GetDocument(At(id)));
+            }
+
+            return batch.CommitAsync();
+        }
+
+        int shownPlain = 0, shownInformed = 0;
+        FirestoreSnapshot? lastPlain = null, lastInformed = null;
+        List<Task> writes = [];
+
+        // Carries a step out. `ranks` is what the query shows once the server has everything written so far.
+        async Task Carry(string phase, MixedStep step, long[] ranks)
+        {
+            TestRunner.Write($"MIXED {phase}: {step}");
+            switch (step.Kind)
+            {
+                case MixedKind.Outside:
+                    await CommitOutside(step.Writes.Select(write => ($"{root}/{write.Id}", write.Rank)));
+                    break;
+                case MixedKind.Local or MixedKind.LocalEqual:
+                    writes.Add(Local(step));
+                    break;
+                case MixedKind.Offline:
+                    await DisableNetwork();
+                    break;
+                case MixedKind.Online:
+                    await EnableNetwork();
+                    break;
+            }
+
+            // Online, the step is over when the server has accepted every write and the watcher has the server's
+            // result (it may have it already: plenty of steps change nothing the query shows). Offline, it is over
+            // when the device has made of it what it can.
+            if (plan.Online)
+            {
+                await Task.WhenAll(writes).WaitAsync(TimeSpan.FromSeconds(30));
+                writes.Clear();
+                await watcher.Reach(phase, snapshot => snapshot.Metadata == Server && Watcher.Ranks(snapshot).SequenceEqual(ranks));
+            }
+
+            List<FirestoreSnapshot> first = await plain.Pair.Drain(phase, Delivered);
+            List<FirestoreSnapshot> second = await informed.Pair.Drain(phase, Delivered);
+            shownPlain += first.Count;
+            shownInformed += second.Count;
+            lastPlain = first.LastOrDefault() ?? lastPlain;
+            lastInformed = second.LastOrDefault() ?? lastInformed;
+        }
+
+        try
+        {
+            for (int index = 1; index <= steps; index++)
+            {
+                MixedStep step = plan.Next();
+                await Carry($"step {index}", step, Ranks());
+            }
+        }
+        finally
+        {
+            // Back online whether or not the run passed, so a failure here doesn't fail every later case.
+            if (!plan.Online)
+                await EnableNetwork();
+        }
+
+        if (plan.Finish() is { } finish)
+            await Carry("last step", finish, Ranks());
+
+        // A last write from outside that both listeners are certainly shown: the lowest document goes lower still.
+        string[] paths = Held();
+        long[] closing = [0, .. Ranks()[1..]];
+        await Carry("closing write", new MixedStep(MixedKind.Outside, [(plan.Documents[0].Id, 0)]), closing);
+        foreach ((string which, FirestoreSnapshot? last) in new[] { ("without", lastPlain), ("with", lastInformed) })
+        {
+            var result = (FirestoreQuerySnapshot)(last ?? throw new TestFailure($"the listeners {which} metadata changes were shown nothing"));
+            Check.That(result.Documents.Select(d => d.Path).SequenceEqual(paths) && Watcher.Ranks(result).SequenceEqual(closing)
+                && !result.Metadata.HasPendingWrites, $"the listeners {which} metadata changes were last shown {Watcher.Describe(result)} (seed {seed})");
+        }
+
+        plain.Pair.AssertQuiet("end");
+        informed.Pair.AssertQuiet("end");
+        TestRunner.Write($"MIXED shown: {shownPlain} snapshots without metadata changes, {shownInformed} with");
+        plain.Recount("end, without metadata changes");
+        informed.Recount("end, with metadata changes");
+        plain.Log("changes-mixed-writes");
+        informed.Log("changes-mixed-writes-metadata");
+        // The run must have had in it what it is for: snapshots that only a listener with metadata changes is shown, of
+        // which Peerless applied some without raising them, and changes-only frames for both.
+        Check.That(shownInformed > shownPlain,
+            $"the listeners with metadata changes were shown {shownInformed} snapshots and those without {shownPlain} (seed {seed})");
+        if (plain.State is { } without && informed.State is { } with)
+        {
+            Check.That(without.NotRaisedFrames > 0 && with.NotRaisedFrames == 0,
+                $"{without.NotRaisedFrames} frames were not raised without metadata changes, and {with.NotRaisedFrames} with (seed {seed})");
+            Check.That(without.ChangesFrames > 0 && with.ChangesFrames > 0,
+                $"{without.ChangesFrames} changes-only frames without metadata changes, and {with.ChangesFrames} with (seed {seed})");
+            // And in the mode an app gets, a back-off: the default seed's plan has batches large enough for one, which
+            // not every seed's has.
+            Check.That(plain.Mode != QueryFrames.Changes || seed != DefaultSeed || (without.FullFrames > 1 && with.FullFrames > 1),
+                $"the run never backed off: {without.FullFrames} full frames without metadata changes, and {with.FullFrames} with");
+        }
+    }
+
     // A run of writes chosen by a seeded generator, to two pairs of listeners on one ordered query with a limit: one
     // pair that left metadata changes out and one that asked for them. Each round is one to three writes, each to a
     // different document: sets, updates and deletes from this device, writes that only change how a number is
     // written (which the SDK calls no change), and sets and deletes from outside; some rounds are written with the
     // network off. After each round the watcher must show what the writes leave on the server, and each pair's two
-    // listeners must have been called the same number of times with equal snapshots, every callback of the run.
-    // SIMCTL_CHILD_PEERLESS_SEED in the environment of scripts/test-ios-managed.sh chooses another run.
+    // listeners must have been called the same number of times with equal snapshots, every callback of the run. It
+    // writes one document at a time, so it never backs off, which SeededMixedWrites does; what it has that the shared
+    // plan hasn't is the writes that only change how a number is written.
     private async Task RandomWrites()
     {
         const string root = "changes/random";
         const int limit = 6;
         const int rounds = 36;
-        int seed = int.TryParse(Environment.GetEnvironmentVariable("PEERLESS_SEED"), out int chosen) ? chosen : 20261225;
+        int seed = RandomSeed();
         TestRunner.Write($"CHANGES_RANDOM seed={seed}");
         var random = new Random(seed);
         string[] ids = [.. Enumerable.Range(0, 10).Select(index => $"r{index}")];

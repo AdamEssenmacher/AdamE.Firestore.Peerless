@@ -127,6 +127,9 @@ static const uint8_t AdamEPeerlessChangesFlagNotRaised = 0x01;
 /// or less, starts the count again. The Android shim has the same policy but judges by final length, which is exact
 /// there because its strings reserve only their real byte count.
 - (void)shrinkIfIdle;
+/// How many small frames in a row -shrinkIfIdle has counted since the last one it judged large, or since it last shrank
+/// the buffer. The listener reads it to leave its changes-only frames out of a run they would otherwise start.
+@property(nonatomic, readonly) int smallFrames;
 /// Whether to time -[FIRDocumentSnapshot data] (two clock reads per document). Off unless a listener is timed.
 @property(nonatomic) BOOL timesData;
 /// Wall time the last snapshot spent inside Firestore's -[FIRDocumentSnapshot data] (building the NSDictionary), when

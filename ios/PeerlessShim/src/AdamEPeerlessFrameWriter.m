@@ -153,6 +153,10 @@ static size_t PLSCapacityFor(size_t length) {
     _largestRecentNeed = 0;
 }
 
+- (int)smallFrames {
+    return _smallFrames;
+}
+
 - (uint64_t)dataNanos {
     return _dataNanos;
 }

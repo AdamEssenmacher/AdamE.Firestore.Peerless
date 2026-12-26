@@ -1219,11 +1219,12 @@ static void TestListenerError(void *context, int32_t code, const char *message, 
     NSUInteger baseCount = ReadVarint(&reader), newCount = ReadVarint(&reader), changeCount = ReadVarint(&reader);
     CheckInt(_wrong, row(@"base count"), (long long)_held.count, (long long)baseCount);
     CheckInt(_wrong, row(@"new count"), (long long)snapshot.held.count, (long long)newCount);
-    // A frame the app isn't shown is worth sending only for a short list, and has something to say.
+    // A frame the app isn't shown is worth sending only for a list that isn't long for its result, and has something
+    // to say.
     if (notRaised)
         CheckTrue(_wrong, row([NSString stringWithFormat:@"a frame the app isn't shown with %lu changes",
                                                          (unsigned long)changeCount]),
-                  changeCount >= 1 && changeCount <= 32);
+                  changeCount >= 1 && changeCount <= MAX((NSUInteger)32, newCount / 4));
     NSMutableArray<NSString *> *listed = [NSMutableArray array];
     NSMutableArray<NSArray<NSNumber *> *> *changes = [NSMutableArray array];
     NSUInteger structural = 0;
@@ -1591,15 +1592,15 @@ static void ALargeListIsStillSentAsChanges(void) {
 }
 
 // What a listener whose result keeps changing wholesale sends: the list is asked for, then not for 1 snapshot, asked
-// for, then not for 2, and so on through 16, where it stays. Every snapshot here could have been a changes-only frame,
-// and the ones whose list was asked for are.
+// for, then not for 2, then not for 4, where it stays. Every snapshot here could have been a changes-only frame, and
+// the ones whose list was asked for are.
 static void AStreamOfLargeSnapshotsAsksForTheListLessAndLess(void) {
     NSMutableArray<NSString *> *wrong = [NSMutableArray array];
     PLSTestListener *listener = Listen(ADAME_PEERLESS_FRAMES_CHANGES, wrong);
     [listener server:ABCD()];
     NSMutableString *expected = [NSMutableString stringWithString:@"0"]; // the first has no base: nothing to ask about
     NSMutableArray<NSString *> *states = [NSMutableArray arrayWithObject:@"0/0"];
-    const int quiets[] = {1, 2, 4, 8, 16, 16, 16};
+    const int quiets[] = {1, 2, 4, 4, 4, 4, 4};
     for (size_t step = 0; step < sizeof quiets / sizeof quiets[0]; step++) {
         int quiet = quiets[step];
         [expected appendString:@"1"];
@@ -1609,7 +1610,7 @@ static void AStreamOfLargeSnapshotsAsksForTheListLessAndLess(void) {
             [states addObject:[NSString stringWithFormat:@"%d/%d", left, quiet]];
         }
     }
-    CheckInt(wrong, @"snapshots", 1 + 7 + 63, (long long)expected.length);
+    CheckInt(wrong, @"snapshots", 1 + 7 + 23, (long long)expected.length);
     for (NSUInteger index = 1; index < expected.length; index++) {
         [listener server:All((long long)index)];
         Check(wrong, [NSString stringWithFormat:@"quiet and backoff after snapshot %lu", (unsigned long)index],
@@ -1680,7 +1681,7 @@ static void ASmallListEndsTheBackOff(void) {
     Check(wrong, @"the frame after it", @"C", Last(listener.kinds, 1));
     Check(wrong, @"back-off after it", @"0/0", listener.backOff);
 
-    // The next large list starts again from one, not from eight.
+    // The next large list starts again from one, not from four.
     [listener server:All(7)];
     Check(wrong, @"back-off after the next large list", @"1/1", listener.backOff);
     Check(wrong, @"its frame", @"C", Last(listener.kinds, 1));
@@ -2502,10 +2503,10 @@ static void AQuarterThenThreeQuartersThenAllOfAThousand(void) {
     };
     Check(wrong, @"250 of 1,000", @"CCCCCCCCCCCCCCCCCCCC", run(250));
     Check(wrong, @"back-off after 250 of 1,000", @"0/0", listener.backOff);
-    Check(wrong, @"750 of 1,000", @"CFCFFCFFFFCFFFFFFFFC", run(750));
-    Check(wrong, @"back-off after 750 of 1,000", @"16/16", listener.backOff);
-    Check(wrong, @"1,000 of 1,000", @"FFFFFFFFFFFFFFFFCFFF", run(1000));
-    Check(wrong, @"back-off after 1,000 of 1,000", @"13/16", listener.backOff);
+    Check(wrong, @"750 of 1,000", @"CFCFFCFFFFCFFFFCFFFF", run(750));
+    Check(wrong, @"back-off after 750 of 1,000", @"0/4", listener.backOff);
+    Check(wrong, @"1,000 of 1,000", @"CFFFFCFFFFCFFFFCFFFF", run(1000));
+    Check(wrong, @"back-off after 1,000 of 1,000", @"0/4", listener.backOff);
     Record(@"a quarter, then three quarters, then all of a thousand", wrong);
 }
 
@@ -3042,8 +3043,23 @@ static void AChangeListIsLargeWhenItsEntriesAndCarriedDocumentsOutnumberTheResul
     Record(@"a change list is large when its entries and carried documents outnumber the result", wrong);
 }
 
-// After one more large list: 1, 2, 4, 8, 16, and 16 from then on.
-static void TheBackOffDoublesFromOneAndStopsAtSixteen(void) {
+// The longest change list sent for a snapshot the app isn't shown: a quarter of the result, and never less than 32.
+static void TheLongestListSentForASnapshotNotShownIsAQuarterOfTheResultAndAtLeast32(void) {
+    NSMutableArray<NSString *> *wrong = [NSMutableArray array];
+    const struct { NSUInteger size, longest; } rows[] = {
+        {0, 32}, {1, 32}, {32, 32}, {100, 32}, {128, 32}, {131, 32}, // a quarter is 32 or less
+        {132, 33}, {135, 33}, {136, 34}, // and here more: rounded down
+        {200, 50}, {1000, 250}, {4096, 1024}, {100000, 25000},
+    };
+    for (size_t index = 0; index < sizeof rows / sizeof rows[0]; index++)
+        CheckInt(wrong, [NSString stringWithFormat:@"over a result of %lu", (unsigned long)rows[index].size],
+                 (long long)rows[index].longest,
+                 (long long)adame_peerless_testing_max_not_raised_changes(rows[index].size));
+    Record(@"the longest list sent for a snapshot not shown is a quarter of the result, and at least 32", wrong);
+}
+
+// After one more large list: 1, 2, 4, and 4 from then on.
+static void TheBackOffDoublesFromOneAndStopsAtFour(void) {
     NSMutableArray<NSString *> *wrong = [NSMutableArray array];
     NSMutableArray<NSString *> *steps = [NSMutableArray array];
     int backoff = 0;
@@ -3051,14 +3067,15 @@ static void TheBackOffDoublesFromOneAndStopsAtSixteen(void) {
         backoff = adame_peerless_testing_next_backoff(backoff);
         [steps addObject:[NSString stringWithFormat:@"%d", backoff]];
     }
-    Check(wrong, @"steps", @"1 2 4 8 16 16 16 16", [steps componentsJoinedByString:@" "]);
+    Check(wrong, @"steps", @"1 2 4 4 4 4 4 4", [steps componentsJoinedByString:@" "]);
     // Whatever it is given, it never answers more than the cap, and never less than one.
     for (int given = 0; given <= 32; given++) {
         int next = adame_peerless_testing_next_backoff(given);
-        CheckTrue(wrong, [NSString stringWithFormat:@"after %d: %d", given, next], next >= 1 && next <= 16);
+        CheckTrue(wrong, [NSString stringWithFormat:@"after %d: %d", given, next], next >= 1 && next <= 4);
     }
-    CheckInt(wrong, @"after 9", 16, adame_peerless_testing_next_backoff(9));
-    Record(@"the back-off doubles from one and stops at sixteen", wrong);
+    CheckInt(wrong, @"after 3", 4, adame_peerless_testing_next_backoff(3));
+    CheckInt(wrong, @"after 9", 4, adame_peerless_testing_next_backoff(9));
+    Record(@"the back-off doubles from one and stops at four", wrong);
 }
 
 // For the tests of the writer's buffer: a result of three documents, whose first holds `data`. Sent by hand, since
@@ -3102,6 +3119,13 @@ static void SendSmallChanges(PLSTestListener *listener) {
 
 static const size_t PLSSmallestBuffer = 64 * 1024;
 
+// A changes-only frame whose one document, changed in place, holds `megabytes` MB.
+static void SendLargeChanges(PLSTestListener *listener, NSUInteger megabytes) {
+    PeerlessFakeQuerySnapshot *snapshot = Three(@{@"b": [NSMutableData dataWithLength:megabytes * 1024 * 1024]}, NO);
+    snapshot.changes = @[[PeerlessFakeChange changeFromIndex:0 toIndex:0 document:snapshot.held[0]]];
+    [listener sendUnchecked:snapshot];
+}
+
 // A changes-only frame is usually much smaller than its result's full frame, so a run of small ones doesn't show that
 // full frames have become small: the buffer stays sized for the full frame the listener may next need.
 static void SmallChangesFramesDoNotShrinkTheBuffers(void) {
@@ -3138,31 +3162,68 @@ static void SmallFullFramesStillShrinkTheBuffersInChangesMode(void) {
     Record(@"small full frames still shrink the buffer in changes mode", wrong);
 }
 
-// Changes-only frames are left out of the count altogether: they neither add to a run of small full frames nor end it.
-static void ChangesFramesBetweenSmallFullFramesNeitherCountNorRestartTheCount(void) {
+// A small full frame says that the result is small now. The changes-only frames after it go on with the run it started,
+// in any mixture with more small full frames: eight small frames in a row, the first of them a full one.
+static void ChangesFramesContinueARunThatASmallFullFrameStarted(void) {
     NSMutableArray<NSString *> *wrong = [NSMutableArray array];
     PLSTestListener *listener = Listen(ADAME_PEERLESS_FRAMES_CHANGES, wrong);
     SendLargeFull(listener);
     size_t large = listener.state.writerCapacity;
+    for (int frame = 0; frame < 20; frame++)
+        SendSmallChanges(listener); // before a small full frame they count for nothing
     for (int frame = 0; frame < 4; frame++)
         SendSmallFull(listener);
-    for (int frame = 0; frame < 20; frame++)
-        SendSmallChanges(listener);
     for (int frame = 0; frame < 3; frame++)
-        SendSmallFull(listener);
-    CheckInt(wrong, @"the buffer after seven small full frames with 20 changes-only frames among them", (long long)large,
+        SendSmallChanges(listener);
+    CheckInt(wrong, @"the buffer after four small full frames and three changes-only frames", (long long)large,
              (long long)listener.state.writerCapacity);
     SendSmallChanges(listener);
-    CheckInt(wrong, @"the buffer after one more changes-only frame", (long long)large, (long long)listener.state.writerCapacity);
-    SendSmallFull(listener); // the eighth small full frame
-    CheckInt(wrong, @"the buffer after the eighth small full frame", (long long)PLSSmallestBuffer,
+    CheckInt(wrong, @"the buffer after the eighth small frame", (long long)PLSSmallestBuffer,
              (long long)listener.state.writerCapacity);
-    Check(wrong, @"kinds", [NSString stringWithFormat:@"FFFFF%@FFFCF", Repeated(@"C", 20)], listener.kinds);
-    Record(@"changes-only frames between small full frames neither count nor restart the count", wrong);
+    Check(wrong, @"kinds", [NSString stringWithFormat:@"F%@FFFFCCCC", Repeated(@"C", 20)], listener.kinds);
+    Record(@"changes-only frames continue a run that a small full frame started", wrong);
 }
 
-// A callback that sends nothing wrote nothing, so there is no frame to measure the buffer by: like a changes-only
-// frame it neither adds to a run of small full frames nor ends it, and it leaves the buffer as it is.
+// A large result, then one of a few documents that is updated one document at a time from then on. The one full frame
+// is all a listener of changes-only frames sends for the small result, and the buffer is given back all the same.
+static void AResultThatShrankAndIsThenUpdatedDocumentByDocumentGivesItsBufferBack(void) {
+    NSMutableArray<NSString *> *wrong = [NSMutableArray array];
+    PLSTestListener *listener = Listen(ADAME_PEERLESS_FRAMES_CHANGES, wrong);
+    SendLargeFull(listener);
+    size_t large = listener.state.writerCapacity;
+    CheckTrue(wrong, @"the buffer grew for the large result", large >= 3 * 1024 * 1024);
+    SendSmallFull(listener);
+    for (int update = 1; update <= 8; update++) {
+        SendSmallChanges(listener);
+        CheckInt(wrong, [NSString stringWithFormat:@"the buffer after %d updates", update],
+                 (long long)(update < 7 ? large : PLSSmallestBuffer), (long long)listener.state.writerCapacity);
+    }
+    Check(wrong, @"kinds", @"FFCCCCCCCC", listener.kinds);
+
+    // A changes-only frame that needs a quarter of the buffer or more shows that the buffer is in use, as a full frame
+    // of that size does: it ends the run, and no changes-only frame starts another.
+    PLSTestListener *used = Listen(ADAME_PEERLESS_FRAMES_CHANGES, wrong);
+    SendLargeFull(used);
+    SendSmallFull(used);
+    for (int update = 0; update < 5; update++)
+        SendSmallChanges(used);
+    SendLargeChanges(used, 2);
+    for (int update = 0; update < 20; update++)
+        SendSmallChanges(used);
+    CheckInt(wrong, @"the buffer after a large changes-only frame and 20 small ones", (long long)large,
+             (long long)used.state.writerCapacity);
+    SendSmallFull(used);
+    for (int update = 0; update < 7; update++)
+        SendSmallChanges(used);
+    CheckInt(wrong, @"the buffer after a small full frame and seven updates", (long long)PLSSmallestBuffer,
+             (long long)used.state.writerCapacity);
+    Check(wrong, @"kinds with a large changes-only frame", [NSString stringWithFormat:@"FF%@F%@", Repeated(@"C", 26),
+                                                            Repeated(@"C", 7)], used.kinds);
+    Record(@"a result that shrank and is then updated document by document gives its buffer back", wrong);
+}
+
+// A callback that sends nothing wrote nothing, so there is no frame to measure the buffer by: it neither adds to a run
+// of small full frames nor ends it, and it leaves the buffer as it is.
 static void ACallbackThatSendsNothingNeitherCountsNorRestartsTheCount(void) {
     NSMutableArray<NSString *> *wrong = [NSMutableArray array];
     PLSTestListener *listener = Listen(ADAME_PEERLESS_FRAMES_CHANGES, wrong);
@@ -3530,9 +3591,10 @@ static void EachCarriedDocumentHasItsOwnPendingWrites(void) {
     Record(@"each carried document has its own pending writes", wrong);
 }
 
-// A frame the app isn't shown is pure overhead to it, worth sending only because it keeps the base. The acknowledgement
-// of a few writes is sent. That of a batch of more than 32 is not: no document of its list is read, the base is given
-// up, and the next snapshot the app is shown is a full frame.
+// A frame the app isn't shown is pure overhead to it, worth sending only because it keeps the base: for a list of up to
+// a quarter of the result, and always for one of up to 32, which is the longest over the 100 documents here. A longer
+// one is not sent: no document of the list is read, the base is given up, and the next snapshot the app is shown is a
+// full frame.
 static void AnAcknowledgementIsSentOnlyWhenItIsShort(void) {
     NSMutableArray<NSString *> *wrong = [NSMutableArray array];
     NSArray<PLSDoc *> * (^written)(NSUInteger, BOOL) = ^(NSUInteger count, BOOL pending) {
@@ -3570,6 +3632,253 @@ static void AnAcknowledgementIsSentOnlyWhenItIsShort(void) {
     Check(wrong, @"kinds", @"FNN---FC", listener.kinds);
     Check(wrong, @"asked", @"0bbbww01", listener.asked);
     Record(@"an acknowledgement is sent only when it is short", wrong);
+}
+
+// The same batch of a result written and acknowledged, again and again, by an app that didn't ask for metadata changes.
+// What each callback asks Firestore for is as much a part of this as what it sends: a list of most of a result costs
+// about what its full frame does.
+//
+// Up to a quarter of the result (or 32), a write and its acknowledgement are two changes-only frames, for which each
+// snapshot is asked for both lists. Beyond that, the first write is a changes-only frame too. Its acknowledgement is
+// asked only whether the app is shown it, not for the list that would be too long to send, and nothing is sent. From
+// then on each write is a full frame, asked only whether the app is shown it: there is no base to build on.
+static void EachRoundOfAWriteAndItsAcknowledgementAsksForNoListItWillNotSend(void) {
+    NSMutableArray<NSString *> *wrong = [NSMutableArray array];
+    const struct { NSUInteger size, written; BOOL kept; const char *what; } rows[] = {
+        {100, 1, YES, "one of 100"},
+        {100, 32, YES, "32 of 100"},
+        {100, 33, NO, "33 of 100"},
+        {100, 100, NO, "all of 100"},
+        {200, 1, YES, "one of 200"},
+        {200, 32, YES, "32 of 200"},
+        {200, 33, YES, "33 of 200"},
+        {200, 50, YES, "a quarter of 200"},
+        {200, 51, NO, "just over a quarter of 200"},
+        {200, 100, NO, "half of 200"},
+        {200, 200, NO, "all of 200"},
+        {1000, 250, YES, "a quarter of 1,000"},
+        {1000, 251, NO, "just over a quarter of 1,000"},
+    };
+    const int modes[] = {ADAME_PEERLESS_FRAMES_CHANGES, ADAME_PEERLESS_FRAMES_CHANGES_ALWAYS};
+    const int rounds = 4;
+    for (size_t index = 0; index < sizeof rows / sizeof rows[0] * 2; index++) {
+        const NSUInteger size = rows[index / 2].size, written = rows[index / 2].written;
+        const BOOL kept = rows[index / 2].kept;
+        const char *batch = rows[index / 2].what;
+        const int mode = modes[index % 2];
+        NSString *(^row)(NSString *) = ^(NSString *what) {
+            return [NSString stringWithFormat:@"%s, frames %d: %@", batch, mode, what];
+        };
+        // Changing all of a result is a large list, after which the next snapshot that could be built on a base is to
+        // be sent in full. The first acknowledgement is that one. It sends nothing and loses the base, so the second
+        // write is the full frame that uses the back-off up, and no list is long enough to start another: from there
+        // on none is asked for but the one that says whether the app is shown the snapshot.
+        const BOOL large = 2 * written > size && mode == ADAME_PEERLESS_FRAMES_CHANGES;
+        PLSTestListener *listener = Listen(mode, wrong);
+        [listener server:Docs(size, 0)];
+        for (int round = 1; round <= rounds; round++) {
+            NSArray<PLSDoc *> *writes = Docs(written, round);
+            for (PLSDoc *document in writes)
+                document.pending = YES;
+            [listener local:writes];
+            NSString *write = [NSString stringWithFormat:@"write %d: ", round];
+            CheckInt(wrong, row([write stringByAppendingString:@"the entries remembered"]), (long long)written,
+                     (long long)listener.state.prevPendingEntries);
+            Check(wrong, row([write stringByAppendingString:@"back-off"]), !large ? @"0/0" : round == 1 ? @"1/1" : @"0/1",
+                  listener.backOff);
+            CheckTrue(wrong, row([write stringByAppendingString:@"it is a base"]), listener.state.baseValid);
+            [listener server:Docs(written, round)];
+            NSString *acknowledgement = [NSString stringWithFormat:@"acknowledgement %d: ", round];
+            CheckInt(wrong, row([acknowledgement stringByAppendingString:@"the entries remembered"]), 0,
+                     (long long)listener.state.prevPendingEntries);
+            Check(wrong, row([acknowledgement stringByAppendingString:@"back-off"]),
+                  !large ? @"0/0" : round == 1 ? @"1/1" : @"0/1", listener.backOff);
+            CheckInt(wrong, row([acknowledgement stringByAppendingString:@"whether it leaves a base"]), kept,
+                     listener.state.baseValid);
+            CheckInt(wrong, row([acknowledgement stringByAppendingString:@"documents read from its list"]),
+                     kept ? (long long)written : 0, (long long)DocumentReads(listener.lastSnapshot));
+        }
+        Check(wrong, row(@"kinds"), kept ? @"FCNCNCNCN" : @"FC-F-F-F-", listener.kinds);
+        Check(wrong, row(@"asked"), kept ? @"0bbbbbbbb" : @"0bwwwwwww", listener.asked);
+        // The next two changes of one document. The first has a base if the acknowledgements were sent.
+        [listener server:@[DocN(@"d0", 0, 100)]];
+        [listener server:@[DocN(@"d0", 0, 101)]];
+        Check(wrong, row(@"kinds after two changes of one document"), kept ? @"CC" : @"FC", Last(listener.kinds, 2));
+        Check(wrong, row(@"asked for them"), kept ? @"11" : @"01", Last(listener.asked, 2));
+        Check(wrong, row(@"back-off at the end"), @"0/0", listener.backOff);
+    }
+
+    // An app that asked for metadata changes is shown every acknowledgement, so there is nothing to find out first.
+    for (size_t index = 0; index < 2; index++) {
+        PLSTestListener *listener = ListenWithMetadata(modes[index], wrong);
+        [listener server:Docs(200, 0)];
+        for (int round = 1; round <= rounds; round++) {
+            NSArray<PLSDoc *> *writes = Docs(100, round);
+            for (PLSDoc *document in writes)
+                document.pending = YES;
+            [listener local:writes];
+            [listener server:Docs(100, round)];
+        }
+        NSString *what = [NSString stringWithFormat:@"half of 200 with metadata changes, frames %d", modes[index]];
+        Check(wrong, [what stringByAppendingString:@": kinds"], @"FCCCCCCCC", listener.kinds);
+        Check(wrong, [what stringByAppendingString:@": asked"], @"011111111", listener.asked);
+    }
+    Record(@"each round of a write and its acknowledgement asks for no list it will not send", wrong);
+}
+
+// What is remembered of a long change list holds for the one snapshot that follows it, and decides only which list that
+// snapshot is asked for first. Whatever the answer, the app is shown what Firestore would have shown it (which the
+// test listener checks of every callback).
+static void ALongListOfAPendingSnapshotDecidesOnlyWhatTheNextIsAskedFirst(void) {
+    NSMutableArray<NSString *> *wrong = [NSMutableArray array];
+    // `count` documents of a result, from the `from`th on, with a write of `n` pending.
+    NSArray<PLSDoc *> * (^writes)(NSUInteger, NSUInteger, long long) = ^(NSUInteger from, NSUInteger count, long long n) {
+        NSArray<PLSDoc *> *documents = DocsFrom(from, count, n);
+        for (PLSDoc *document in documents)
+            document.pending = YES;
+        return documents;
+    };
+    const int modes[] = {ADAME_PEERLESS_FRAMES_CHANGES, ADAME_PEERLESS_FRAMES_CHANGES_ALWAYS};
+    for (size_t index = 0; index < 2; index++) {
+        const int mode = modes[index];
+        NSString *(^row)(NSString *) = ^(NSString *what) {
+            return [NSString stringWithFormat:@"frames %d, %@", mode, what];
+        };
+        void (^check)(NSString *, PLSTestListener *, NSString *, NSString *, long long) =
+            ^(NSString *what, PLSTestListener *listener, NSString *kinds, NSString *asked, long long entries) {
+            Check(wrong, row([what stringByAppendingString:@": kinds"]), kinds, listener.kinds);
+            Check(wrong, row([what stringByAppendingString:@": asked"]), asked, listener.asked);
+            CheckInt(wrong, row([what stringByAppendingString:@": the entries remembered"]), entries,
+                     (long long)listener.state.prevPendingEntries);
+        };
+        // Every script starts from a result of 200 and a batch of 90 of them: a list too long for its acknowledgement
+        // to be sent, and not a large one, which would make the listener back off.
+        PLSTestListener *(^afterABatch)(void) = ^{
+            PLSTestListener *listener = Listen(mode, wrong);
+            [listener server:Docs(200, 0)];
+            [listener local:writes(0, 90, 1)];
+            check(@"after a batch of 90", listener, @"FC", @"0b", 90);
+            return listener;
+        };
+
+        // The acknowledgement comes with a change of the server's: shown, so it is asked for the other list as well,
+        // and neither of them twice.
+        PLSTestListener *listener = afterABatch();
+        [listener server:[Docs(90, 1) arrayByAddingObject:DocN(@"d150", 150, 7)]];
+        check(@"an acknowledgement with a change in it", listener, @"FCC", @"0bb", 0);
+        CheckInt(wrong, row(@"an acknowledgement with a change in it: changes"), 91, (long long)listener.lastChangeCount);
+
+        // The list that says whether the app is shown it can't be built: shown.
+        listener = afterABatch();
+        PeerlessFakeQuerySnapshot *acknowledged = [listener.view apply:Docs(90, 1) from:PLSSourceServer];
+        acknowledged.changesWithoutMetadataFailure = Unreadable();
+        [listener send:acknowledged];
+        check(@"an acknowledgement whose list can't be built", listener, @"FCC", @"0bb", 0);
+        // Nor can the other one: shown, and in full.
+        listener = afterABatch();
+        acknowledged = [listener.view apply:Docs(90, 1) from:PLSSourceServer];
+        acknowledged.changesFailure = Unreadable();
+        [listener send:acknowledged];
+        check(@"an acknowledgement with neither list to be had", listener, @"FCF", @"0bb", 0);
+
+        // The acknowledgement comes with a document that is new to the result. Another size says that the app is shown
+        // it, so only the list a frame is built from is asked for.
+        listener = afterABatch();
+        [listener server:[Docs(90, 1) arrayByAddingObject:DocN(@"d200", 200, 7)]];
+        check(@"an acknowledgement with a new document in it", listener, @"FCC", @"0b1", 0);
+
+        // One more write before the acknowledgement: shown, and its own short list is what is remembered then. So the
+        // acknowledgement of all 91 is asked for its list, which turns out too long to send.
+        listener = afterABatch();
+        [listener local:writes(150, 1, 2)];
+        check(@"a second write", listener, @"FCC", @"0bb", 1);
+        Check(wrong, row(@"a second write: what its frame carries"), @"items/d150", listener.lastCarried);
+        [listener server:[Docs(90, 1) arrayByAddingObject:DocN(@"d150", 150, 2)]];
+        check(@"the acknowledgement of both", listener, @"FCC-", @"0bbb", 0);
+        CheckTrue(wrong, row(@"the acknowledgement of both: no base"), !listener.state.baseValid);
+        CheckInt(wrong, row(@"the acknowledgement of both: documents read from its list"), 0,
+                 (long long)DocumentReads(listener.lastSnapshot));
+
+        // Acknowledged in two halves. The first is asked only whether the app is shown it, and finds nothing, so
+        // nothing is remembered of it. The second has no base to be built on.
+        listener = afterABatch();
+        [listener server:Docs(45, 1)];
+        check(@"half of the acknowledgement", listener, @"FC-", @"0bw", 0);
+        CheckTrue(wrong, row(@"half of the acknowledgement: it has writes pending"), listener.state.prevPending);
+        [listener server:DocsFrom(45, 45, 1)];
+        check(@"the other half", listener, @"FC--", @"0bww", 0);
+
+        // A snapshot in between that has nothing pending, the acknowledgement itself: what follows it is asked for as
+        // after any other.
+        listener = afterABatch();
+        [listener server:Docs(90, 1)];
+        check(@"the acknowledgement", listener, @"FC-", @"0bw", 0);
+        [listener server:@[DocN(@"d0", 0, 2)]];
+        [listener local:writes(0, 1, 3)];
+        [listener server:@[DocN(@"d0", 0, 3)]];
+        check(@"a small write after it", listener, @"FC-FCN", @"0bw0bb", 0);
+
+        // Writes that more than double the result: sent in full on the strength of its sizes, with neither list asked
+        // for, so nothing is remembered. The acknowledgement is asked for its list, which is too long to send.
+        listener = Listen(mode, wrong);
+        [listener server:Docs(40, 0)];
+        [listener local:writes(40, 60, 1)];
+        check(@"writes that more than double the result", listener, @"FF", @"00", 0);
+        [listener server:DocsFrom(40, 60, 1)];
+        check(@"their acknowledgement", listener, @"FF-", @"00b", 0);
+
+        // A write with no base to be built on, here because the snapshot before it came off the main thread, is asked
+        // only whether the app is shown it. That list's length does as well.
+        listener = Listen(mode, wrong);
+        [listener server:Docs(200, 0)];
+        listener.offMain = YES;
+        [listener server:@[DocN(@"d199", 199, 1)]];
+        listener.offMain = NO;
+        [listener local:writes(0, 90, 1)];
+        check(@"a write without a base", listener, @"FFF", @"0ww", 90);
+        [listener server:Docs(90, 1)];
+        check(@"its acknowledgement", listener, @"FFF-", @"0www", 0);
+
+        // Off the main thread nothing is built on the snapshot before, so nothing that is remembered of it is used: the
+        // acknowledgement there is asked only whether the app is shown it, as every snapshot there is.
+        listener = afterABatch();
+        listener.offMain = YES;
+        [listener server:Docs(90, 1)];
+        listener.offMain = NO;
+        check(@"an acknowledgement off the main thread", listener, @"FC-", @"0bw", 0);
+        // And a write there leaves its acknowledgement no base, on the main thread or off it.
+        listener.offMain = YES;
+        [listener local:writes(0, 90, 2)];
+        listener.offMain = NO;
+        check(@"a write off the main thread", listener, @"FC-F", @"0bww", 90);
+        [listener server:Docs(90, 2)];
+        check(@"its acknowledgement on it", listener, @"FC-F-", @"0bwww", 0);
+        [listener server:@[DocN(@"d199", 199, 3)]];
+        [listener server:@[DocN(@"d199", 199, 4)]];
+        check(@"two changes after it", listener, @"FC-F-FC", @"0bwww01", 0);
+    }
+
+    // While backing off nothing is asked about but whether the app is shown the snapshot, and that list's length is
+    // remembered. The last quiet snapshot is a write of 40 of the 100: with none left, its acknowledgement could be
+    // asked for its list again, and isn't. The base it gives up wasn't lost to the back-off, so the full frame after
+    // it uses up no quiet snapshot.
+    PLSTestListener *listener = Listen(ADAME_PEERLESS_FRAMES_CHANGES, wrong);
+    [listener server:Docs(100, 0)];
+    [listener server:Docs(100, 1)];
+    Check(wrong, @"backing off: back-off after a large list", @"1/1", listener.backOff);
+    [listener local:writes(0, 40, 2)];
+    Check(wrong, @"backing off: back-off after the write", @"0/1", listener.backOff);
+    CheckInt(wrong, @"backing off: the entries remembered", 40, (long long)listener.state.prevPendingEntries);
+    [listener server:Docs(40, 2)];
+    Check(wrong, @"backing off: back-off after its acknowledgement", @"0/1", listener.backOff);
+    [listener server:@[DocN(@"d99", 99, 3)]];
+    Check(wrong, @"backing off: back-off after the frame without a base", @"0/1", listener.backOff);
+    Check(wrong, @"backing off: kinds", @"FCF-F", listener.kinds);
+    Check(wrong, @"backing off: asked", @"01ww0", listener.asked);
+    // Then a large list, which doubles the back-off as if none of this had been.
+    [listener server:Docs(100, 4)];
+    Check(wrong, @"backing off: back-off after the next large list", @"2/2", listener.backOff);
+    Record(@"a long list of a pending snapshot decides only what the next is asked first", wrong);
 }
 
 // A list that contradicts its snapshot, for a snapshot of which it is still open whether the app is shown it: one
@@ -3792,10 +4101,12 @@ void RunChangesTests(NSString *fixtures) {
     TheStateIsThatOfTheFrameLastDelivered();
     AFullFramesEncoderKeepsNoBaseAndNoCount();
     AChangeListIsLargeWhenItsEntriesAndCarriedDocumentsOutnumberTheResult();
-    TheBackOffDoublesFromOneAndStopsAtSixteen();
+    TheLongestListSentForASnapshotNotShownIsAQuarterOfTheResultAndAtLeast32();
+    TheBackOffDoublesFromOneAndStopsAtFour();
     SmallChangesFramesDoNotShrinkTheBuffers();
     SmallFullFramesStillShrinkTheBuffersInChangesMode();
-    ChangesFramesBetweenSmallFullFramesNeitherCountNorRestartTheCount();
+    ChangesFramesContinueARunThatASmallFullFrameStarted();
+    AResultThatShrankAndIsThenUpdatedDocumentByDocumentGivesItsBufferBack();
     ACallbackThatSendsNothingNeitherCountsNorRestartsTheCount();
     AnUnknownFramesValueIsRefusedBeforeAnythingIsRegistered();
 
@@ -3810,6 +4121,8 @@ void RunChangesTests(NSString *fixtures) {
     AValueFirestoreCallsEqualStillReachesDotNet();
     EachCarriedDocumentHasItsOwnPendingWrites();
     AnAcknowledgementIsSentOnlyWhenItIsShort();
+    EachRoundOfAWriteAndItsAcknowledgementAsksForNoListItWillNotSend();
+    ALongListOfAPendingSnapshotDecidesOnlyWhatTheNextIsAskedFirst();
     AListThatContradictsASnapshotTheAppMayNotBeShownIsNeverSentAsChanges();
     AListFirestoreCannotBuildShowsTheSnapshot();
     ACallbackOffTheMainThreadThatIsNotShownSendsNothingAndLeavesNoBase();

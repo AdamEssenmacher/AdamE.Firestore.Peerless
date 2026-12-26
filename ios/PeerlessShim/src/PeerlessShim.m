@@ -113,6 +113,11 @@ const char *adame_peerless_runtime_firestore_version(void) {
     BOOL _prevPending;
     BOOL _prevFromCache;
     BOOL _prevOrdered;
+    // Also about that snapshot, when it had pending writes: how many entries the change list built for it had. That is
+    // the list with metadata changes, or the one without them when that is all it was asked for, and 0 when it was
+    // asked for neither. A long list means a large batch of writes, whose acknowledgement will have about as long a
+    // one (see AdamEPeerlessEncodeQuery, which then asks first whether the app is shown the acknowledgement at all).
+    NSUInteger _prevPendingEntries;
     // ADAME_PEERLESS_FRAMES_CHANGES only. Firestore's change list costs about as much per change (measured on
     // Android) as encoding and decoding the document, so when most of a result keeps changing, asking for it is the
     // cost to avoid, and that has to be decided before its size is known. `_quiet` is how many snapshots that could
@@ -123,11 +128,11 @@ const char *adame_peerless_runtime_firestore_version(void) {
     int _quiet;
     int _backoff;
     // A callback that sent nothing while backing off gave the base up, and no frame has been delivered since. Asked
-    // for, its list would have been sent, or have shown that there was nothing to send, so it is the back-off that
-    // lost the base, and the snapshot then sent in full for want of one is one of its quiet snapshots. While backing
-    // off, the acknowledgement of a write is such a callback: if the full frame after it used up nothing, an app that
-    // only writes would never get out of a back-off, and every write of its own would cost the whole result. (As the
-    // Android shim's baseLostToBackOff.)
+    // for, its list would have been sent unless it was long, or have shown that there was nothing to send, so it is
+    // put down to the back-off that the base was lost: the snapshot then sent in full for want of one is one of its
+    // quiet snapshots. While backing off, the acknowledgement of a write is such a callback: if the full frame after
+    // it used up nothing, an app that only writes would never get out of a back-off, and every write of its own would
+    // cost the whole result. (As the Android shim's baseLostToBackOff.)
     BOOL _baseLostToBackOff;
     // This callback's: whether the last frame delivered can be built on (taken at the start of every callback, which
     // clears `_baseValid`), and what the frame now in the writer makes of the fields above once it is delivered. A
@@ -335,9 +340,12 @@ static void AdamEPeerlessHandle(AdamEPeerlessListener *listener, id snapshot, NS
             }
             listener->_onFrame(listener->_context, listener->_writer.bytes, listener->_writer.length, timingArg);
             // Only now: .NET reads the bytes during the call, and a shrink frees them. A changes-only frame is usually
-            // far smaller than its result's full frame, so its size says nothing about whether the buffer a full frame
-            // needs has gone idle: it neither counts toward a shrink nor restarts the count.
-            if (!changes)
+            // far smaller than its result's full frame, so on its own it says nothing about whether the buffer a full
+            // frame needs has gone idle, and it never starts a run of small frames. A small full frame does say so: the
+            // result itself is small now. A run that one started goes on over the changes-only frames after it, so a
+            // result that shrank gives its buffer back although full frames have become rare. (A changes-only frame
+            // that itself needs a quarter of the buffer ends the run, as any frame does: the buffer is in use.)
+            if (!changes || listener->_writer.smallFrames > 0)
                 [listener->_writer shrinkIfIdle];
         }
     }
@@ -360,12 +368,19 @@ static void AdamEPeerlessHandle(AdamEPeerlessListener *listener, id snapshot, NS
 }
 
 // The most snapshots in a row sent in full without asking Firestore what changed.
-static const int AdamEPeerlessMaxBackoff = 16;
+static const int AdamEPeerlessMaxBackoff = 4;
 
-// The longest change list sent for a snapshot the app isn't shown. Such a frame is pure overhead to the app, worth
-// its cost only because it keeps the base: the acknowledgement of a write of a few documents is sent, and that of a
-// large batch is not, which costs one full frame at the next snapshot the app is shown.
-static const NSUInteger AdamEPeerlessMaxNotRaisedChanges = 32;
+// The longest change list sent for a snapshot the app isn't shown, over a result of `size` documents: a quarter of
+// it, and never less than 32. Such a frame is pure overhead to the app, worth its cost only because it keeps the base.
+// Keeping it over a write and its acknowledgement takes three change lists of the documents written and two frames
+// that carry them. Giving it up at the acknowledgement takes one such list, to learn that the app is shown the next
+// write, and a full frame. An entry of a list costs about what encoding and decoding a document does, so past about a
+// quarter of the result keeping the base no longer pays.
+static const NSUInteger AdamEPeerlessAlwaysSentNotRaised = 32;
+
+static NSUInteger AdamEPeerlessMaxNotRaisedChanges(NSUInteger size) {
+    return MAX(AdamEPeerlessAlwaysSentNotRaised, size / 4);
+}
 
 // A result of this many documents or fewer is a small one: when it more than doubles, the back-off it earned is
 // forgotten. Over a few documents almost every change is large, and that says nothing about the result it grew into.
@@ -395,7 +410,7 @@ static BOOL AdamEPeerlessSizesSayFull(uint32_t baseCount, NSInteger size) {
         || (now > base ? now - base : base - now) > AdamEPeerlessMaxStructuralChanges;
 }
 
-// How many snapshots to send in full without asking after one more large list: 1, 2, 4, 8, 16, 16, ...
+// How many snapshots to send in full without asking after one more large list: 1, 2, 4, 4, ...
 static int AdamEPeerlessNextBackoff(int backoff) {
     return backoff == 0 ? 1 : MIN(2 * backoff, AdamEPeerlessMaxBackoff);
 }
@@ -404,13 +419,16 @@ static int AdamEPeerlessNextBackoff(int backoff) {
 // registered with them: after its first snapshot such a listener is raised exactly when the change list without
 // metadata changes has something in it. Firestore leaves a change of pending state alone out of that list before it
 // builds anything, so over a snapshot that holds only those this costs next to nothing; otherwise it costs the list.
+// `*entries` is how many entries the list has.
 //
-// A list that can't be built answers yes: the app is then shown a snapshot it may not have been due, which is a
-// correct one, and not shown is the answer that could lose it something.
-static BOOL AdamEPeerlessHasChangesWithoutMetadata(FIRQuerySnapshot *snapshot) {
+// A list that can't be built answers yes, with no entries: the app is then shown a snapshot it may not have been due,
+// which is a correct one, and not shown is the answer that could lose it something.
+static BOOL AdamEPeerlessHasChangesWithoutMetadata(FIRQuerySnapshot *snapshot, NSUInteger *entries) {
     @try {
-        return [snapshot documentChangesWithIncludeMetadataChanges:NO].count > 0;
+        *entries = [snapshot documentChangesWithIncludeMetadataChanges:NO].count;
+        return *entries > 0;
     } @catch (NSException *exception) {
+        *entries = 0;
         return YES;
     }
 }
@@ -418,11 +436,11 @@ static BOOL AdamEPeerlessHasChangesWithoutMetadata(FIRQuerySnapshot *snapshot) {
 // Under the lock, from the query listener's callback. Leaves the snapshot's frame in the writer: its changes since
 // the last frame delivered when that is safe, the whole result otherwise, and the whole result without looking for a
 // while after most of one changed. Or leaves nothing, and says so in `_encodedNothing`, for a snapshot the app isn't
-// shown and .NET doesn't need. It decides what the Android shim's Encoder.encodeQuery decides, with three rules of its
-// own (the main thread, an index a frame can't hold, and a change whose type isn't the one its indexes mean) and one
-// difference in order: the documents a frame carries are read last, and only for a frame that is otherwise sure to be
-// sent, because here reading one allocates. So a carried document that contradicts its snapshot is found after it is
-// decided whether the app is shown the snapshot, where Android finds it before.
+// shown and .NET doesn't need. It decides what the Android shim's Encoder.encodeQuery decides, with four rules of its
+// own (the main thread, an index a frame can't hold, a change whose type isn't the one its indexes mean, and a carried
+// document that doesn't exist) and one difference in order: the documents a frame carries are read last, and only for
+// a frame that is otherwise sure to be sent, because here reading one allocates. So a carried document that contradicts
+// its snapshot is found after it is decided whether the app is shown the snapshot, where Android finds it before.
 //
 // In changes mode the listener is registered with metadata changes, whatever the app asked for, so Firestore raises
 // every snapshot of the query's view to it (read at SDK 12.0 to 13.3: core/query_listener.cc), and the change list
@@ -452,15 +470,22 @@ static void AdamEPeerlessEncodeQuery(AdamEPeerlessListener *listener, AdamEPeerl
     BOOL ordered = pthread_main_np() != 0;
     // The same goes for what is remembered of the snapshot before: it is that of the snapshot Firestore raised just
     // before this one only when both were seen on the main thread.
+    //
+    // `first` is the first callback to run. On a queue that delivers in order (the main queue, or any serial one) that
+    // is Firestore's initial event. On a concurrent queue a later snapshot can overtake it and be taken for the first,
+    // and then which snapshots the app is shown isn't exactly what Firestore would have raised to it, though each one
+    // it is shown is a complete and correct result.
     BOOL first = !listener->_seenFirst;
     BOOL follows = !first && ordered && listener->_prevOrdered;
     BOOL prevPending = listener->_prevPending;
     BOOL prevFromCache = listener->_prevFromCache;
+    NSUInteger prevPendingEntries = listener->_prevPendingEntries;
     // Kept for every snapshot seen, sent or not.
     listener->_seenFirst = YES;
     listener->_prevPending = pending;
     listener->_prevFromCache = fromCache;
     listener->_prevOrdered = ordered;
+    listener->_prevPendingEntries = 0; // until a list has been built for this one
 
     listener->_encodedOrdered = ordered;
     listener->_encodedQuiet = listener->_quiet;
@@ -490,8 +515,24 @@ static void AdamEPeerlessEncodeQuery(AdamEPeerlessListener *listener, AdamEPeerl
             listener->_encodedBackoff = 0;
         }
         BOOL backingOff = possible && listener->_quiet > 0;
+        BOOL ask = possible && !backingOff;
+        NSUInteger entriesWithout = 0; // of the list without metadata changes, once it has been asked for
+        // The snapshot after a large batch of writes is most likely its acknowledgement, which the app isn't shown and
+        // whose list is about as long as the write's: too long to be sent, so building it would only pay for what is
+        // then thrown away. Whether the app is shown the snapshot is asked first instead, which over an
+        // acknowledgement costs next to nothing. Not shown, there is nothing to build a frame for: nothing is sent and
+        // the base is given up, as it is for any list too long to send. (Had this one been short after all, that costs
+        // the base and nothing more.) Shown, the snapshot is asked about like any other. This is no back-off: it holds
+        // in both changes modes, and leaves the back-off as it was. A result of another size than the base's has
+        // gained or lost a document, which the app is always shown, so there is nothing to find out first.
+        if (ask && !decided && follows && prevPending && (uint64_t)size == (uint64_t)baseCount
+            && prevPendingEntries > AdamEPeerlessMaxNotRaisedChanges((NSUInteger)size)) {
+            raise = AdamEPeerlessHasChangesWithoutMetadata(snapshot, &entriesWithout);
+            decided = YES;
+            ask = raise;
+        }
         NSArray<FIRDocumentChange *> *changes = nil;
-        if (possible && !backingOff) {
+        if (ask) {
             // With metadata changes: the list a frame is built from has to name every document that was replaced.
             @try {
                 changes = [snapshot documentChangesWithIncludeMetadataChanges:YES];
@@ -575,7 +616,7 @@ static void AdamEPeerlessEncodeQuery(AdamEPeerlessListener *listener, AdamEPeerl
                 // shown, or its acknowledgement, which it isn't unless the data changed too. Only Firestore's
                 // comparison can tell those apart. (Asked second: the snapshot keeps one list, and this one takes
                 // the place of the list in hand, which is ours by now.)
-                raise = AdamEPeerlessHasChangesWithoutMetadata(snapshot);
+                raise = AdamEPeerlessHasChangesWithoutMetadata(snapshot, &entriesWithout);
             }
         }
         if (!decided) {
@@ -586,16 +627,21 @@ static void AdamEPeerlessEncodeQuery(AdamEPeerlessListener *listener, AdamEPeerl
             // the list of a result sent in full precisely because it changed so much. For the rest Firestore's own
             // rule is asked, which costs nothing for the changes its list leaves out, and which neither ends a
             // back-off nor extends it.
-            raise = (based && (uint64_t)size != (uint64_t)baseCount) || AdamEPeerlessHasChangesWithoutMetadata(snapshot);
+            raise = (based && (uint64_t)size != (uint64_t)baseCount)
+                || AdamEPeerlessHasChangesWithoutMetadata(snapshot, &entriesWithout);
             // Not shown, with nothing pending before or after: again only isFromCache changed, and the base stands.
             // (`settled` is never true off the main thread, where a snapshot that isn't shown leaves no base.)
             if (!raise && settled && changes == nil)
                 listener->_encodedKeepsBase = YES;
         }
 
+        // No list is asked for after this. See _prevPendingEntries.
+        if (pending)
+            listener->_prevPendingEntries = changes != nil ? count : entriesWithout;
+
         // A list read for a snapshot the app is shown is paid for by now, whatever becomes of it. One read for a
         // snapshot it isn't shown is the acknowledgement of a write and says little about what the query's changes
-        // cost, so like a callback that sends nothing it leaves the back-off alone.
+        // cost, so like a callback that sends nothing it leaves the back-off alone, sent or dropped.
         if (changes != nil && raise && listener->_frames == ADAME_PEERLESS_FRAMES_CHANGES) {
             listener->_encodedBackoff = AdamEPeerlessChangesLarge(count, count - removed, structural, (NSUInteger)size)
                 ? AdamEPeerlessNextBackoff(listener->_backoff) : 0;
@@ -603,10 +649,10 @@ static void AdamEPeerlessEncodeQuery(AdamEPeerlessListener *listener, AdamEPeerl
         }
 
         // A decoder accepts any number of documents replaced where they are, each of which costs it one array slot,
-        // but only so many changes that shift its list. And for a snapshot the app isn't shown only a short list is
-        // worth sending: the acknowledgement of a large batch of writes costs no more here than its entries.
+        // but only so many changes that shift its list. And for a snapshot the app isn't shown only a list that isn't
+        // long for its result is worth sending: see AdamEPeerlessMaxNotRaisedChanges.
         BOOL sendable = consistent && structural <= AdamEPeerlessMaxStructuralChanges
-            && (raise || (count > 0 && count <= AdamEPeerlessMaxNotRaisedChanges));
+            && (raise || (count > 0 && count <= AdamEPeerlessMaxNotRaisedChanges((NSUInteger)size)));
         if (sendable) {
             // The documents the frame carries, each read once.
             for (FIRDocumentChange *change in changes) {
@@ -640,10 +686,13 @@ static void AdamEPeerlessEncodeQuery(AdamEPeerlessListener *listener, AdamEPeerl
         }
         if (!raise) {
             // Not shown, and not sent as its changes either. Unless it was found above that no document was replaced,
-            // .NET's result is now behind the snapshot's, so the base is gone and the next snapshot the app is shown
-            // is a full frame, which is what it would have cost before there were changes-only frames. When the list
-            // wasn't asked for because the listener is backing off, that full frame is to count as a quiet one: see
-            // _baseLostToBackOff. (Set here and not when a frame is delivered, since none is.)
+            // .NET's result is now behind the snapshot's (or may be, where no list with metadata changes was asked
+            // for), so the base is gone and the next snapshot the app is shown is a full frame. If writes are or were
+            // pending then, that also costs the list without metadata changes: with no base, only it says that the app
+            // is shown the snapshot. So an app that keeps writing more of a result at once than is sent here, and
+            // didn't ask for metadata changes, pays for each write a list more than a listener of full frames does.
+            // When the list wasn't asked for because the listener is backing off, the full frame is to count as a
+            // quiet one: see _baseLostToBackOff. (Set here and not when a frame is delivered, since none is.)
             listener->_encodedNothing = YES;
             if (backingOff && !listener->_encodedKeepsBase)
                 listener->_baseLostToBackOff = YES;
@@ -826,6 +875,7 @@ AdamEPeerlessTestingState adame_peerless_testing_state(void *pointer) {
         .seenFirst = listener->_seenFirst,
         .prevPending = listener->_prevPending,
         .prevFromCache = listener->_prevFromCache,
+        .prevPendingEntries = listener->_prevPendingEntries,
         .sent = listener->_sent,
         .quiet = listener->_quiet,
         .backoff = listener->_backoff,
@@ -843,6 +893,10 @@ BOOL adame_peerless_testing_sizes_say_full(uint32_t baseCount, NSInteger size) {
 BOOL adame_peerless_testing_changes_large(NSUInteger changes, NSUInteger carried, NSUInteger structural,
                                           NSUInteger size) {
     return AdamEPeerlessChangesLarge(changes, carried, structural, size);
+}
+
+NSUInteger adame_peerless_testing_max_not_raised_changes(NSUInteger size) {
+    return AdamEPeerlessMaxNotRaisedChanges(size);
 }
 
 int adame_peerless_testing_next_backoff(int backoff) {

@@ -32,9 +32,14 @@ internal sealed record MixedStep(MixedKind Kind, IReadOnlyList<(string Id, int? 
 /// <summary>
 /// A seeded plan of writes to one collection whose documents each hold an integer <c>rank</c>, some made on the
 /// device and some from outside it, with the network going off and on: the same steps for a seed on every platform
-/// and in every run. It only plans. The platform's test carries each step out against Firestore and compares what
-/// its listeners are shown. Ranks are never shared by two documents, so a query ordered by rank has one order.
+/// and in every run. It only plans. The Android and iOS hosts each have a case, <c>changes-mixed-writes</c>, that
+/// carries each step out against Firestore and compares what its listeners are shown, with the same seed and sizes
+/// unless told otherwise. Ranks are never shared by two documents, so a query ordered by rank has one order.
 /// </summary>
+/// <remarks>
+/// The iOS host's other random case, <c>changes-random</c>, has a generator of its own, so there a seed means
+/// different steps.
+/// </remarks>
 internal sealed class MixedWrites
 {
     private const int FewestDocuments = 6;

@@ -14,8 +14,8 @@ internal enum QueryFrames
     /// <summary>
     /// Every snapshot is encoded in full (wire format 1.0), by a listener registered with exactly the metadata option
     /// the app asked for, and nothing is kept between snapshots. What a public query listener gets when the app has
-    /// set the <c>AdamE.Firestore.Peerless.FullQueryFrames</c> switch, or when its Firestore instance's callback
-    /// queue isn't the main queue.
+    /// set the <c>AdamE.Firestore.Peerless.FullQueryFrames</c> switch, or when its Firestore instance's settings
+    /// report a callback queue other than the main queue.
     /// </summary>
     Full = Native.FramesFull,
 
@@ -38,7 +38,7 @@ internal enum QueryFrames
     /// <para>
     /// After a snapshot whose change list was large (for documents changed in place: more than half of the result
     /// changed), the shim sends the next few that could have been changes-only frames in full without asking
-    /// Firestore what changed: one at first, then twice as many each time it happens again, up to 16. Those are sent
+    /// Firestore what changed: one at first, then twice as many each time it happens again, up to 4. Those are sent
     /// in full whatever they hold, a change of one document too. The first snapshot it does ask about whose list
     /// isn't large ends that.
     /// </para>
@@ -71,26 +71,40 @@ internal enum QueryFrames
 /// never modified. A document that did not change is the same <see cref="FirestoreDocument"/> object as in the
 /// previous snapshot. Don't take a different object as proof of a change, though: when the snapshot's
 /// <c>IsFromCache</c> changes every document is a new object, and the shim sends a snapshot in full, as new objects,
-/// when that is cheaper or safer (after most of the result changed, for example).
+/// when that is cheaper or safer (after most of the result changed, for example). Until it is disposed or fails, such
+/// a listener keeps the documents of its last result alive, whether or not the app still holds that snapshot.
 /// </para>
 /// <para>
 /// To be handed every document Firestore replaces, such a listener is registered with Firestore with metadata
 /// changes whatever <c>includeMetadataChanges</c> says. <c>onSnapshot</c> is still called for exactly the snapshots
 /// Firestore raises to a listener registered the way the app asked. One effect shows outside Peerless: Firestore's
-/// snapshots-in-sync event also fires for metadata-only updates of a query that has such a listener.
+/// snapshots-in-sync event also fires for metadata-only updates of a query that has such a listener. Each of those
+/// updates (a write's acknowledgement, a change of <c>IsFromCache</c>) also costs one native callback on the main
+/// thread, even when <c>onSnapshot</c> is not called for it; when few enough documents were replaced, .NET also
+/// decodes a frame that carries them.
+/// </para>
+/// <para>
+/// Repeated batch writes of a large part of a big result, watched without metadata changes, cost more this way than
+/// with full frames; the switch below brings full frames back.
 /// </para>
 /// <para>
 /// If .NET can't apply a changes-only frame to the previous snapshot, the listener stops and <c>onError</c> receives
 /// a <see cref="PeerlessFormatException"/> whose message names the switch below; listening again recovers.
 /// </para>
 /// <para>
-/// <b>Full frames.</b> A query listener on an instance with a custom callback queue (<c>settings.DispatchQueue</c>
-/// set to anything but the main queue, a queue that targets the main queue included) encodes and decodes the entire
-/// result on every callback, and is registered with exactly the metadata option the app asked for. After
-/// <c>AppContext.SetSwitch("AdamE.Firestore.Peerless.FullQueryFrames", true)</c>, every query listener registered
-/// does the same, as before changes-only frames existed. The switch and the queue are read each time a query
-/// listener is registered, so listeners that already exist keep what they have. Document listeners always encode
-/// and decode the full document.
+/// <b>Full frames.</b> A query listener on an instance whose settings report a callback queue other than the main
+/// queue (<c>firestore.Settings.DispatchQueue</c>; a queue that targets the main queue counts as another queue)
+/// encodes and decodes the entire result on every callback, and is registered with exactly the metadata option the
+/// app asked for. After <c>AppContext.SetSwitch("AdamE.Firestore.Peerless.FullQueryFrames", true)</c>, every query
+/// listener registered does the same, as before changes-only frames existed. The switch and the queue are read each
+/// time a query listener is registered, so listeners that already exist keep what they have. Document listeners
+/// always encode and decode the full document.
+/// </para>
+/// <para>
+/// Set the callback queue before first using the instance, and do not change that settings object afterwards:
+/// Firestore keeps using the queue it started with, but its settings then report the new one. Snapshots are still
+/// correct in that case, but a listener may be registered with metadata changes and still be sent full frames, or
+/// miss out on changes-only frames.
 /// </para>
 /// <para>
 /// <b>Stopping.</b> Dispose the returned object to stop listening. It is safe from any thread. Once
@@ -134,7 +148,8 @@ internal enum QueryFrames
 /// </para>
 /// <para>
 /// <b>Lifetime.</b> Until it is disposed or fails, a listener is rooted: the shim holds a GC handle to its callbacks, so
-/// it and everything they capture stay alive even if the app drops the returned object. Dispose it.
+/// it and everything they capture stay alive even if the app drops the returned object. So do the documents of its
+/// last result, for a query listener whose snapshots are built from what changed. Dispose it.
 /// </para>
 /// <para>
 /// <b>Errors.</b> <c>onError</c> receives a <see cref="FirestoreListenException"/> when Firestore reports a failure
@@ -190,9 +205,9 @@ public static class PeerlessListener
     /// What the two public query overloads ask the shim for, decided each time one registers a listener on
     /// <paramref name="query"/>: <see cref="QueryFramesOverride"/> when a test set it; else
     /// <see cref="QueryFrames.Full"/> when the app has set the <c>AdamE.Firestore.Peerless.FullQueryFrames</c> switch
-    /// to true, or when the callback queue of the query's Firestore instance isn't the main queue; else
-    /// <see cref="QueryFrames.Changes"/>. Internal so that a test, benchmark or harness that means "what an app gets"
-    /// asks here and doesn't repeat the rule.
+    /// to true, or when the settings of the query's Firestore instance report a callback queue other than the main
+    /// queue; else <see cref="QueryFrames.Changes"/>. Internal so that a test, benchmark or harness that means "what
+    /// an app gets" asks here and doesn't repeat the rule.
     /// </summary>
     /// <remarks>
     /// The queue is compared by identity, so a custom queue that only targets the main queue gets full frames too:
@@ -210,9 +225,13 @@ public static class PeerlessListener
         return CallbacksOnMainQueue(query) ? QueryFrames.Changes : QueryFrames.Full;
     }
 
-    // Reads the instance's settings, which Firestore lets an app change until the instance is first used; an app that
-    // changes the queue after this read and before the listener's client starts is covered by the shim's check. If the
-    // queue can't be read the listener gets full frames, and the registration that follows reports whatever is wrong.
+    // Reads the queue the instance's settings report. That is a hint, and not always the queue its callbacks run on:
+    // the callback queue is fixed once a query exists (making one starts Firestore's client), but Firestore keeps the
+    // caller's own settings object, which the app can go on changing, and a settings assignment it refuses has already
+    // replaced what the getter returns. The shim's check on every frame, that the callback runs on the main thread, is
+    // what keeps changes-only frames safe. (On a concurrent queue it keeps every frame's content right but not exactly
+    // which snapshots the app is shown: see PeerlessShim.h.) If the queue can't be read the listener gets full frames,
+    // and the registration that follows reports whatever is wrong.
     private static bool CallbacksOnMainQueue(Query query)
     {
         try
