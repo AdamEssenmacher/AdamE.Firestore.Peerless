@@ -211,14 +211,14 @@ internal sealed partial class MetadataTests
         Task write = db.Document(paths[2]).Update("rank", Java.Lang.Long.ValueOf(31)).AsTask();
         await watcher.Until("local write", Pending, 11, 21, 31);
         FirestoreDocument[] local = await pair.Expect("local write", Pending, paths);
-        CheckFrames("local write", state, full: 1, changes: 3, replaced: 3, rewrapped: 2);
         Check.That(local[0].Metadata == Server && local[1].Metadata == Server && local[2].Metadata == Pending,
             $"local write: only c should have pending writes: {string.Join(", ", local.Select(d => d.Metadata))}");
         Check.That(ReferenceEquals(local[0], second[0]) && ReferenceEquals(local[1], second[1]),
             "local write: a and b should be the previous snapshot's documents");
 
         // 7. The server accepting the write changes only c's pending state, which neither listener is shown. Peerless
-        // is sent the settled c all the same, in a frame that isn't raised, and keeps it.
+        // is sent the settled c all the same, in a frame that isn't raised, and keeps it. (The write's frame is counted
+        // only now, here and in every case: nothing says how soon after a write its acknowledgement arrives.)
         await write.WaitAsync(TimeSpan.FromSeconds(15));
         await watcher.Until("acknowledged", Server, 11, 21, 31);
         await Settle();
@@ -342,7 +342,6 @@ internal sealed partial class MetadataTests
             await watcher.Until($"round {round} local write", Pending, a, b);
             await pair.Expect($"round {round} local write", Pending, paths);
             frames += new Frames(Changes: 1, Replaced: 1);
-            CheckFrames($"round {round} local write", state, frames);
 
             // The outside update follows the write's acceptance with no wait for the watcher in between.
             await write.WaitAsync(TimeSpan.FromSeconds(15));
@@ -440,7 +439,6 @@ internal sealed partial class MetadataTests
         await watcher.Until("local write", Pending, 10, 21, 30);
         FirestoreDocument[] local = await pair.Expect("local write", Pending, paths);
         frames += new Frames(Changes: 1, Replaced: 1);
-        CheckFrames("local write", state, frames);
         Check.That(local[0].Metadata == Server && local[1].Metadata == Pending && local[2].Metadata == Server,
             $"local write: only b should have pending writes: {string.Join(", ", local.Select(d => d.Metadata))}");
         Check.That(ReferenceEquals(local[0], all.First[0]) && ReferenceEquals(local[2], all.First[2]),
@@ -468,7 +466,6 @@ internal sealed partial class MetadataTests
         await watcher.Until("local create", Pending, 11, 21, 30, 40);
         FirestoreDocument[] created = await pair.Expect("local create", Pending, four);
         frames += new Frames(Changes: 1, Added: 1);
-        CheckFrames("local create", state, frames);
         Check.That(created[3].Metadata == Pending && ReferenceEquals(created[1], outside[1]),
             $"local create: d should be pending beside the documents that were there: {created[3].Metadata}");
         await Acknowledged("create acknowledged", create, four, 11, 21, 30, 40);
@@ -500,11 +497,10 @@ internal sealed partial class MetadataTests
             await Barrier();
             pair.AssertQuiet("equal write");
             frames += new Frames(Changes: 1, Replaced: 1, NotRaised: 1);
-            Check.That(state.Documents![1].Metadata == Pending,
-                $"equal write: the result Peerless keeps should have b pending: {state.Documents[1].Metadata}");
+            if (await KeptUnseen("equal write", state, 1, frames) is { } unseen)
+                Check.That(unseen.Metadata == Pending, $"equal write: the result Peerless keeps should have b pending: {unseen.Metadata}");
         }
 
-        CheckFrames("equal write", state, frames);
         FirestoreDocument[] settled = await Acknowledged("equal write acknowledged", same, paths, 11, 21, 30);
 
         // 7. And after all of it a change from outside finds b settled.
@@ -579,17 +575,29 @@ internal sealed partial class MetadataTests
         List<FirestoreQuerySnapshot> pending = await watcher.Until("equal write", Pending, 10, 20, 30, 40);
         Check.That(Bits(pending[^1].Documents[0]) == written,
             $"equal write: the SDK's document has the NaN 0x{Bits(pending[^1].Documents[0]):X16}, not the one written, so this case shows nothing");
-        FirestoreDocument kept = await MetadataOnly("equal write", Pending,
-            new Frames(Changes: 1, Replaced: 1), unseen: new Frames(Changes: 1, Replaced: 1, NotRaised: 1));
-        Check.That(Bits(kept) == written && kept.Metadata == Pending,
-            $"equal write: Peerless has the NaN 0x{Bits(kept):X16} with {kept.Metadata}");
+        FirestoreDocument? equal;
+        if (include)
+        {
+            equal = (await pair.Expect("equal write", Pending, paths))[0];
+            frames += new Frames(Changes: 1, Replaced: 1);
+        }
+        else
+        {
+            await Barrier();
+            pair.AssertQuiet("equal write");
+            frames += new Frames(Changes: 1, Replaced: 1, NotRaised: 1);
+            equal = await KeptUnseen("equal write", state, 0, frames);
+        }
+
+        Check.That(equal is null || (Bits(equal) == written && equal.Metadata == Pending),
+            $"equal write: Peerless has the NaN 0x{(equal is null ? 0 : Bits(equal)):X16} with {equal?.Metadata}");
 
         // 2. Its acknowledgement, which is the server's document.
         await write.WaitAsync(TimeSpan.FromSeconds(15));
         List<FirestoreQuerySnapshot> accepted = await watcher.Until("acknowledged", Server, 10, 20, 30, 40);
         long acknowledged = Bits(accepted[^1].Documents[0]);
         TestRunner.Write($"acknowledged: the server's document has the NaN 0x{acknowledged:X16}");
-        kept = await MetadataOnly("acknowledged", Server,
+        FirestoreDocument kept = await MetadataOnly("acknowledged", Server,
             new Frames(Changes: 1, Replaced: 1), unseen: new Frames(Changes: 1, Replaced: 1, NotRaised: 1));
         Check.That(Bits(kept) == acknowledged && kept.Metadata == Server,
             $"acknowledged: Peerless has the NaN 0x{Bits(kept):X16} with {kept.Metadata}");
@@ -837,7 +845,8 @@ internal sealed partial class MetadataTests
             await watcher.Until(phase, metadata, Ranks(withAdded));
             FirestoreDocument[] shown = await pair.Expect(phase, metadata, withAdded ? grown : paths);
             frames += step;
-            CheckFrames(phase, state, frames);
+            if (metadata != Pending) // or its acknowledgement's frame may be counted already
+                CheckFrames(phase, state, frames);
             return shown;
         }
 
@@ -1398,6 +1407,20 @@ internal sealed partial class MetadataTests
     private static Frames Count(QueryFrameState state) => new(
         state.FullFrames, state.ChangesFrames, state.Added, state.Removed, state.Moved, state.Replaced, state.Rewrapped,
         state.NotRaisedFrames);
+
+    /// <summary>
+    /// The document Peerless keeps after a write whose frame, the last in <paramref name="frames"/>, was not raised, or
+    /// null when the frame of the write's acknowledgement has replaced it already: nothing says how soon that comes.
+    /// </summary>
+    private async Task<FirestoreDocument?> KeptUnseen(string phase, QueryFrameState state, int index, Frames frames)
+    {
+        FirestoreDocument kept = state.Documents![index];
+        await Barrier();
+        if (state.NotRaisedFrames == frames.NotRaised)
+            return kept;
+        TestRunner.Write($"{phase}: the write was acknowledged before what Peerless keeps of it could be read");
+        return null;
+    }
 
     private static void CheckFrames(string phase, QueryFrameState state, long full, long changes, long replaced, long rewrapped, long notRaised = 0) =>
         CheckFrames(phase, state, new Frames(full, changes, Replaced: replaced, Rewrapped: rewrapped, NotRaised: notRaised));
