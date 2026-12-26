@@ -10,8 +10,15 @@
 # Firestore compatibility tests: python3 scripts/test-compatibility.py android emulator-5554
 # The wrapper starts its own Firestore emulator on port 8181 and invokes this script with
 # --compat before the Android emulator serial. The test reaches the host at 10.0.2.2:8181.
-# It runs them twice: as an app gets them, then with PEERLESS_COMPAT_FRAMES=changes, where query
-# listeners receive changes-only frames (an internal prototype) and the cases only those need run too.
+# It runs them three times and says which pass this is in PEERLESS_COMPAT_FRAMES, which the app is
+# handed as its "frames" extra:
+#   default         nothing is set, so query listeners are what an app gets: changes-only frames. The
+#                   cases only those need run too.
+#   full            the app sets the AdamE.Firestore.Peerless.FullQueryFrames switch, as an app would
+#                   to have full frames only, and no changes-only frame may be decoded.
+#   changes-always  the app sets the tests' override: a changes-only frame wherever the shim would
+#                   consider one, with no back-off.
+# The receiver tests run once, with nothing set, and ask for each kind of frames themselves.
 #
 # Both modes leave logcat intact and read only lines after the app's run token. The app is built for
 # the device's ABI (arm64-v8a or x86_64, so an x86_64 CI emulator runs it natively).
@@ -38,22 +45,23 @@ elif (( $# > 1 )) || [[ $# == 1 && ( -z "$1" || "$1" == -* ) ]]; then
 fi
 
 fixture=unused
-frames=full
+frames=default
 if [[ "$compat" == true ]]; then
-  # Five cases allow 290 seconds, plus startup and logging.
+  # Five cases allow 290 seconds, plus the two checks of the pass itself, startup and logging.
   timeout_seconds=330
   fixture="${PEERLESS_COMPAT_FIXTURE:-}"
   if [[ ! "$fixture" =~ ^[0-9a-f]{32}$ ]]; then
     echo "Use scripts/test-compatibility.py to provision the emulator and its isolated access rules." >&2
     exit 2
   fi
-  frames="${PEERLESS_COMPAT_FRAMES:-full}"
-  if [[ "$frames" != full && "$frames" != changes ]]; then
-    echo "PEERLESS_COMPAT_FRAMES must be full or changes." >&2
+  frames="${PEERLESS_COMPAT_FRAMES:-default}"
+  if [[ "$frames" != default && "$frames" != full && "$frames" != changes-always ]]; then
+    echo "PEERLESS_COMPAT_FRAMES must be default, full or changes-always." >&2
     exit 2
   fi
-  # The changes pass adds a count check (10 seconds) and four cases of 90 seconds each.
-  if [[ "$frames" == changes ]]; then timeout_seconds=700; fi
+  # Over changes-only frames the launch also runs the cases only those need: fifteen that allow 90 seconds each and
+  # one that allows 180, with two more count checks. A green launch takes a fraction of that.
+  if [[ "$frames" != full ]]; then timeout_seconds=1900; fi
 fi
 
 if [[ $# -ge 1 ]]; then
@@ -146,13 +154,22 @@ if [[ "$failed" != 0 || "$passed" -eq 0 ]]; then
 fi
 
 if [[ "$compat" == true ]]; then
-  required=(metadata-mismatch-diagnostics metadata-reconnect batch-rejection-filter terminal-recovery snapshot-semantics)
-  if [[ "$restart" == true ]]; then required=(offline-restart); fi
-  if [[ "$frames" == changes ]]; then
+  # pass-$frames is the app saying which pass it was launched for, and that the public query overloads resolve to
+  # what the pass means: a launch that lost its frames extra would otherwise run as the default pass and be green.
+  required=("pass-$frames" metadata-mismatch-diagnostics metadata-reconnect batch-rejection-filter terminal-recovery snapshot-semantics)
+  if [[ "$restart" == true ]]; then required=("pass-$frames" offline-restart); fi
+  if [[ "$frames" == full ]]; then
+    # Without full-frames-only the switch could be ignored and the pass still be green.
+    required+=(full-frames-only)
+  else
     # Without changes-frames-used the pass could be green without one changes-only frame decoded.
     required+=(changes-frames-used)
     if [[ "$restart" != true ]]; then
-      required+=(changes-exclude-retention changes-ordered-limit changes-ordered-limit-metadata changes-write-then-outside)
+      required+=(changes-exclude-retention changes-ordered-limit changes-ordered-limit-metadata changes-write-then-outside
+        changes-local-write changes-local-write-metadata changes-equal-data-write
+        changes-server-timestamp changes-server-timestamp-metadata changes-batch-write changes-batch-write-metadata
+        changes-offline-pending changes-offline-pending-metadata changes-limit-deletes changes-limit-deletes-metadata
+        changes-mixed-writes not-raised-frames-used)
     fi
   fi
   for expected in "${required[@]}"; do

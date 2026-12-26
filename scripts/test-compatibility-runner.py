@@ -117,8 +117,10 @@ class RunnerTests(unittest.TestCase):
 
     @patch.object(compat.signal, "signal")
     @patch.object(compat, "run")
-    def test_both_platforms_run_a_second_pass_over_changes_frames(self, run, handlers):
-        for platform, passes in (("android", ["full", "changes"]), ("ios", ["full", "changes"])):
+    def test_both_platforms_run_the_same_three_passes(self, run, handlers):
+        # What an app gets first, then full frames by the app's switch, then changes-only frames with no back-off.
+        passes = ["default", "full", "changes-always"]
+        for platform in ("android", "ios"):
             with self.subTest(platform=platform):
                 run.reset_mock()
                 with patch.object(sys, "argv", ["test-compatibility.py", platform, "device"]):
@@ -143,7 +145,7 @@ class RunnerTests(unittest.TestCase):
             return emulator.return_value
 
         emulator.side_effect = start
-        for frames in ("full", "changes"):
+        for frames in ("default", "full", "changes-always"):
             with self.subTest(frames=frames):
                 run.reset_mock()
                 with patch.dict(os.environ, PEERLESS_COMPAT_FRAMES="inherited"):
@@ -153,8 +155,17 @@ class RunnerTests(unittest.TestCase):
                 env = run.call_args.kwargs["env"]
                 self.assertEqual(env["PEERLESS_COMPAT_FRAMES"], frames)
                 self.assertEqual(env["PEERLESS_COMPAT_FIXTURE"], warm.call_args.args[0])
-                self.assertIn(f"match /compat_{env['PEERLESS_COMPAT_FIXTURE']}/changes/{{view}}/{{id}}",
-                              (self.work / "compat.rules").read_text())
+                rules = (self.work / "compat.rules").read_text()
+                self.assertIn(f"match /compat_{env['PEERLESS_COMPAT_FIXTURE']}/changes/{{view}}/{{id}}", rules)
+                # The write a case needs the server to reject: a locked document is never updated.
+                self.assertIn("allow update: if database == '(default)' && validFixture() && !id.matches('locked.*');",
+                              rules)
+
+        # A caller that names no pass gets what an app gets.
+        run.reset_mock()
+        with patch.dict(os.environ, PEERLESS_COMPAT_FRAMES="inherited"):
+            compat.run(self.work, "android", "emulator-5554")
+        self.assertEqual(run.call_args.kwargs["env"]["PEERLESS_COMPAT_FRAMES"], "default")
 
     @patch.object(compat.os, "killpg", side_effect=PermissionError)
     @patch.object(compat.subprocess, "Popen")

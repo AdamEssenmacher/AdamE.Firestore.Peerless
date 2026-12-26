@@ -16,10 +16,16 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 JAR = "cloud-firestore-emulator-v1.22.0.jar"
 SHA256 = "9b6498b7f62714d67f48f59b3818883cd682dbcd46b9f59511de81c97bb5166c"
-# What query listeners receive in each pass. "full" is what an app gets. Both shims can also send only what changed
-# since the last snapshot (an internal prototype), so the cases run again that way, each pass with its own emulator
-# and fixture so neither sees the other's documents.
-PASSES = {"android": ("full", "changes"), "ios": ("full", "changes")}
+# What the public query overloads resolve to in each pass, which the platform script is told in
+# PEERLESS_COMPAT_FRAMES and hands to the test app:
+#   default         nothing is set, as in an app: changes-only frames, where a snapshot after the first is built from
+#                   the one before it and the documents that changed. The cases only those need run too.
+#   full            the app sets the AdamE.Firestore.Peerless.FullQueryFrames switch, and no changes-only frame may
+#                   be decoded.
+#   changes-always  the app sets the tests' override: a changes-only frame wherever the shim would consider one, with
+#                   no back-off.
+# Each pass has its own emulator and fixture, so none sees another's documents.
+PASSES = {"android": ("default", "full", "changes-always"), "ios": ("default", "full", "changes-always")}
 
 
 # Only record cancellation in the handler. Raising there can interrupt Popen before we
@@ -139,7 +145,7 @@ def warm_up(fixture, response):
         raise RuntimeError("Firestore readiness write did not confirm the expected fixture")
 
 
-def run(work, platform, device, frames="full"):
+def run(work, platform, device, frames="default"):
     # Never reuse a server that might belong to another test or developer.
     with socket.socket() as probe:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -174,10 +180,13 @@ service cloud.firestore {
       allow create, update: if database == '(default)' && validFixture();
       allow delete: if database == '(default)';
     }
-    // One collection for each case of the changes pass, away from the documents the other cases order by rank.
+    // One collection for each case that only changes-only frames need, away from the documents the other cases
+    // order by rank. A document whose id starts with "locked" can be created but never updated: the write a case
+    // needs the server to reject after the device has shown it.
     match /compat_FIXTURE/changes/{view}/{id} {
       allow read, delete: if database == '(default)';
-      allow create, update: if database == '(default)' && validFixture();
+      allow create: if database == '(default)' && validFixture();
+      allow update: if database == '(default)' && validFixture() && !id.matches('locked.*');
     }
   }
 }

@@ -43,17 +43,20 @@ export PEERLESS_COMPAT_FIXTURE=invalid
 check 2 --compat emulator-5554
 export PEERLESS_COMPAT_FIXTURE=0123456789abcdef0123456789abcdef
 check 42 --compat emulator-5554
-# The compatibility pass over changes-only frames is chosen by name; anything else is refused before adb.
-export PEERLESS_COMPAT_FRAMES=change
-check 2 --compat emulator-5554
-export PEERLESS_COMPAT_FRAMES=
-check 42 --compat emulator-5554
-export PEERLESS_COMPAT_FRAMES=changes
-check 42 --compat emulator-5554
+# The compatibility pass is chosen by name; anything else is refused before adb, the names it had before included.
+for refused in change changes Default FULL changes_always "changes-always "; do
+  export PEERLESS_COMPAT_FRAMES="$refused"
+  check 2 --compat emulator-5554
+done
 # Receiver tests have no such pass and ignore it.
 check 42 physical-device
-export PEERLESS_COMPAT_FRAMES=full
+# Unset or empty is the default pass.
+export PEERLESS_COMPAT_FRAMES=
 check 42 --compat emulator-5554
+for accepted in default full changes-always; do
+  export PEERLESS_COMPAT_FRAMES="$accepted"
+  check 42 --compat emulator-5554
+done
 
 # An absent serial and a booting emulator must both hit the deadline before any build.
 check 1 --compat emulator-5556
