@@ -896,6 +896,12 @@ lacks "android bulk means without changes frames: no back-off" "without asking" 
 lacks "android bulk means without changes frames: no frame kinds" "changes-only" "$means"
 lacks "android bulk means without changes frames: no shared listener" "one listener" "$means"
 rm -rf "$work/py/android/direct-bulk-r1"
+# Nor does a file that ends inside a row's last figure pass, whatever its phase: the row has every column.
+cp -R "$work/py/android/20261103-143548-peered-r1" "$work/py/android/cut-r1"
+printf %s "$(cat "$work/py/android/cut-r1/peered-samples.csv")" > "$work/py/android/cut-r1/cut"
+mv "$work/py/android/cut-r1/cut" "$work/py/android/cut-r1/peered-samples.csv"
+refused "android: samples cut off inside the last figure" "peered-samples.csv has a row that is not whole" cut-refused "$work/py/android/cut-r1"
+rm -rf "$work/py/android/cut-r1"
 # Runs that repeated the bulk cases a different number of times settled at different points, so they aren't pooled.
 cp -R "$work/py/android/changes-r1" "$work/py/android/changes-r2"
 sed -i.bak -e 's/^bulkUpdates: 3 per case/bulkUpdates: 2 per case/' -e '/^bulk: update-[0-9]* [36]:/d' "$work/py/android/changes-r2/peered-changes-run.txt"
@@ -908,7 +914,7 @@ cp -R "$work/py/android/20261103-143804-peerless-direct-r1" "$work/py/android/di
 bulk_rows "$work/py/android/direct-bulk-r1" peerless-direct 3 "9000 10000 11000 7000 8000 9000" 4 "30 30 60 11 12 13" "5000 5000 5000 5000 5000 5000"
 for bulk_run in changes-r1/peered-changes direct-bulk-r1/peerless-direct; do
   bulk_mode="${bulk_run#*/}"
-  spoiled() { # <description> <words of the reason> <samples.csv or run.txt> <sed script>
+  spoiled() { # <description> <words of the reason> <samples.csv, settled.csv or run.txt> <sed script>
     rm -rf "$work/py/android/spoiled"
     cp -R "$work/py/android/${bulk_run%/*}" "$work/py/android/spoiled"
     sed -i.bak "$4" "$work/py/android/spoiled/$bulk_mode-$3"
@@ -917,6 +923,9 @@ for bulk_run in changes-r1/peered-changes direct-bulk-r1/peerless-direct; do
     rm -rf "$work/py/android/spoiled"
   }
   spoiled "samples cut short" "has 6 'bulk:' lines and its samples have 4 bulk updates, which are not of the same callbacks (update-1000 5, update-1000 6)" samples.csv '/^bulk,1000,[56],/d'
+  spoiled "samples cut off before the first bulk one" "has 6 'bulk:' lines and its samples have 0 bulk updates, which are not of the same callbacks (update-250 1, " samples.csv '/^bulk,/d'
+  spoiled "samples cut off inside a row" "$bulk_mode-samples.csv has a row that is not whole" samples.csv '$s/^\(bulk,1000,6,update-1000\),.*/\1/'
+  spoiled "settle points cut off inside a row" "$bulk_mode-settled.csv has a row that is not whole" settled.csv '$s/,[^,]*$//'
   spoiled "a sample twice" "has 6 'bulk:' lines and its samples have 7 bulk updates, which are not of the same callbacks (update-1000 6)" samples.csv '/^bulk,1000,6,/p'
   spoiled "a sample under another case" "are not of the same callbacks (update-1000 4, update-250 4)" samples.csv '/^bulk,1000,4,/s/update-1000/update-250/'
   spoiled "a callback without its line" "has 5 'bulk:' lines and its samples have 6 bulk updates, which are not of the same callbacks (update-250 2)" run.txt '/^bulk: update-250 2:/d'

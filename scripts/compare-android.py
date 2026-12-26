@@ -5,13 +5,13 @@ peerless-changes / peerless-bytes).
 Usage: scripts/compare-android.py OUT.md RUN_DIR [RUN_DIR ...]
 Runs of the same mode are pooled: each table cell is the median over every matching callback in every run of that mode.
 """
-import csv, re, statistics, sys
+import re, statistics, sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.append(str(Path(__file__).resolve().parent))  # python3 -I leaves scripts/ off sys.path
-from settle_points import after_settle, kind_of, last_settled, settle_points
+from settle_points import after_settle, kind_of, last_settled, settle_points, whole_rows
 
 out = Path(sys.argv[1])
 MODES = ["peered", "peered-changes", "peerless-direct", "peerless-changes", "peerless-bytes"]
@@ -166,7 +166,7 @@ notes = []
 bulk_updates = set()         # how many times the runs with a bulk phase repeated each of its cases
 for run in runs:
     mode = mode_of(run)
-    run_settled = list(csv.DictReader(open(run / f"{mode}-settled.csv")))
+    run_settled = whole_rows(run, f"{mode}-settled.csv")
     for row in run_settled:
         settled[(mode, row["phase"], int(row["size"]), row["point"])].append(int(row["gref"]))
 
@@ -175,7 +175,7 @@ for run in runs:
     settles = settle_points(run_settled, "gref")
     run_text = (run / f"{mode}-run.txt").read_text()
     run_rows = []
-    for row in csv.DictReader(open(run / f"{mode}-samples.csv")):
+    for row in whole_rows(run, f"{mode}-samples.csv"):
         # Partial snapshots are skipped: older runs wrote them under phase "skipped", newer ones as kind "partial".
         if row["phase"] not in PHASES or row["kind"] == "partial":
             continue
@@ -193,7 +193,8 @@ for run in runs:
             commits[(mode, int(row["size"]), row["kind"])].append(row)
     if mode == "peerless-changes":
         frames_proof(run, run_text, run_rows)
-    has_bulk = any(row["phase"] == "bulk" for row in run_rows)
+    # (A run file with 'bulk:' lines is of such a run even if its samples lost every bulk row.)
+    has_bulk = any(row["phase"] == "bulk" for row in run_rows) or bool(re.search(r"^bulk: ", run_text, re.M))
     if has_bulk or mode == "peerless-changes":
         # The app writes a sample before it checks the callback it is of: a bulk callback's in every mode
         # (BenchmarkPhases: Record, then BulkArrived), and every update's in peerless-changes (the result it
