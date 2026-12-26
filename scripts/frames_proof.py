@@ -217,7 +217,8 @@ class ChangesBackoff:
             return FULL_BACKING_OFF if quiet_one else FULL
 
         # After a write whose list was too long for a frame the app is not shown, whether the app is shown this
-        # snapshot is settled by the list without metadata changes before the other is built.
+        # snapshot is settled by the list without metadata changes before the other is built. (The shim does this only
+        # when the result is as long as the base. Another length means that list has an entry, which answers the same.)
         if not self.metadata and was_pending and listed_before > max_not_raised_changes(size):
             if changed_without_metadata == 0:
                 return NOTHING

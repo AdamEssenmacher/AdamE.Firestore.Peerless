@@ -71,8 +71,9 @@ A listener that uses changes-only frames has these side effects:
   metadata-only updates of that query.
 - Each metadata-only update of the query, such as a write's acknowledgement or a change
   of `IsFromCache`, costs one native callback on the main thread, even when `onSnapshot`
-  is not called for it. When some documents were replaced, .NET may also decode a small
-  frame for them.
+  is not called for it. When the update replaced documents, but no more than 32 or a
+  quarter of the result (whichever is more), .NET usually also decodes a frame that
+  carries them.
 - It keeps its last result alive. See [Reading and retaining data](#reading-and-retaining-data).
 - One pattern costs clearly more than with full frames: an app that listens without
   metadata changes and repeatedly writes, in one batch, more than 32 documents and more
@@ -90,7 +91,8 @@ not change, so the same object means the same document contents. A different obj
 not prove a change. A snapshot sent in full has new objects for every document, and so does
 one whose `IsFromCache` changed. Until it is disposed or fails, a query listener that uses
 changes-only frames keeps the documents of its last result alive, whether or not the app
-still holds that snapshot. Each of its updates allocates 8 bytes per document of the result.
+still holds that snapshot. Each of its updates allocates at least 8 bytes per document of the
+result.
 
 `FirestoreSnapshot.Metadata` describes the snapshot as a whole. Each
 `FirestoreDocument.Metadata` describes its own source and writes.

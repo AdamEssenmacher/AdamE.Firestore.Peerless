@@ -350,8 +350,9 @@ What counts toward the back-off, and what doesn't:
   one document is sent in full too. Nothing runs out with time. After the last large list up to 4 more snapshots are
   full frames, however little they change and however much later they come; after one large list on its own, one is.
 - **A full frame sent because of the sizes alone leaves it as it was**, and costs no list. There is one exception:
-  when a result of 32 documents or fewer, an empty one included, more than doubles, any back-off is forgotten. Over so
-  few documents almost every change is large, which says nothing about the result it grew into.
+  when the frame is sent because a base of 32 documents or fewer, an empty one included, more than doubles, any
+  back-off is forgotten. Over so few documents almost every change is large, which says nothing about the result it
+  grew into.
 - **A snapshot the app isn't shown leaves it as it was**, whether a frame is sent for it or not, and so does a list
   without metadata changes asked for to decide that.
 - **When the back-off cost the base, the next full frame uses up one as well.** While backing off, the
@@ -392,6 +393,10 @@ Android always delivers on the main thread.
   alone. This is known and accepted.
 - **Repeated changes to most of the result.** A list is paid for before it turns out to be large. The back-off brings
   that down to one snapshot in five while such changes go on.
+- **Batch writes to a small result, by an app that didn't ask for metadata changes.** An acknowledgement of up to 32
+  changes is sent whatever the size of the result. In a result of fewer than 128 documents that can be more than a
+  quarter of it, and the write's two lists, the acknowledgement's one and the two frames can then cost more than one
+  full frame. This is an estimate, not measured, and small in absolute terms at that size.
 - **More than 1,024 structural changes.** The list is paid for and the snapshot is then sent in full. A list of
   structural changes alone that is only a little over 1,024 isn't large over a result of many thousands of documents,
   so a series of them pays for a list each time. Backing off would cost such a result more.

@@ -163,11 +163,12 @@ A query listener that sends only changes also differs in these ways:
 
 - **Memory.** It keeps the documents of its last result until you dispose it or it
   fails, even if your app no longer holds that snapshot. Each update also allocates
-  8 bytes for every document of the result, changed or not.
+  at least 8 bytes for every document of the result, changed or not.
 - **Metadata changes.** Peerless registers it with metadata changes whatever you
   pass. Your callback still runs only for the snapshots you asked for. However,
   Firestore's snapshots-in-sync event also fires for the query's metadata-only
-  updates, and each of those costs one native callback on the main thread.
+  updates, and each of those costs one native callback on the main thread, and often
+  the encoding and decoding of the documents your write changed.
 - **Large batches of your own writes.** If your app repeatedly writes more than a
   quarter of a result in one batch (and more than 32 documents), and listens without
   metadata changes, each write costs more than it would in full. The whole result is

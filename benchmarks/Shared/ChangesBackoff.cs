@@ -75,9 +75,9 @@ internal readonly record struct ViewSnapshot(
 /// <para>
 /// Which snapshots are sent in full without asking. The first. One with no result to build on. One whose sizes say
 /// so: either result is empty, the new one is under half or over twice the one before, or they are more than
-/// <see cref="MaxStructuralChanges"/> apart. None of these moves the back-off, with one exception: when a result of
-/// at most <see cref="SmallBase"/> documents more than doubles, the back-off is forgotten. And one sent while backing
-/// off, which uses up one of the back-off's snapshots.
+/// <see cref="MaxStructuralChanges"/> apart. None of these moves the back-off, with one exception: when the result
+/// built on has at most <see cref="SmallBase"/> documents and more than doubles, the back-off is forgotten (with no
+/// result to build on it is not). And one sent while backing off, which uses up one of the back-off's snapshots.
 /// </para>
 /// <para>
 /// The back-off. Asking Firestore what changed costs about as much per change as sending the document, and whether a
@@ -102,8 +102,11 @@ internal readonly record struct ViewSnapshot(
 /// An acknowledgement whose list is not worth building. The shim remembers how many entries the last list it built for
 /// a snapshot with pending writes had: the list with metadata changes if it asked for that one, else the list without
 /// them if it asked for that, else none. When the snapshot before had pending writes and more entries than a frame the
-/// app is not shown may have for the new result's size, and the app did not ask for metadata changes, the shim asks for
-/// the list without metadata changes before the other. If that is empty the app is not shown the snapshot: nothing is
+/// app is not shown may have for the new result's size, the new result is as long as the one built on, and the app did
+/// not ask for metadata changes, the shim asks for the list without metadata changes before the other. (A result of
+/// another length has gained or lost a document, which the app is always shown, so the shim then asks only for the
+/// other. The code below needs no such condition: the list without metadata changes has an entry then, which gives the
+/// same answer.) If that is empty the app is not shown the snapshot: nothing is
 /// sent, the result .NET keeps is given up, and the other list is not asked for, so it can't start a back-off either.
 /// If it has an entry the snapshot is shown and everything goes on as it would have. This is no back-off: the mode
 /// that never backs off does it too.

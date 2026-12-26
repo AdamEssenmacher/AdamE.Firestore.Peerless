@@ -254,7 +254,8 @@ emulator and an iOS simulator, but not on an iPhone. For a large, frequently cha
 run the `peerless-changes` mode against `peered-changes`.
 
 What is not claimed: no result of more than 1,000 documents has been measured with changes-only frames. Each update
-allocates 8 bytes per document of the result, whatever changed, so its allocation still grows with the result. And
+allocates at least 8 bytes per document of the result, however little changed, so its allocation still grows with the
+result. And
 [some patterns](docs/wire-format.md#where-changes-only-frames-cost-more-than-full-frames) cost more than with full
 frames, above all repeated batch writes to more than a quarter of a result by an app that listens without metadata
 changes.

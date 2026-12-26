@@ -49,8 +49,8 @@ before enabling the replacement. Review [listener ownership and threading](docs/
   metadata-only ones included. Other query listeners usually transfer only the changed documents after the first
   snapshot, and the full result again after large changes. Query size and update rate still affect callback cost.
   The [workload guide](docs/mobile-workloads.md) describes how to measure this in your environment.
-- Changes-only frames have not been measured on results of more than 1,000 documents. Each update allocates 8 bytes per
-  document of the result, whatever changed.
+- Changes-only frames have not been measured on results of more than 1,000 documents. Each update allocates at least
+  8 bytes per document of the result, however little changed.
 - The mobile shims and managed assemblies must match. Manually substituted binaries or excluded NuGet
   build targets can bypass dependency checks.
 - Physical background/resume evidence does not establish a guaranteed suspension duration. Two historical
