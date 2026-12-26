@@ -385,8 +385,8 @@ internal static class ReceiverTests
     // from production). A named app, so the default one stays unconfigured for this launch.
     private static async Task UsedFrameStateIsRefused()
     {
-        Check.That(PeerlessListener.DefaultQueryFrames == QueryFrames.Full,
-            $"the public overloads ask for {PeerlessListener.DefaultQueryFrames} frames");
+        Check.That(PeerlessListener.QueryFramesOverride is null,
+            $"the public overloads' frames are overridden with {PeerlessListener.QueryFramesOverride}");
         const string Host = "127.0.0.1";
         const int Port = 8181;
         App.Configure("receiver", new Options("1:000000000000:ios:0000000000000000", "000000000000")
@@ -619,6 +619,10 @@ internal static class ReceiverTests
         public void Completed()
         {
         }
+
+        public void Skipped()
+        {
+        }
     }
 
     private sealed class RecordingObserver : IFrameObserver
@@ -627,9 +631,13 @@ internal static class ReceiverTests
 
         public int Completions { get; private set; }
 
+        public int Skips { get; private set; }
+
         public void Arrived(in FrameArrival arrival) => Arrivals.Add(arrival);
 
         public void Completed() => Completions++;
+
+        public void Skipped() => Skips++;
     }
 
     /// <summary>A receiver no shim listener holds, and the GC handle context a listen would give the shim.</summary>
@@ -639,8 +647,15 @@ internal static class ReceiverTests
 
         public Harness(
             Action<Exception> onError, Action<FirestoreSnapshot>? onSnapshot = null, IFrameObserver? observer = null)
-            : this(static frame => SnapshotDecoder.DecodeDocument(frame), onError, onSnapshot, observer)
+            : this(DecodeDocument, onError, onSnapshot, observer)
         {
+        }
+
+        // A document listener's decoder: every frame of one is a snapshot the app is shown.
+        private static FirestoreSnapshot DecodeDocument(ReadOnlySpan<byte> frame, out bool raised)
+        {
+            raised = true;
+            return SnapshotDecoder.DecodeDocument(frame);
         }
 
         // With the decoder a listener of another kind has: a changes-mode query listener's is its QueryFrameState's.

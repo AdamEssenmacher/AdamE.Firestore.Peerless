@@ -5,9 +5,11 @@ namespace AdamE.Firestore.Peerless.Tests.iOS;
 /// <summary>
 /// Starts the tests once the app has launched, on the thread pool, so the main queue stays free for the work they wait
 /// on, then ends the process with the result. scripts/test-ios-managed.sh launches it with its choices in the
-/// environment. <c>PEERLESS_FRAMES=changes</c> makes the public query overloads ask for changes-only frames (an internal
-/// prototype), so the compatibility cases run over them; without it, or with <c>full</c>, every listener is what an app
-/// gets.
+/// environment. <c>PEERLESS_FRAMES=changes</c> makes the public query overloads ask for a changes-only frame wherever
+/// one is safe (<see cref="QueryFrames.ChangesAlways"/>), so the compatibility cases run over them. Without it, or with
+/// <c>full</c>, nothing is overridden and every listener is what an app gets: changes-only frames with the back-off on
+/// an instance whose callback queue is the main queue, unless the <c>AdamE.Firestore.Peerless.FullQueryFrames</c> switch
+/// is set. The value <c>full</c> does not set that switch.
 /// </summary>
 /// <remarks>
 /// The app adopts the scene life cycle (Info.plist's scene manifest, <see cref="SceneDelegate"/>): built with the iOS 27
@@ -38,7 +40,7 @@ public sealed class AppDelegate : UIApplicationDelegate
                     bool changes = frames == "changes";
                     // Before any test listens: the public query overloads read it each time they register.
                     if (changes)
-                        PeerlessListener.DefaultQueryFrames = QueryFrames.ChangesAlways;
+                        PeerlessListener.QueryFramesOverride = QueryFrames.ChangesAlways;
                     tests = Environment.GetEnvironmentVariable("PEERLESS_COMPAT") == "1"
                         ? MetadataTests.Cases(Environment.GetEnvironmentVariable("PEERLESS_FIXTURE") ?? "",
                             Environment.GetEnvironmentVariable("PEERLESS_RESTART") == "1", changes)

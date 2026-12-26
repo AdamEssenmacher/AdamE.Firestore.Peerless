@@ -384,7 +384,7 @@ internal static class ReceiverTests
             // One target behind both callbacks and the observer, so it goes only once all three are let go.
             var target = new CallbackTarget();
             var receiver = new FrameReceiver(
-                static bytes => SnapshotDecoder.DecodeDocument(bytes), target.OnSnapshot, target.OnError, target);
+                DecodeDocument, target.OnSnapshot, target.OnError, target);
             if (stopInSnapshot)
                 target.StopInSnapshot = receiver;
             receiver.Attach(new FakeRegistration());
@@ -442,7 +442,7 @@ internal static class ReceiverTests
         bool arrivedFirst = false;
         var snapshots = new List<FirestoreSnapshot>();
         var receiver = new FrameReceiver(
-            static bytes => SnapshotDecoder.DecodeDocument(bytes),
+            DecodeDocument,
             snapshot =>
             {
                 arrivedFirst = observer.Arrivals.Count == 1;
@@ -505,7 +505,7 @@ internal static class ReceiverTests
         byte[] cachedCopy = MarkedFromCache(scalars);
         var snapshots = new List<FirestoreDocumentSnapshot>();
         var receiver = new FrameReceiver(
-            static bytes => SnapshotDecoder.DecodeDocument(bytes),
+            DecodeDocument,
             snapshot => snapshots.Add((FirestoreDocumentSnapshot)snapshot),
             error => throw new TestFailure($"onError: {error}"),
             observer: null);
@@ -778,8 +778,15 @@ internal static class ReceiverTests
     private static Java.Lang.Object NewJavaFrame(byte[] frame) =>
         new(JNIEnv.NewArray(frame), JniHandleOwnership.TransferLocalRef);
 
+    // A document listener's decoder: every frame of one is a snapshot the app is shown.
+    private static FirestoreSnapshot DecodeDocument(ReadOnlySpan<byte> frame, out bool raised)
+    {
+        raised = true;
+        return SnapshotDecoder.DecodeDocument(frame);
+    }
+
     private static FrameReceiver NewReceiver(Action<Exception> onError) => new(
-        static bytes => SnapshotDecoder.DecodeDocument(bytes),
+        DecodeDocument,
         _ => throw new TestFailure("unexpected snapshot"),
         onError,
         observer: null);
@@ -865,6 +872,10 @@ internal static class ReceiverTests
         public void Completed()
         {
         }
+
+        public void Skipped()
+        {
+        }
     }
 
     private sealed class RecordingObserver : IFrameObserver
@@ -873,8 +884,12 @@ internal static class ReceiverTests
 
         public int Completions { get; private set; }
 
+        public int Skips { get; private set; }
+
         public void Arrived(in FrameArrival arrival) => Arrivals.Add(arrival);
 
         public void Completed() => Completions++;
+
+        public void Skipped() => Skips++;
     }
 }

@@ -25,7 +25,8 @@ def check_android(root, payload, assembly, scratch):
         jar = scratch / "classes.jar"
         jar.write_bytes(aar.read("classes.jar"))
     # PeerlessListeners: listen for a query and for a document, listenScheduled and dispatchStartNanos, plus the
-    # query overloads of listen and listenScheduled that take which frames to send (an internal prototype).
+    # query overloads of listen and listenScheduled that take which frames to send (changes-only frames, which the
+    # public query listeners ask for by default, or full frames).
     for cls, count in [("PeerlessListeners", 6), ("FrameSink", 4)]:
         name = f"com.adame.firestore.peerless.{cls}"
         listing = subprocess.check_output(["javap", "-classpath", jar, "-s", name], text=True)

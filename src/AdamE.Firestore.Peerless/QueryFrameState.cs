@@ -103,18 +103,6 @@ internal sealed class QueryFrameState
     }
 
     /// <summary>
-    /// Decodes the listener's next frame as the other overload does, without saying whether the listener is to be
-    /// shown it. No listener may go by this one: a frame that is not raised must not reach the app's callback, and
-    /// this entry cannot tell its caller which frames those are. It is here only so that the platform receivers
-    /// written before frames could be "not raised" still build, and it is deleted in the change that moves them to
-    /// the other overload, so that a call site left behind stops compiling.
-    /// </summary>
-    /// <exception cref="PeerlessFormatException">
-    /// The frame is malformed, out of sequence or does not fit the last result. The state is unchanged.
-    /// </exception>
-    public FirestoreQuerySnapshot Decode(ReadOnlySpan<byte> frame) => SnapshotDecoder.DecodeQuery(frame, this, out _);
-
-    /// <summary>
     /// Decodes the listener's next frame, full or changes-only, remembers its result, and says whether the listener is
     /// to be shown it.
     /// </summary>

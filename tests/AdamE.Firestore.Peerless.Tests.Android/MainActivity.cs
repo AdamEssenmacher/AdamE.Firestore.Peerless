@@ -5,8 +5,10 @@ namespace AdamE.Firestore.Peerless.Tests.Android;
 /// <summary>
 /// Starts the tests on the thread pool, so the main looper stays free for the work they wait on, then finishes.
 /// scripts/test-android-managed.sh launches it with <c>--es run &lt;token&gt;</c>. <c>--es frames changes</c> makes the
-/// public query overloads ask for changes-only frames (an internal prototype), so the compatibility cases run over
-/// them; without it, or with <c>full</c>, every listener is what an app gets.
+/// public query overloads ask for a changes-only frame wherever one is safe (<see cref="QueryFrames.ChangesAlways"/>),
+/// so the compatibility cases run over them. Without it, or with <c>full</c>, nothing is overridden and every
+/// listener is what an app gets: changes-only frames with the back-off, unless the
+/// <c>AdamE.Firestore.Peerless.FullQueryFrames</c> switch is set. The value <c>full</c> does not set that switch.
 /// </summary>
 [Activity(Label = "Peerless Tests", MainLauncher = true, Exported = true)]
 public sealed class MainActivity : Activity
@@ -42,7 +44,7 @@ public sealed class MainActivity : Activity
                     bool changes = frames == "changes";
                     // Before any test listens: the public query overloads read it each time they register.
                     if (changes)
-                        PeerlessListener.DefaultQueryFrames = QueryFrames.ChangesAlways;
+                        PeerlessListener.QueryFramesOverride = QueryFrames.ChangesAlways;
                     tests = compatibility ? MetadataTests.Cases(fixture, restart, changes) : ReceiverTests.All;
                 }
 

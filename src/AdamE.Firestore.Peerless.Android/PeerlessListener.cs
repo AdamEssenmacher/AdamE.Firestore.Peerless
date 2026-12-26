@@ -17,27 +17,36 @@ internal enum FrameDelivery
 }
 
 /// <summary>
-/// What the shim sends for each snapshot of a query listener. Internal: anything but <see cref="Full"/> is an
-/// off-by-default prototype (see docs/wire-format.md, version 1.1), which no public API turns on.
+/// What the shim sends for each snapshot of a query listener (see docs/wire-format.md). Internal: the public query
+/// overloads choose with <see cref="PeerlessListener.ResolveQueryFrames"/>, and tests and benchmarks ask for the one
+/// they mean.
 /// </summary>
 internal enum QueryFrames
 {
-    /// <summary>Every snapshot is encoded in full. What every public listener does.</summary>
+    /// <summary>
+    /// Every snapshot is encoded in full (wire format 1.0), by a listener registered with exactly the metadata option
+    /// the app asked for, and nothing is kept between snapshots. What a public query listener gets when the app has
+    /// set the <c>AdamE.Firestore.Peerless.FullQueryFrames</c> switch.
+    /// </summary>
     Full = PeerlessListeners.FramesFull,
 
     /// <summary>
-    /// A snapshot is encoded as only its changes since the previous frame when that is safe, and in full otherwise.
-    /// .NET rebuilds the complete result from the previous one. After a snapshot whose change list was large (for
-    /// documents changed in place: more than half of the result changed), the shim sends the next few that could
-    /// have been changes frames in full without asking Firestore what changed: one at first, then twice as many each
-    /// time it happens again, up to 16. Those are sent in full whatever they hold, a change of one document too. The
-    /// first snapshot it does ask about whose list isn't large ends that.
+    /// What a public query listener gets by default (wire format 1.1). A snapshot is encoded as only its changes
+    /// since the previous frame when that is safe, and in full otherwise; .NET rebuilds the complete result from the
+    /// previous one. The shim registers with metadata changes whatever the app asked, and decides by Firestore's rule
+    /// which snapshots the app is shown: for one it isn't, the shim sends nothing, or a frame marked "not raised"
+    /// that .NET applies without calling the app. After a snapshot whose change list was large (for documents changed
+    /// in place: more than half of the result changed), the shim sends the next few that could have been
+    /// changes-only frames in full without asking Firestore what changed: one at first, then twice as many each time
+    /// it happens again, up to 16. Those are sent in full whatever they hold, a change of one document too. The first
+    /// snapshot it does ask about whose list isn't large ends that.
     /// </summary>
     Changes = PeerlessListeners.FramesChanges,
 
     /// <summary>
-    /// As <see cref="Changes"/>, but asking what changed on every snapshot however much the last ones changed, so
-    /// tests get a changes frame wherever one is safe.
+    /// As <see cref="Changes"/>, but never backing off: the shim asks what changed on every snapshot however much the
+    /// last ones changed, so tests get a changes-only frame wherever the shim would consider one. Which snapshots the
+    /// app is shown, and the snapshots sent in full for their sizes alone, are the same.
     /// </summary>
     ChangesAlways = PeerlessListeners.FramesChangesAlways,
 }
@@ -49,7 +58,35 @@ internal enum QueryFrames
 /// <remarks>
 /// <para>
 /// <b>Threads.</b> Callbacks arrive on the thread Firestore uses by default, the main thread, one at a time. Encoding
-/// and decoding run there too, before <c>onSnapshot</c>, so keep results small when they change often.
+/// and decoding run there too, before <c>onSnapshot</c>.
+/// </para>
+/// <para>
+/// <b>Query snapshots are built from what changed.</b> A query listener's first snapshot is encoded and decoded in
+/// full. After it the shim sends only the documents that changed since the previous snapshot (a changes-only
+/// frame), and .NET builds the new snapshot from the previous one. Every snapshot is still the complete result, and
+/// one already handed to <c>onSnapshot</c> is never modified. A document that did not change is the same
+/// <see cref="FirestoreDocument"/> object as in the previous snapshot. Don't take a different object as proof of a
+/// change, though: when the snapshot's <c>IsFromCache</c> changes every document is a new object, and the shim
+/// sends a snapshot in full, as new objects, when that is cheaper or safer (after most of the result changed, for
+/// example).
+/// </para>
+/// <para>
+/// To be handed every document Firestore replaces, such a listener is registered with Firestore with metadata
+/// changes whatever <c>includeMetadataChanges</c> says. <c>onSnapshot</c> is still called for exactly the snapshots
+/// Firestore raises to a listener registered the way the app asked. One effect shows outside Peerless: Firestore's
+/// snapshots-in-sync event also fires for metadata-only updates of a query that has a Peerless listener.
+/// </para>
+/// <para>
+/// If .NET can't apply a changes-only frame to the previous snapshot, the listener stops and <c>onError</c> receives
+/// a <see cref="PeerlessFormatException"/> whose message names the switch below; listening again recovers.
+/// </para>
+/// <para>
+/// <b>Full frames.</b> After
+/// <c>AppContext.SetSwitch("AdamE.Firestore.Peerless.FullQueryFrames", true)</c>, every query listener registered
+/// encodes and decodes the entire result on every callback and is registered with exactly the metadata option the
+/// app asked for, as before changes-only frames existed. The switch is read each time a query listener is
+/// registered, so listeners that already exist keep what they have. Document listeners always encode and decode the
+/// full document.
 /// </para>
 /// <para>
 /// <b>Stopping.</b> Dispose the returned object to stop listening. It is safe from any thread. Once
@@ -110,20 +147,35 @@ internal enum QueryFrames
 public static class PeerlessListener
 {
     /// <summary>
-    /// What the two public query overloads ask the shim for. Internal, and <see cref="QueryFrames.Full"/> unless a
-    /// test changes it, so the existing device suites can run over changes-only frames without a public switch. While
-    /// it is anything else, those overloads no longer encode and decode the entire result on every callback.
+    /// For tests only, and null in production: when set, what the two public query overloads ask the shim for,
+    /// whatever <see cref="ResolveQueryFrames"/> would otherwise answer. It lets a test host run suites written
+    /// against the public overloads over <see cref="QueryFrames.ChangesAlways"/>. Read each time a public query
+    /// listener is registered.
     /// </summary>
-    internal static QueryFrames DefaultQueryFrames { get; set; } = QueryFrames.Full;
+    internal static QueryFrames? QueryFramesOverride { get; set; }
+
+    /// <summary>
+    /// What the two public query overloads ask the shim for, decided each time one registers a listener:
+    /// <see cref="QueryFramesOverride"/> when a test set it; else <see cref="QueryFrames.Full"/> when the app has set
+    /// the <c>AdamE.Firestore.Peerless.FullQueryFrames</c> switch to true; else <see cref="QueryFrames.Changes"/>.
+    /// Internal so that a test, benchmark or harness that means "what an app gets" asks here and doesn't repeat the
+    /// rule.
+    /// </summary>
+    internal static QueryFrames ResolveQueryFrames() =>
+        QueryFramesOverride ?? (PeerlessSwitches.FullQueryFrames ? QueryFrames.Full : QueryFrames.Changes);
 
     /// <summary>Listens to a query. Dispose the result to stop listening.</summary>
+    /// <remarks>
+    /// After the first snapshot, each one is built from the previous snapshot and the documents that changed (see the
+    /// class remarks, which also name the switch that restores full frames).
+    /// </remarks>
     /// <exception cref="InvalidOperationException">
     /// Firestore refused to listen (for example, the Firestore instance was terminated). The message is Firestore's
     /// reason, the Java exception is the inner exception, and nothing stays registered.
     /// </exception>
     public static IDisposable Listen(
         Query query, Action<FirestoreQuerySnapshot> onSnapshot, Action<Exception> onError) =>
-        Listen(query, onSnapshot, onError, FrameDelivery.DirectBuffer, observer: null, frames: DefaultQueryFrames);
+        Listen(query, onSnapshot, onError, FrameDelivery.DirectBuffer, observer: null, frames: ResolveQueryFrames());
 
     /// <summary>Listens to one document. Dispose the result to stop listening.</summary>
     /// <exception cref="InvalidOperationException">
@@ -135,14 +187,19 @@ public static class PeerlessListener
         Listen(document, onSnapshot, onError, FrameDelivery.DirectBuffer, observer: null);
 
     /// <summary>Listens to a query, optionally including metadata-only snapshots. Dispose to stop listening.</summary>
-    /// <remarks>Each callback encodes and decodes the entire query result, even when only metadata changed.</remarks>
+    /// <remarks>
+    /// After the first snapshot, each one is built from the previous snapshot and the documents that changed, a
+    /// metadata-only snapshot included (see the class remarks, which also name the switch that restores full
+    /// frames). <paramref name="includeMetadataChanges"/> decides which snapshots <c>onSnapshot</c> is called for, as
+    /// it does for an ordinary Firestore listener.
+    /// </remarks>
     /// <exception cref="InvalidOperationException">
     /// Firestore refused to listen (for example, the Firestore instance was terminated).
     /// </exception>
     public static IDisposable Listen(
         Query query, Action<FirestoreQuerySnapshot> onSnapshot, Action<Exception> onError, bool includeMetadataChanges) =>
         Listen(query, onSnapshot, onError, FrameDelivery.DirectBuffer, observer: null, includeMetadataChanges,
-            frames: DefaultQueryFrames);
+            frames: ResolveQueryFrames());
 
     /// <summary>Listens to a document, optionally including metadata-only snapshots. Dispose to stop listening.</summary>
     /// <remarks>Each callback encodes and decodes the full document, even when only metadata changed.</remarks>
@@ -154,6 +211,10 @@ public static class PeerlessListener
         bool includeMetadataChanges) =>
         Listen(document, onSnapshot, onError, FrameDelivery.DirectBuffer, observer: null, includeMetadataChanges);
 
+    // frames is the caller's own choice here and nothing overrides it: neither the switch nor QueryFramesOverride,
+    // which only the public overloads read (through ResolveQueryFrames). includeMetadataChanges is always what the app
+    // asked for. In a changes mode the shim registers with metadata changes whatever it says, and uses it to decide
+    // which snapshots the app is shown.
     internal static IDisposable Listen(
         Query query,
         Action<FirestoreQuerySnapshot> onSnapshot,
@@ -170,18 +231,18 @@ public static class PeerlessListener
         QueryFrameState? frameState = null;
         if (frames == QueryFrames.Full)
         {
-            // What every public listener gets: each frame stands alone, so nothing is kept between frames. A state
+            // Each frame stands alone and is always one the app is shown, so nothing is kept between frames. A state
             // would never be written, and its counters would read as if no changes-only frame had ever been sent, so a
             // caller that passes one without asking for changes is told now.
             if (state is not null)
                 throw new ArgumentException("A query frame state is only used in changes mode; full frames keep nothing between frames.", nameof(state));
-            decode = static frame => SnapshotDecoder.DecodeQuery(frame);
+            decode = DecodeFullQuery;
         }
         else if (frames is QueryFrames.Changes or QueryFrames.ChangesAlways)
         {
-            // This listener's frames are decoded in order against its last result, which the state holds. The state is
-            // claimed before the receiver exists, so one that already has a listener is refused with nothing allocated
-            // or registered.
+            // This listener's frames are decoded in order against its last result, which the state holds, and each
+            // says whether the app is shown it. The state is claimed before the receiver exists, so one that already
+            // has a listener is refused with nothing allocated or registered.
             frameState = state ?? new QueryFrameState();
             frameState.Claim();
             decode = frameState.Decode;
@@ -198,7 +259,8 @@ public static class PeerlessListener
                 snapshot => onSnapshot((FirestoreQuerySnapshot)snapshot),
                 onError,
                 observer);
-            // Full mode calls the shim's original overloads, as it always has.
+            // Full mode calls the shim's original overloads, as it always has. The changes modes pass the app's own
+            // includeMetadataChanges beside the mode.
             return Register(receiver, () => (frames, timeDispatch && receiver.Timed) switch
             {
                 (QueryFrames.Full, true) =>
@@ -233,11 +295,24 @@ public static class PeerlessListener
         ArgumentNullException.ThrowIfNull(onSnapshot);
         ArgumentNullException.ThrowIfNull(onError);
         var receiver = new FrameReceiver(
-            static frame => SnapshotDecoder.DecodeDocument(frame),
+            DecodeDocument,
             snapshot => onSnapshot((FirestoreDocumentSnapshot)snapshot),
             onError,
             observer);
         return Register(receiver, () => PeerlessListeners.Listen(document, receiver, (int)delivery, receiver.Timed, includeMetadataChanges));
+    }
+
+    // The decoders of frames that stand alone. Every one of them is a snapshot the app is shown.
+    private static FirestoreSnapshot DecodeFullQuery(ReadOnlySpan<byte> frame, out bool raised)
+    {
+        raised = true;
+        return SnapshotDecoder.DecodeQuery(frame);
+    }
+
+    private static FirestoreSnapshot DecodeDocument(ReadOnlySpan<byte> frame, out bool raised)
+    {
+        raised = true;
+        return SnapshotDecoder.DecodeDocument(frame);
     }
 
     // If addSnapshotListener itself throws, nothing was registered and Java kept no reference to the receiver: it is

@@ -19,9 +19,6 @@ internal static class Wire
     // where it is costs one array slot and is not counted.
     public const int MaxStructuralChanges = 1024;
 
-    // The cap's name from when it counted every change. Shim-side code outside this library still reads it.
-    public const int MaxChanges = MaxStructuralChanges;
-
     public static class FrameKind
     {
         public const byte Query = 1;

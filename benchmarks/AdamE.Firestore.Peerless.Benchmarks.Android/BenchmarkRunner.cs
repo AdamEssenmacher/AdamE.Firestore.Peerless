@@ -744,6 +744,8 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
             Write($"arrived javaStartNs={arrival.StartNanos} encodeNs={arrival.EncodeNanos} bytes={arrival.Length}");
 
         public void Completed() => Write("callback returned");
+
+        public void Skipped() => Write("frame not raised");
     }
 
     /// <summary>
@@ -1075,7 +1077,8 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
                     FrameDue.FullNotAsked =>
                         "it arrived as a changes-only frame, where the shim should have been backing off: a full "
                         + $"frame, sent without asking what changed (it still had {sittingOut} to send that way)",
-                    _ => $"it arrived as a changes-only frame, which may list at most {Wire.MaxChanges} changes",
+                    _ => "it arrived as a changes-only frame, which may remove, add or move at most "
+                        + $"{Wire.MaxStructuralChanges} documents",
                 };
             }
 

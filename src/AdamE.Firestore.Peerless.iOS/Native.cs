@@ -62,8 +62,10 @@ internal static unsafe class Native
         nint* exception);
 
     /// <summary>
-    /// <see cref="ListenQuery"/> with <c>frames</c> choosing what the listener sends (an internal prototype; see
-    /// docs/wire-format.md, version 1.1). An unknown value registers nothing: 0, with the reason in <c>error</c>.
+    /// <see cref="ListenQuery"/> with <c>frames</c> choosing what the listener sends (see docs/wire-format.md,
+    /// version 1.1). In a changes mode the listener is registered with metadata changes whatever
+    /// <c>includeMetadataChanges</c> says; that argument is what the app asked for and decides which snapshots the
+    /// app is shown. An unknown <c>frames</c> registers nothing: 0, with the reason in <c>error</c>.
     /// </summary>
     [DllImport(Library, EntryPoint = "adame_peerless_listen_query_frames")]
     public static extern nint ListenQueryFrames(

@@ -9,7 +9,10 @@ internal enum FrameDue
     /// <summary>The shim is backing off: it sends the whole result without asking what changed.</summary>
     FullNotAsked,
 
-    /// <summary>The shim asks, but the list has more entries than one frame may hold, so it sends the whole result.</summary>
+    /// <summary>
+    /// The shim asks, but the list has more structural changes (removals, additions, moves) than one frame may hold,
+    /// so it sends the whole result.
+    /// </summary>
     FullTooLong,
 }
 
@@ -27,8 +30,11 @@ internal enum FrameDue
 /// large list the shim sends the next snapshots in full without asking: one, then twice as many after each further
 /// large list, up to <see cref="MaxBackoff"/>. The first list that is not large ends that. A list is large when its
 /// entries and the documents it carries (every entry but a removal) together outnumber the result. A list the shim
-/// did ask for is sent as a changes-only frame however much it carries, unless it has more entries than a frame may
-/// hold. Such a list is sent in full, and is large or not by the same count as any other.
+/// did ask for is sent as a changes-only frame however much it carries, unless it has more structural changes
+/// (removals, additions, and modifications that move their document) than a frame may hold; documents modified where
+/// they are don't count toward that. Such a list is sent in full. It is large by the same count as any other, and
+/// also when its structural changes are more than a quarter of the result. Of structural changes this class is told
+/// only the removals: its callers' other entries are documents modified where they are.
 /// </para>
 /// <para>
 /// A new listener has nothing to sit out, and its first snapshot is not one the rule counts (there is nothing to
@@ -60,9 +66,9 @@ internal sealed class ChangesBackoff
             return FrameDue.FullNotAsked;
         }
 
-        bool tooLong = changes > Wire.MaxChanges;
+        bool tooLong = removed > Wire.MaxStructuralChanges;
         long carried = changes - removed;
-        if (changes + carried > size)
+        if (changes + carried > size || (tooLong && 4L * removed > size))
             backoff = backoff == 0 ? 1 : Math.Min(2 * backoff, MaxBackoff);
         else
             backoff = 0;

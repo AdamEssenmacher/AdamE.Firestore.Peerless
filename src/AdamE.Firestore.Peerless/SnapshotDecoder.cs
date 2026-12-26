@@ -124,18 +124,6 @@ public static class SnapshotDecoder
     public static FirestoreSnapshot Decode(ReadOnlySpan<byte> frame) => Decode(frame, state: null, out _);
 
     /// <summary>
-    /// As <see cref="DecodeQuery(ReadOnlySpan{byte}, QueryFrameState, out bool)"/>, without saying whether the
-    /// listener is to be shown the snapshot, which no listener may go without knowing. Kept only until the platform
-    /// receivers call that overload, and deleted with their change (see the one-argument
-    /// <see cref="QueryFrameState.Decode(ReadOnlySpan{byte})"/>).
-    /// </summary>
-    /// <exception cref="PeerlessFormatException">
-    /// The frame is malformed, is not a query frame, is out of sequence or does not fit the last result.
-    /// </exception>
-    internal static FirestoreQuerySnapshot DecodeQuery(ReadOnlySpan<byte> frame, QueryFrameState state) =>
-        DecodeQuery(frame, state, out _);
-
-    /// <summary>
     /// Decodes the next frame of a query listener in changes mode: a query snapshot frame carrying its sequence
     /// number, or a changes-only frame, which is applied to the result <paramref name="state"/> kept from the frame
     /// before. The state is written only once the whole frame has been accepted. Also says whether the listener is to

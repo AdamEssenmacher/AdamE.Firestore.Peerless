@@ -271,6 +271,12 @@ internal sealed class PeerlessSampler : IFrameObserver, ISampler
         pending = null;
     }
 
+    // A frame the app isn't shown: no callback ran, so it gives no sample, and what encoding, decoding and applying it
+    // cost is in no row. Its changes are in the state's counters, so the next sample's FrameCounts include them.
+    public void Skipped()
+    {
+    }
+
     public void Completed()
     {
         ProbeReading after = ProbeReading.Take();

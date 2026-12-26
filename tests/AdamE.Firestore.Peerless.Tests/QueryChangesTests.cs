@@ -1883,9 +1883,8 @@ public sealed class QueryChangesTests
         new(path, true, metadata, new FirestoreMap([KeyValuePair.Create("n", FirestoreValue.FromInteger(n))]));
 }
 
-// The entry the tests that don't care whether a frame is raised decode through. The core's own one-argument Decode
-// does the same and, being a member, is the one a call binds to for as long as it exists; it goes when the platform
-// receivers stop using it (a listener must know whether a frame is raised), and these tests then bind here unchanged.
+// The entry the tests that don't care whether a frame is raised decode through. The core has no such entry of its
+// own: a listener must know whether a frame is raised, so its only Decode says so.
 internal static class QueryFrameStateTestExtensions
 {
     public static FirestoreQuerySnapshot Decode(this QueryFrameState state, ReadOnlySpan<byte> frame) => state.Decode(frame, out _);
