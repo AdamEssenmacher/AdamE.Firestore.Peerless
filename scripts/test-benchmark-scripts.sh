@@ -298,6 +298,7 @@ contains "lost launch: recorded" "The app never got its launch." "$(cat "$state"
 mode_run() { # <run dir> <its mode> <copy to> <the copy's mode>
   local file
   cp -R "$1" "$3"
+  [ "$2" != "$4" ] || return 0 # GNU mv refuses to rename a file to its own name
   for file in "$3/$2"-*; do mv "$file" "$3/$4-${file##*/"$2"-}"; done
 }
 mode_run "$sample_run" peerless-direct "$work/frames-run" peerless-changes
