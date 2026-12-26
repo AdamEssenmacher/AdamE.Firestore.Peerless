@@ -126,39 +126,58 @@ disown "$reader" # no "Terminated" notice when the trap stops it
 trap 'kill "$reader" 2>/dev/null || true; rm -f "$log"' EXIT
 adb -s "$serial" shell am start -n "$activity" --es run "$run" --ez compat "$compat" --es fixture "$fixture" --ez restart "$restart" --es frames "$frames" >/dev/null
 
-# This run's lines: everything the app logged under its tag after its own begin marker.
-lines() { tr -d '\r' <"$log" | awk -v begin="MANAGED_TESTS_BEGIN $run" '$0 == begin { on = 1; next } on'; }
+# This run's lines of a log: everything the app logged under its tag after its own begin marker.
+lines() { tr -d '\r' | awk -v begin="MANAGED_TESTS_BEGIN $run" '$0 == begin { on = 1; next } on'; }
 summary() { grep -o 'MANAGED_TESTS passed=[0-9]* failed=[0-9]*' <<<"$1" | tail -n 1 || true; }
-# The app's process ID, "gone" when the device says it has none, or nothing when adb could not ask the device: a
-# connection that failed once is no sign of a crash.
+# The app's process ID, "gone" when the device says it has none, or nothing when adb could not ask the device.
 process() { adb -s "$serial" shell "pidof $package || echo gone" 2>/dev/null | tr -d '\r' || true; }
-# Polls until the summary appears, the process dies (a crash), or the timeout.
+# Polls until the summary appears, the process dies (a crash), or the timeout. A connection that failed once is no
+# sign of a crash, but a device adb has not reached 30 times in a row isn't coming back.
 output=""
+state=""
+unreached=0
 for ((waited = 0; waited < timeout_seconds; waited++)); do
-  output="$(lines)"
+  output="$(lines <"$log")"
   [[ -n "$(summary "$output")" ]] && break
-  if ((waited > 5)) && [[ "$(process)" == gone ]]; then
-    sleep 1 # let the reader catch up with a summary logged just before exiting
-    output="$(lines)"
-    break
+  if ((waited > 5)); then
+    state="$(process)"
+    if [[ "$state" == gone ]]; then
+      sleep 1 # let the reader catch up with a summary logged just before exiting
+      output="$(lines <"$log")"
+      break
+    elif [[ -n "$state" ]]; then
+      unreached=0
+    elif ((++unreached == 30)); then
+      break
+    fi
   fi
   sleep 1
 done
+# The reader ends with the connection it had, so a run may have passed without its last lines getting here. Through
+# "adb shell", because "adb logcat" waits forever for a device that is gone.
+if [[ -z "$(summary "$output")" ]]; then
+  again="$(adb -s "$serial" shell "logcat -d -v raw -s '$tag:I' -T '$since'" 2>/dev/null | lines || true)"
+  [[ -z "$(summary "$again")" ]] || output="$again"
+fi
 result="$(summary "$output")"
 
 [[ -z "$output" ]] || printf '%s\n' "$output"
 if [[ -z "$result" ]]; then
-  if [[ "$(process)" == gone ]]; then
+  if [[ "$state" == gone ]]; then
     echo "The app ended after about ${waited}s without its MANAGED_TESTS line." >&2
-  else
+  elif [[ -n "$state" ]]; then
     echo "No MANAGED_TESTS line within ${timeout_seconds}s, and the app hasn't ended." >&2
+  else
+    echo "No MANAGED_TESTS line after about ${waited}s, and adb can't reach $serial to ask about the app." >&2
   fi
   # A CI emulator is gone by the time anyone reads this, so say here what Android knows: why the app's processes ended
-  # (the force-stop before this launch is one of them), what a crash logged, and the last warnings of the system.
+  # (the force-stop before this launch is one of them), what a crash logged, on .NET's side too, and the last warnings
+  # of the system.
   {
     echo "--- exit reasons"; adb -s "$serial" shell dumpsys activity exit-info "$package" | head -n 60
-    echo "--- crash log"; adb -s "$serial" logcat -d -b crash -v threadtime -T "$since" | tail -n 200
-    echo "--- warnings"; adb -s "$serial" logcat -d -b main,system -v threadtime -T "$since" '*:W' | tail -n 100
+    echo "--- crash log"; adb -s "$serial" shell "logcat -d -b crash -v threadtime -T '$since'" | tail -n 200
+    echo "--- .NET"; adb -s "$serial" shell "logcat -d -v threadtime -T '$since' -s DOTNET:V" | tail -n 100
+    echo "--- warnings"; adb -s "$serial" shell "logcat -d -b main,system -v threadtime -T '$since' '*:W'" | tail -n 100
   } >&2 || true
   exit 1
 fi
