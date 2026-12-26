@@ -320,7 +320,7 @@ class PhysicalQualification(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             fixture(root, "iphone")
-            for phase, listeners, least in (("stress", 2000, 1), ("lifecycle", 5, 6)):
+            for phase, listeners, least in (("stress", 2000, 1250), ("lifecycle", 5, 6)):
                 file = next(root.glob(f"{phase}/*/*-run.txt"))
                 original = file.read_text()
                 said = f"listenerResult: {phase}: 100 documents, all checked in every callback"

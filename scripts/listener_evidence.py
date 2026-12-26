@@ -50,8 +50,10 @@ def listener_result(lines, phase, frames):
         return None
     match = re.fullmatch(rf"listenerResult: {phase}: ([1-9]\d*) documents, all checked in every callback", said[0])
     require(len(said) == 1 and match and frames, "Malformed or repeated listener result.")
-    # In the lifecycle check the persistent listener alone gets six updates, each of one document.
-    least = {"stress": 1, "lifecycle": 6}[phase]
+    # The updates that no timing can fold into a listener's first result, each of one document. Stress: in the 125
+    # groups of four cycles that wait for the first results, three subjects get one, and so do the witnesses beside
+    # them, and every witness gets the later write. Lifecycle: six versions reach the persistent listener.
+    least = {"stress": 125 * (3 + 3 + 4), "lifecycle": 6}[phase]
     require(frames["frames"] == "full" or frames["changes_only"] >= least,
             "Listeners were sent too few changes-only query frames.")
     return int(match[1])

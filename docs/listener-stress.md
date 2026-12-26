@@ -126,6 +126,9 @@ REST triggers callback disposal or an external race. The witness must observe a 
 subject stops. A seeded shuffle covers four schedules in every group of four cycles. The subject stops
 before first delivery, inside its own callback, while a callback is active, or from two workers
 released together. Android alternates direct and byte-array delivery. GC pressure is seeded too.
+A listener's first result often holds the cycle's first write already, and it is always a full frame. In every
+other group of four cycles both listeners therefore have their first results before that write, so the subject stops
+in or after a changes-only frame.
 
 Version v writes the document at v modulo 100, so the newest version in a result says what each of the
 100 documents must hold. Every callback checks all of them. A lost, misplaced or stale change fails the run.
@@ -134,8 +137,9 @@ The listeners get [changes-only frames](mobile-api.md#how-query-snapshots-are-de
 `PEERLESS_FULL_QUERY_FRAMES=1` for the same run with full frames. The `queryFrames: stress:` line of the run
 file says which frames they got and how many. The `listenerResult: stress:` line says how many documents they
 listened to. Runs without it, from before that check was added, listened to a single document. A report of a run
-that has it is refused if the listeners asked for changes-only frames and got none. The lifecycle check below takes
-the same setting and writes the same two lines with `lifecycle:`.
+that has it is refused if the listeners asked for changes-only frames and got fewer than the updates that can't
+have been part of a first result: 1,250 in 1,000 cycles. The lifecycle check below takes the same setting and
+writes the same two lines with `lifecycle:`.
 
 Replay with the same seed and .NET version to repeat the schedule. OS scheduling and SDK timing vary.
 

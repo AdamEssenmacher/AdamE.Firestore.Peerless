@@ -54,6 +54,8 @@ static async Task<string[]> Exercise(int seed, bool broken = false, Exception? w
 {
     List<string> log = [];
     List<Subscription> listeners = [];
+    int started = 0;
+    long current = 1;
     object sync = new();
     IDisposable Listen(int _, Action<long> callback, Action<Exception> error)
     {
@@ -66,13 +68,27 @@ static async Task<string[]> Exercise(int seed, bool broken = false, Exception? w
     {
         if (version == 2 && writeFailure is not null)
             throw writeFailure;
-        Subscription[] current;
-        lock (sync) current = listeners.ToArray();
-        foreach (Subscription listener in current)
+        Subscription[] all;
+        lock (sync)
+        {
+            all = listeners.ToArray();
+            current = version;
+        }
+        foreach (Subscription listener in all)
             listener.Deliver(version);
     });
 
-    var stress = new ListenerStress(action => { action(); return Task.CompletedTask; }, Listen, Write,
+    // As on a main queue, a listener's first result comes after the action that registered it.
+    Task OnMain(Action action)
+    {
+        action();
+        foreach (Subscription listener in listeners[started..])
+            listener.Deliver(current);
+        started = listeners.Count;
+        return Task.CompletedTask;
+    }
+
+    var stress = new ListenerStress(OnMain, Listen, Write,
         _ => { GC.Collect(); return Task.CompletedTask; }, log.Add);
     await stress.Run(12, seed);
     if (!log.Last().StartsWith($"passed seed={seed} cycles=12 registered=24 disposed=24", StringComparison.Ordinal))
