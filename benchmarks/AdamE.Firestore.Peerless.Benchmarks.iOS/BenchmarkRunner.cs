@@ -996,6 +996,11 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
                     await PrepareUpdate(collection, BenchmarkPlan.DocumentId(write % 50), write)().ConfigureAwait(false);
                     if (write == 0)
                         trace?.Write("first write completed");
+                    // For each write the Firestore emulator sends the whole result again. Written without a pause, the
+                    // documents change faster than those answers arrive, and now and then the backlog grows until a new
+                    // listener's first result waits behind a minute's worth of older ones and the check times out.
+                    // Paced, frames still arrive faster than a callback here returns.
+                    await Task.Delay(5).ConfigureAwait(false);
                 }
             });
 
