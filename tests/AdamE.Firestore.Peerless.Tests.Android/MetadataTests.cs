@@ -8,7 +8,7 @@ namespace AdamE.Firestore.Peerless.Tests.Android;
 
 internal sealed partial class MetadataTests : MetadataScenario
 {
-    public static IReadOnlyList<TestCase> Cases(string fixture, bool restart, bool changes = false)
+    public static IReadOnlyList<TestCase> Cases(string fixture, bool restart, FramesPass pass)
     {
         var tests = new Lazy<MetadataTests>(() => new MetadataTests(fixture));
         TestCase[] cases = restart
@@ -21,7 +21,7 @@ internal sealed partial class MetadataTests : MetadataScenario
                 new("terminal-recovery", () => tests.Value.Recovery(), TimeoutSeconds: 90),
                 new("snapshot-semantics", () => tests.Value.Semantics(), TimeoutSeconds: 90),
             ];
-        return changes ? OverChangesFrames(cases, tests, restart) : cases;
+        return OverFrames(cases, tests, restart, pass);
     }
 
     private readonly FirebaseFirestore db;
@@ -46,9 +46,8 @@ internal sealed partial class MetadataTests : MetadataScenario
         document = collection.Document(Document);
     }
 
-    // What the public overload does in an ordinary pass, but with full frames in every pass: the warm listener is
-    // compared with nothing, so when the cases run over changes-only frames it must not be what shows that this case
-    // decoded some.
+    // Full frames in every pass: the warm listener is compared with nothing, so in the passes that run over
+    // changes-only frames it must not be what shows that this case decoded some.
     protected override IDisposable Warm(WarmQuery warm) =>
         PeerlessListener.Listen(query, warm.Record, warm.Fail, FrameDelivery.DirectBuffer, observer: null,
             includeMetadataChanges: true, frames: QueryFrames.Full);

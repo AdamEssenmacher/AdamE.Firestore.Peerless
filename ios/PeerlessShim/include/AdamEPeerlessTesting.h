@@ -26,4 +26,38 @@ void *adame_peerless_testing_listen(void *context, adame_peerless_frame_callback
 /// allocated.
 void adame_peerless_testing_fail_next_writer_allocation(void);
 
+/// What a listener in changes mode knows (all zero for any other listener), and its writer's buffer size. About the
+/// frame it last delivered: whether the next snapshot may build on it and how many documents its result had. About
+/// the snapshot it last saw, sent or not: that there was one, its two metadata flags, and, if it had pending writes,
+/// how many entries the change list built for it had (0 if none was built, or if it had no pending writes). Then how
+/// many frames were delivered, and the back-off (snapshots still to be sent in full without asking what changed, and
+/// how many the last large change list asked for).
+typedef struct {
+    BOOL baseValid;
+    uint32_t baseCount;
+    BOOL seenFirst;
+    BOOL prevPending;
+    BOOL prevFromCache;
+    NSUInteger prevPendingEntries;
+    uint32_t sent;
+    int quiet;
+    int backoff;
+    size_t writerCapacity;
+} AdamEPeerlessTestingState;
+
+/// `listener` is what a listen function returned, not yet removed. Reads without locking when called on the thread
+/// that is inside this listener's callback (from on_frame or on_error), and under the listener's lock otherwise.
+AdamEPeerlessTestingState adame_peerless_testing_state(void *listener);
+
+/// The listener's rules that are static in the shim. Whether the sizes of the base and of the new result alone say
+/// the snapshot is sent in full; whether a change list of `changes` entries, of which `structural` are not
+/// replacements in place, that carries `carried` documents is large for a result of `size`; the longest change list
+/// that is sent for a snapshot the app isn't shown, over a result of `size`; and how long the back-off is after one
+/// more large list.
+BOOL adame_peerless_testing_sizes_say_full(uint32_t baseCount, NSInteger size);
+BOOL adame_peerless_testing_changes_large(NSUInteger changes, NSUInteger carried, NSUInteger structural,
+                                          NSUInteger size);
+NSUInteger adame_peerless_testing_max_not_raised_changes(NSUInteger size);
+int adame_peerless_testing_next_backoff(int backoff);
+
 NS_ASSUME_NONNULL_END

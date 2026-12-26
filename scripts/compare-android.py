@@ -11,13 +11,17 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.append(str(Path(__file__).resolve().parent))  # python3 -I leaves scripts/ off sys.path
+from frames_proof import (PATTERN_PHASES, RULE, SHIPS, asked_from_cold, back_off, bulk_repeated, completed_proof,
+                          frames_proof, kinds_apart, one_bulk_length, one_frames_format, query_frames)
+from pattern_tables import Patterns, kind_rank
 from settle_points import after_settle, kind_of, last_settled, settle_points
 
 out = Path(sys.argv[1])
 MODES = ["peered", "peered-changes", "peerless-direct", "peerless-changes", "peerless-bytes"]
 # The phases compared, in the order their rows come. "bulk" is the opt-in phase (--ei bulkUpdates N) where one commit
-# changes many documents of a 1,000-document query; a run without it has no such rows.
-PHASES = ["query", "document", "bulk"]
+# changes many documents of a 1,000-document query; a run without it has no such rows. The pattern phases are opt-in
+# too (--es pattern local,churn; scripts/pattern_tables.py has their sections).
+PHASES = ["query", "document", "bulk", *PATTERN_PHASES]
 
 
 def mode_of(run):
@@ -62,73 +66,11 @@ def case_kind(settles, row):
     """The sample's kind as the tables name it. A bulk update straight after a settle point gets a row of its own, as
     an ordinary update does (kind_of): it is the cheapest of its kind of frame in every mode, and how many of a
     case's callbacks it is depends on how many updates the run asked for. (A peerless-changes case can be two kinds
-    of frame, and either row may hold both: the last section tells them apart.)"""
+    of frame, and either row may hold both: frame_kinds tells them apart.)"""
     kind = kind_of(settles, row)
     if row["phase"] == "bulk" and kind.startswith("update-") and after_settle(settles, row):
         return f"{kind}, after a settle"
     return kind
-
-
-# How the app says a peerless-changes bulk callback arrived (BenchmarkRunner.BulkArrived), when it arrived as the
-# shim's rule sends it. Nothing else is read: a full frame names why the rule sent one (a run from before the
-# back-off says "(fallback)", a frame the shim no longer sends, and a full frame the rule did not send names no
-# reason), and the line of a callback that failed its run goes on to say so, whichever kind of frame it was.
-BULK_LINE = re.compile(r"bulk: (update-\d+) (\d+): \d+ of \d+ documents changed in the callback; "
-                       r"(changes-only frame listing \d+ changes|full frame \((?:backing off|too many changes to "
-                       r"list)\))(?:; \d+ bytes)?$")
-
-
-def frames_proof(run, run_text, rows):
-    """For a peerless-changes run: stops unless its run file shows which kind of frame every row measured. The app
-    fails a run whose frames are not what its rows are for, but a failed or cut-short run's folder can be given here
-    as well, and its full-frame rows would be pooled under this mode's name. Notes on each bulk row which kind of
-    frame it measured."""
-    sizes = sorted({int(row["size"]) for row in rows if row["phase"] == "query"})
-    for size in sizes:
-        said = re.findall(rf"^frames: query {size}: .*$", run_text, re.M)
-        if not said:
-            sys.exit(f"{run}: a peerless-changes run with no 'frames: query {size}:' line in its run file, so nothing "
-                     "shows that its updates arrived as changes-only frames. Leave the run out.")
-        # The app writes one when the size's listener ends. Two are two listeners' worth, and which of them the
-        # samples are of is then anyone's guess.
-        if len(said) > 1:
-            sys.exit(f"{run}: {len(said)} 'frames: query {size}:' lines in its run file, where a run writes one, so "
-                     "the run file is not of one run. Leave the run out.")
-        line = re.fullmatch(r".*; (\d+) update callbacks: full \+(\d+), changes \+(\d+)", said[0])
-        if not line or line.group(2) != "0" or line.group(3) != line.group(1):
-            sys.exit(f"{run}: not every query {size} update arrived as a changes-only frame ({said[0]}). "
-                     "Leave the run out.")
-        # The line's counts agree with each other, which says nothing about the samples: they have to be of as
-        # many update callbacks as the line counted, or it is another run's line (or no update was counted at all).
-        updates = sum(1 for row in rows if row["phase"] == "query" and int(row["size"]) == size and row["kind"] == "update")
-        if int(line.group(1)) != updates:
-            sys.exit(f"{run}: its run file counts {line.group(1)} query {size} update callbacks ({said[0]}), but its "
-                     f"samples have {updates}, so the run file and the samples are not of the same callbacks. "
-                     "Leave the run out.")
-    # A bulk case is both kinds of frame once the shim backs off, so each bulk row is given the kind its callback
-    # arrived as (row["frame"]): the run file has a 'bulk:' line per callback, named by case and sequence as the
-    # sample is. Every row needs its line and every line its row, or the two files are not of the same callbacks.
-    arrived = {}
-    for line in re.findall(r"^bulk: .*$", run_text, re.M):
-        said = BULK_LINE.match(line)
-        if not said:
-            sys.exit(f"{run}: a 'bulk:' line that is neither a changes-only frame nor a full frame sent while "
-                     f"backing off ({line}). A failed run has such lines, and so has one from before the back-off, "
-                     "which measured another rule (or named these frames otherwise). Leave the run out.")
-        callback = (said.group(1), said.group(2))
-        if callback in arrived:
-            sys.exit(f"{run}: two 'bulk:' lines for {' '.join(callback)}. Leave the run out.")
-        arrived[callback] = "changes" if said.group(3).startswith("changes-only") else "full"
-    for row in rows:
-        if row["phase"] != "bulk" or not row["kind"].startswith("update-"):
-            continue
-        row["frame"] = arrived.pop((row["kind"], row["seq"]), None)
-        if row["frame"] is None:
-            sys.exit(f"{run}: no 'bulk:' line for the bulk sample {row['kind']} {row['seq']}, so nothing shows "
-                     "which kind of frame it measured. Leave the run out.")
-    if arrived:
-        sys.exit(f"{run}: 'bulk:' lines with no sample ({', '.join(' '.join(c) for c in sorted(arrived))}), so the "
-                 "run file and the samples are not of the same callbacks. Leave the run out.")
 
 
 samples = defaultdict(list)  # (mode, phase, size, kind) -> rows
@@ -137,6 +79,8 @@ settled = defaultdict(list)  # (mode, phase, size, point) -> gref
 art = defaultdict(list)      # (mode, phase, size, point) -> ART global refs
 notes = []
 bulk_updates = set()         # how many times the runs with a bulk phase repeated each of its cases
+patterns = Patterns(direct="peerless-direct", encode="java_encode_us", unit="KB", native="the Java writer")
+ships = set()                # whether each peerless-changes run file says which frames its listeners used
 for run in runs:
     mode = mode_of(run)
     run_settled = list(csv.DictReader(open(run / f"{mode}-settled.csv")))
@@ -157,6 +101,9 @@ for run in runs:
             base = last_settled(settles, row)
             if base is not None:
                 row["gref_peak_over_settled"] = str(float(row["gref_peak"]) - base)
+        # A pattern row is named once its run file has said which snapshot it is of (below).
+        if row["phase"] in PATTERN_PHASES:
+            continue
         # Updates that come straight after a settle point are reported on their own, in every mode: forced GCs at the
         # settle point make some of the following peered callbacks run GC storms (see results/android-peered).
         kind = case_kind(settles, row)
@@ -164,31 +111,31 @@ for run in runs:
         if row["phase"] == "bulk" and row["kind"].startswith("update-"):
             row["settled"] = after_settle(settles, row)
             commits[(mode, int(row["size"]), row["kind"])].append(row)
+    # Which frames the run's listeners really used, where its run file says (runs from before it did say nothing):
+    # a run whose listeners used other frames than its mode is named for is refused.
+    frames = query_frames(run, run_text, mode, run_rows)
     if mode == "peerless-changes":
+        ships.add(bool(frames))
         frames_proof(run, run_text, run_rows)
+    pattern_rows = [row for row in run_rows if row["phase"] in PATTERN_PHASES]
+    if pattern_rows:
+        for row, kind in patterns.add(run, run_text, mode, pattern_rows, settles, frames):
+            samples[(mode, row["phase"], int(row["size"]), kind)].append(row)
     has_bulk = any(row["phase"] == "bulk" for row in run_rows)
+    # A run that failed or was cut short is not pooled when its samples can include the callback that failed it
+    # (frames_proof.completed_proof says which runs those are).
     if has_bulk or mode == "peerless-changes":
-        # The app writes a sample before it checks the callback it is of: a bulk callback's in every mode
-        # (BenchmarkPhases: Record, then BulkArrived), and every update's in peerless-changes (the result it
-        # rebuilt is checked after it). So the samples of a run that failed there include the callback that failed
-        # it, and only the run file says so: its lines can read as well as a good run's. A run that did not
-        # complete is not pooled. One outcome line, as the app writes, so this and the Runs table read the same.
-        outcomes = re.findall(r"^outcome: (.*)$", run_text, re.M)
-        if outcomes != ["completed"]:
-            sys.exit(f"{run}: a {'run with bulk rows' if has_bulk else 'peerless-changes run'} whose run file does "
-                     "not say 'outcome: completed' "
-                     f"({', '.join('outcome: ' + ended for ended in outcomes) if outcomes else 'no outcome line'}). "
-                     "Such a callback's sample is written before the callback is checked, so the samples of a "
-                     "failed or cut-short run can include the callback that failed it. Leave the run out.")
+        completed_proof(run, run_text, has_bulk)
     if has_bulk:
-        repeated = re.search(r"^bulkUpdates: (\d+) per case", run_text, re.M)
-        bulk_updates.add(int(repeated.group(1)) if repeated else None)
+        bulk_updates.add(bulk_repeated(run_text))
     summary = (run / "summary.md").read_text() if (run / "summary.md").exists() else ""
     summary = summary.split("## ART's JNI tables", 1)[1] if "## ART's JNI tables" in summary else ""
     for m in re.finditer(r"^\| (\w+) \| (\d+) \| ([\w-]+) \| (\d+) \| (\d+) \|", summary, re.M):
         if m.group(1) in ("query", "document"):
             art[(mode, m.group(1), int(m.group(2)), m.group(3))].append(int(m.group(4)))
-    host = (run / "host.txt").read_text() if (run / "host.txt").exists() else ""
+    # The phases a failed run finished can be pooled by naming its pending/ folder. Its name and host.txt are the parent's.
+    home = run.parent if run.name == "pending" else run
+    host = (home / "host.txt").read_text() if (home / "host.txt").exists() else ""
     loads = re.findall(r"load averages?: ([\d.]+)", host)
     # The last verify note wins: a check that noted its verdict and then threw is noted again as THREW. Pipes are
     # escaped so the note stays in its Markdown table cell.
@@ -201,7 +148,7 @@ for run in runs:
         verify = (f"{verify if verify else '?'}; changes-only frames: "
                   + (changes_only[-1].replace("|", "\\|") if changes_only else "?"))
     outcome = re.search(r"^outcome: (.*)$", run_text, re.M)
-    notes.append(f"| {run.name} | {mode} | {outcome.group(1) if outcome else '?'} | "
+    notes.append(f"| {home.name} | {mode} | {outcome.group(1) if outcome else '?'} | "
                  f"{' → '.join(loads) if loads else '?'} | {verify if verify else '?'} |")
 
 
@@ -214,18 +161,25 @@ def cell(value, digits=1):
     return "–" if value is None else f"{value:,.{digits}f}"
 
 
+def frame_kinds(rows):
+    """The callbacks of a table's row apart by the kind of frame they arrived as, as (its words, its callbacks): one
+    entry without words when they are of one kind (frames_proof.kinds_apart), and in the comparisons published before
+    changes-only frames shipped, which gave one figure for both."""
+    return kinds_apart(rows) if SHIPPED else [("", rows)]
+
+
 present = [m for m in MODES if any(k[0] == m for k in samples)]
 # Kinds sort by name, a number in one by its value (update-250 before update-1000).
 cases = sorted({k[1:] for k in samples},
-               key=lambda c: (PHASES.index(c[0]), c[1], re.sub(r"\d+", lambda n: n.group().zfill(9), c[2])))
+               key=lambda c: (PHASES.index(c[0]), c[1], kind_rank(c[0], c[2]),
+                              re.sub(r"\d+", lambda n: n.group().zfill(9), c[2])))
 bulk = any(c[0] == "bulk" for c in cases)
-# How often the bulk phase settles follows from how many times it repeats a case, and what a callback costs follows
-# from how many came since the last settle: runs that repeated their cases a different number of times measured
-# different things under one name.
-if len(bulk_updates) > 1:
-    sys.exit("The runs with a bulk phase repeated each case a different number of times (bulkUpdates: "
-             + ", ".join(sorted("unknown" if n is None else str(n) for n in bulk_updates))
-             + "), so their bulk rows can't be pooled. Compare runs with one bulkUpdates value.")
+# Runs that repeated the bulk cases a different number of times measured different things under one name.
+one_bulk_length(bulk_updates)
+# Nor are peerless-changes runs of Peerless as it ships and runs of the builds before it one mode's runs.
+one_frames_format(ships)
+# The comparisons published before keep their wording, and their one median over both kinds of frame, word for word.
+SHIPPED = ships == {True}
 
 # Each ordinary mode's figure over Peerless's, when both were run: (mode, the Peerless mode it is divided by, heading).
 RATIOS = [(m, "peerless-direct", f"{m} ÷ direct") for m in ("peered", "peered-changes")
@@ -233,24 +187,27 @@ RATIOS = [(m, "peerless-direct", f"{m} ÷ direct") for m in ("peered", "peered-c
 # The two that send or convert only what changed, against each other.
 if "peered-changes" in present and "peerless-changes" in present:
     RATIOS.append(("peered-changes", "peerless-changes", "peered-changes ÷ peerless-changes"))
-# The shim's back-off, in the words every caption that needs it uses.
-BACKOFF = (" After a snapshot whose change list was large (for documents changed in place: more than half of its "
-           "result changed), the next few are sent in full without asking Firestore what changed, whatever they "
-           "hold: one at first, then twice as many each time it happens again, up to 16. The first snapshot it does "
-           "ask about whose list is not large ends that.")
 CHANGES = (" peered-changes converts only `DocumentChanges`, into a list it keeps; the other modes convert every document. "
            "Its document-listener rows do the same work as peered." if "peered-changes" in present else "")
-CHANGES += (" peerless-changes is Peerless sending a query snapshot as only its changed documents (an internal "
-            "prototype, off by default); .NET applies them to the result it kept." + BACKOFF
+# The runs published before changes-only frames shipped keep the caption they were published with, word for word.
+CHANGES += ((SHIPS + RULE if SHIPPED else
+             " peerless-changes is Peerless sending a query snapshot as only its changed documents (an internal "
+             "prototype, off by default); .NET applies them to the result it kept." + back_off(ships=False))
             + " Its document-listener rows do the same work as peerless-direct."
             if "peerless-changes" in present else "")
+# Where the bulk cases' means are: the last section, unless the pattern phases' sections follow it.
+MEANS = "section *Bulk changes: mean cost per commit*" if patterns else "last section"
 CHANGES += (" In the bulk rows one commit changed that many of the query's 1,000 documents at once (`update-250`: "
             "250 of them), so the listener got them in one snapshot. Each was modified where it is (the query has no "
-            "order or limit), so the bulk rows say nothing about documents added, removed or moved. The last section "
-            "gives each bulk case's means instead of its medians."
+            "order or limit), so the bulk rows say nothing about documents added, removed or moved. The "
+            f"{MEANS} gives each bulk case's means instead of its medians."
             + (" A peerless-changes bulk row can hold both kinds of frame, so its median (and its *frame KB*) is of "
-               "whichever kind the callback in the middle was; the last section tells the kinds apart."
-               if "peerless-changes" in present else "") if bulk else "")
+               f"whichever kind the callback in the middle was; the {MEANS} tells the kinds apart."
+               if "peerless-changes" in present and not SHIPPED else "") if bulk else "")
+CHANGES += (" The callbacks of one peerless-changes row can have arrived as both kinds of frame, which cost nothing "
+            "alike. Such a row gives each kind's median with how many callbacks it is of, and no figure over the two."
+            if SHIPPED and (bulk or patterns) else "")
+CHANGES += patterns.caption()
 
 lines = ["# Android: peered vs Peerless (generated)", "",
          f"Generated by `scripts/compare-android.py` from {len(runs)} runs. Every cell is a median over all callbacks of "
@@ -261,7 +218,7 @@ lines = ["# Android: peered vs Peerless (generated)", "",
          "|---|---|---|---|---|", *notes, ""]
 
 
-SUFFIX = {"document": " (doc)", "bulk": " (bulk)"}
+SUFFIX = {"document": " (doc)", "bulk": " (bulk)", **{phase: f" ({phase})" for phase in PATTERN_PHASES}}
 # The bulk phase settles after every quarter of a case's commits, and after its last.
 BULK_CADENCE = ""
 if bulk:
@@ -272,19 +229,29 @@ if bulk:
                                                    f"every {every} commits of a case and after its last."))
 
 
+def times(ratio):
+    # Two significant figures below 10×, so a ratio near or under 1 (Peerless no faster, or slower) shows.
+    return f"{ratio:,.0f}×" if ratio >= 10 else f"{ratio:.2g}×"
+
+
 def table(title, key, scale, digits, explain):
     lines.extend([f"## {title}", "", explain, "",
                   "| docs | kind | " + " | ".join(present + [name for _, _, name in RATIOS]) + " |",
                   "|---:|---|" + "---:|" * (len(present) + len(RATIOS))])
     for phase, size, kind in cases:
-        values = {m: med(samples.get((m, phase, size, kind), []), key, scale) for m in present}
+        # What a mode's callbacks of the case give: one median, or, for both kinds of frame, one of each.
+        values = {m: [(med(rows, key, scale), len(rows), words)
+                      for words, rows in frame_kinds(samples.get((m, phase, size, kind), []))] for m in present}
         label = f"{size}{SUFFIX.get(phase, '')}"
         ratio = ""
         for mode, over, _ in RATIOS:
-            p, d = values[mode], values[over]
-            # Two significant figures below 10×, so a ratio near or under 1 (Peerless no faster, or slower) shows.
-            ratio += (f" {p / d:,.0f}× |" if p / d >= 10 else f" {p / d:.2g}× |") if p and d else " – |"
-        lines.append(f"| {label} | {kind} | " + " | ".join(cell(values[m], digits) for m in present) + " |" + ratio)
+            # Only peerless-changes has two kinds, and it is only ever divided by.
+            p = values[mode][0][0]
+            ratio += " " + ", ".join((times(p / d) if p and d else "–") + (f" ({words})" if words else "")
+                                     for d, _, words in values[over]) + " |"
+        lines.append(f"| {label} | {kind} | " + " | ".join(
+            ", ".join(cell(value, digits) + (f" ({count} {words})" if words else "") for value, count, words in values[m])
+            for m in present) + " |" + ratio)
     lines.append("")
 
 
@@ -327,19 +294,21 @@ if any(m.startswith("peerless") for m in present):
               + (" For peerless-changes, *Encode* also covers the SDK working out the snapshot's change list, which "
                  "the shim asks for before it writes anything, unless it is backing off: it then sends a full frame "
                  "without asking. *frame KB* shows which was sent"
-                 + (", except in a bulk row, which can hold both kinds." if bulk else ".")
+                 + ("; a row that would hold both kinds is two rows here, each with how many callbacks it is of."
+                    if SHIPPED and (bulk or patterns) else
+                    ", except in a bulk row, which can hold both kinds." if bulk else ".")
                  if "peerless-changes" in present else ""), "",
               "| mode | docs | kind | frame KB | encode ms | encode CPU ms | Java→.NET ms | .NET ms | end-to-end ms |",
               "|---|---:|---|---:|---:|---:|---:|---:|---:|"]
     for m in [m for m in present if m.startswith("peerless")]:
         for phase, size, kind in cases:
-            rows = samples.get((m, phase, size, kind), [])
-            if not rows:
-                continue
-            lines.append(f"| {m} | {size}{SUFFIX.get(phase, '')} | {kind} | "
-                         f"{cell(med(rows, 'frame_bytes', 1024))} | {cell(med(rows, 'java_encode_us', 1000), 2)} | "
-                         f"{cell(med(rows, 'java_encode_cpu_us', 1000), 2)} | {cell(med(rows, 'java_to_dotnet_us', 1000), 2)} | "
-                         f"{cell(med(rows, 'dotnet_us', 1000), 2)} | {cell(med(rows, 'wall_us', 1000), 2)} |")
+            for words, rows in frame_kinds(samples.get((m, phase, size, kind), [])):
+                if not rows:
+                    continue
+                lines.append(f"| {m} | {size}{SUFFIX.get(phase, '')} | {kind}{f', {len(rows)} {words}' if words else ''} | "
+                             f"{cell(med(rows, 'frame_bytes', 1024))} | {cell(med(rows, 'java_encode_us', 1000), 2)} | "
+                             f"{cell(med(rows, 'java_encode_cpu_us', 1000), 2)} | {cell(med(rows, 'java_to_dotnet_us', 1000), 2)} | "
+                             f"{cell(med(rows, 'dotnet_us', 1000), 2)} | {cell(med(rows, 'wall_us', 1000), 2)} |")
     lines.append("")
 
 
@@ -363,13 +332,12 @@ if bulk:
               "slow callback among so few moves a mean as it would not move a median. The tables above give medians, "
               "and a median is what the callback in the middle cost, which says little about a run of commits that "
               "do not all cost alike."
-              + (" In peerless-changes they don't: one case's commits can arrive as both kinds of frame." + BACKOFF
+              + (" In peerless-changes they don't: one case's commits can arrive as both kinds of frame." + back_off(SHIPPED)
                  + " A snapshot it does ask about is sent as a changes-only frame however much of the result changed."
                  f" The cases ran in the order of the rows on one listener, {each}, and the back-off carries from "
                  "one case into the next. So the peerless-changes rows are not like for like: how many of a case's "
                  "commits the shim asked about depends on how many commits a case is and on where the case before "
-                 "left the back-off. From cold, the shim asks about commits 1, 3, 6, 11 and 20 of a run in which "
-                 "each changes more than half, and about every 17th after that; a case that follows such a run "
+                 "left the back-off. " + asked_from_cold(SHIPPED) + "; a case that follows such a run "
                  "starts already backed off."
                  if "peerless-changes" in modes else "")
               + (" The last column is the peerless-changes mean wall time over peerless-direct's." if both else ""), "",
@@ -381,7 +349,7 @@ if bulk:
         ratio = ""
         if both:
             p, d = mean(rows["peerless-changes"], "wall_us"), mean(rows["peerless-direct"], "wall_us")
-            ratio = (f" {p / d:,.0f}× |" if p / d >= 10 else f" {p / d:.2g}× |") if p and d else " – |"
+            ratio = f" {times(p / d)} |" if p and d else " – |"
         lines.append(f"| {size} (bulk) | {kind} | " + " | ".join(
             f"{len(rows[m])} | {cell(mean(rows[m], 'wall_us', 1000), 2)} | "
             f"{cell(mean(rows[m], 'thread_cpu_us', 1000), 2)} | {cell(mean(rows[m], 'alloc_bytes', 1024), 0)}"
@@ -409,6 +377,8 @@ if bulk:
                                           f"{cell(med(apart[settled], 'java_encode_us', 1000), 2)}"
                                           for settled in (False, True)) + " |")
         lines.append("")
+
+lines += patterns.sections(present)
 
 out.write_text("\n".join(lines) + "\n")
 print("\n".join(lines))

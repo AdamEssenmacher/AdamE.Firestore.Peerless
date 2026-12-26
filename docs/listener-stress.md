@@ -5,6 +5,8 @@
 [December 18 device results](../results/device-qualification/20261218/README.md) include stress
 checkpoints and lifecycle traces from the Pixel 9 Pro XL and iPhone SE. The
 [December 23 checks](../results/device-qualification/20261223/README.md) exercise OS suspension.
+Both were run with full frames, before changes-only frames became the default for query listeners.
+They are no evidence for that default.
 
 Use a clean checkout with .NET 11 and the appropriate mobile workloads. Run on one explicitly selected
 test device at a time. The read-only preflight checks device identity and readiness, signing inputs on
@@ -124,6 +126,10 @@ triggers callback disposal or an external race. The witness must observe a later
 subject stops. A seeded shuffle covers four schedules in every group of four cycles. The subject stops
 before first delivery, inside its own callback, while a callback is active, or from two workers
 released together. Android alternates direct and byte-array delivery. GC pressure is seeded too.
+The listeners get [changes-only frames](mobile-api.md#how-query-snapshots-are-delivered), as an app's do. Set
+`PEERLESS_FULL_QUERY_FRAMES=1` for the same run with full frames. The `queryFrames: stress:` line of the run
+file says which frames they got and how many. The lifecycle check below takes the same setting and writes
+a `queryFrames: lifecycle:` line.
 Replay with the same seed and .NET version to repeat the schedule. OS scheduling and SDK timing vary.
 
 Inspect the launch directory printed by the runner. The run file records seed, cycle, schedule,

@@ -7,6 +7,16 @@
 # Usage: scripts/test-ios-managed.sh [--compat] <simulator-udid>
 # --compat runs metadata, query and offline parity against demo-peerless on 127.0.0.1:8181.
 # scripts/test-compatibility.py ios <simulator-udid> manages the Firestore emulator.
+# It runs them three times, naming the pass in PEERLESS_COMPAT_FRAMES, which decides what the public query overloads
+# ask the shim for:
+#   default         nothing is set: what an app gets, which is changes-only frames (with the back-off) on an instance
+#                   whose callback queue is the main queue. Also the pass when the variable is unset or empty.
+#   full            the app has set the AdamE.Firestore.Peerless.FullQueryFrames switch: full frames only, and the pass
+#                   fails if one changes-only frame was decoded.
+#   changes-always  the library's test override: a changes-only frame wherever the shim would consider one.
+# Every pass also runs the cases about changes-only frames, each beside an ordinary binding listener. The receiver
+# tests (without --compat) run once, with nothing set, and ask for each mode themselves. Two of the cases are seeded
+# random runs; SIMCTL_CHILD_PEERLESS_SEED=<number> in the environment chooses another of each.
 set -euo pipefail
 
 compat=0
@@ -26,12 +36,20 @@ bundle="com.adame.firestore.peerless.tests"
 timeout_seconds=120
 
 fixture=unused
+frames=default
 if [[ "$compat" == 1 ]]; then
-  # Five cases allow 290 seconds, plus startup and logging.
-  timeout_seconds=330
+  # Five cases allow 290 seconds, plus startup and logging. Every pass adds a check that it was applied and a count
+  # check (10 seconds each), and the cases about changes-only frames: twenty of 90 seconds each and the two random runs
+  # of 240.
+  timeout_seconds=2630
   fixture="${PEERLESS_COMPAT_FIXTURE:-}"
   if [[ ! "$fixture" =~ ^[0-9a-f]{32}$ ]]; then
     echo "Use scripts/test-compatibility.py to provision the emulator and its isolated access rules." >&2
+    exit 2
+  fi
+  frames="${PEERLESS_COMPAT_FRAMES:-default}"
+  if [[ "$frames" != default && "$frames" != full && "$frames" != changes-always ]]; then
+    echo "PEERLESS_COMPAT_FRAMES must be default, full or changes-always." >&2
     exit 2
   fi
 fi
@@ -90,7 +108,7 @@ local restart="$1"
 for launch in 1 2; do
   : >"$log" # Never read the previous process summary while the new launcher starts.
   SIMCTL_CHILD_PEERLESS_FIXTURE="$fixture" SIMCTL_CHILD_PEERLESS_RESTART="$restart" \
-    SIMCTL_CHILD_PEERLESS_COMPAT="$compat" xcrun simctl launch --console-pty --terminate-running-process "$udid" "$bundle" >"$log" 2>&1 &
+    SIMCTL_CHILD_PEERLESS_COMPAT="$compat" SIMCTL_CHILD_PEERLESS_FRAMES="$frames" xcrun simctl launch --console-pty --terminate-running-process "$udid" "$bundle" >"$log" 2>&1 &
   launcher=$!
   for ((waited = 0; waited < timeout_seconds; waited++)); do
     [[ -n "$(summary)" ]] && break
@@ -131,6 +149,26 @@ fi
 if [[ "$compat" == 1 ]]; then
   required=(metadata-mismatch-diagnostics metadata-reconnect batch-rejection-filter terminal-recovery snapshot-semantics)
   if [[ "$restart" == 1 ]]; then required=(offline-restart); fi
+  # The first case of each launch: the switch, the test override and what a public listener gets are the pass's.
+  required+=("pass-$frames")
+  # The count check that ends each launch. Without changes-frames-used a pass could be green without one changes-only
+  # frame decoded, or without one snapshot the app isn't shown; without full-frames-only the full pass could be green
+  # while the switch did nothing.
+  if [[ "$frames" == full ]]; then required+=(full-frames-only); else required+=(changes-frames-used); fi
+  if [[ "$restart" != 1 ]]; then
+    required+=(changes-exclude-retention changes-ordered-limit changes-ordered-limit-metadata changes-write-then-outside)
+    required+=(changes-local-write changes-local-write-metadata changes-equal-writes changes-equal-writes-metadata)
+    required+=(changes-server-timestamp changes-server-timestamp-metadata)
+    required+=(changes-batch-write changes-batch-write-metadata)
+    required+=(changes-network-pending changes-network-pending-metadata changes-limit-deletes changes-limit-deletes-metadata)
+    required+=(changes-queue-main-target changes-queue-serial changes-queue-concurrent changes-queue-public)
+    required+=(changes-mixed-writes changes-random)
+  fi
+  # The app says which pass it ran, so a value that never reached it can't pass for the pass that was asked for.
+  if ! tr -d '\r' <"$log" | grep -aE "(^|[[:space:]])PEERLESS_FRAMES_PASS $frames$" >/dev/null; then
+    echo "The app did not run the $frames pass." >&2
+    exit 1
+  fi
   for expected in "${required[@]}"; do
     if ! tr -d '\r' <"$log" | grep -aE "(^|[[:space:]])PASS $expected$" >/dev/null; then
       echo "The requested $expected test did not run." >&2

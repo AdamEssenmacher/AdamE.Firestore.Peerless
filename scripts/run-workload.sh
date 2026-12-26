@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Reuse the existing NativeAOT launchers, emulator safeguards and failure retention.
+# A Peerless workload listens as an app does, so its query listeners get changes-only frames; the run file's
+# "queryFrames: workload:" line says which frames they got and how many. PEERLESS_FULL_QUERY_FRAMES=1 sets the app's
+# AdamE.Firestore.Peerless.FullQueryFrames switch instead, for the same workload over full frames.
 set -euo pipefail
 usage="usage: run-workload.sh <platform> <serial-or-udid> <workload> [peerless|peered|both] (see docs/mobile-workloads.md)"
 [[ $# == 3 || $# == 4 ]] && [[ -n "$2" ]] || { echo "$usage" >&2; exit 2; }
@@ -19,6 +22,9 @@ case "${4:-peerless}" in
   both) modes=("$direct" peered) ;;
   *) echo "$usage" >&2; exit 2 ;;
 esac
+if [ "${PEERLESS_FULL_QUERY_FRAMES:-0}" = 1 ]; then
+  case "$platform" in android) args+=(--ez fullQueryFrames true) ;; *) args+=(-fullQueryFrames YES) ;; esac
+fi
 root="$(cd "$(dirname "$0")/.." && pwd)"
 export RUN_LABEL="workload-$PEERLESS_WORKLOAD"
 export RESULTS_DIR="${RESULTS_DIR:-$root/results/workloads/$platform}"

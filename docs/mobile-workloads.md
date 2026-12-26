@@ -33,6 +33,10 @@ scripts/run-workload.sh iphone "$IPHONE_UDID" repeat peerless
 
 The final argument selects `peerless` (default, direct buffer on Android), `peered` (ordinary binding),
 or `both` (two sequential independent runs, Peerless first). Alternate order across replicas using separate commands.
+Peerless query listeners listen as an app's do, with
+[changes-only frames](mobile-api.md#how-query-snapshots-are-delivered). Set `PEERLESS_FULL_QUERY_FRAMES=1` to run the
+same workload with full frames. The `queryFrames: workload:` line of the run file says which frames the listeners got
+and how many. Compare only runs with the same setting.
 Use a clean checkout at the same candidate commit on both platforms. Compare results from equivalent devices and
 build settings. Simulator smoke runs do not qualify a release or substitute for phone runs.
 
@@ -134,6 +138,10 @@ can finish before the corresponding REST response. Inspect the version distance,
 count and latency for each 50-write block together.
 
 ## Exploratory measurements
+
+The published results linked from this section to the end of the guide, and the Pixel diagnosis above, were measured
+with full frames, before changes-only frames became the default for query listeners. Their callback costs, query sizes
+and backlogs do not describe the default.
 
 See the [virtual matrix results](../results/mobile-workloads/20261219-virtual/README.md) for the full Peerless summaries,
 diagnostics from the incomplete ordinary binding controls and guidance on choosing an initial query size.

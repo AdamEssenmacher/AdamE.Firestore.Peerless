@@ -1,7 +1,8 @@
 """The settle-point logic shared by the benchmark summarizers and comparison scripts (Android and iOS).
 
 A run records a settle point (forced GC, and on iOS a main-queue turn) before listening ("before-listen"), after the
-initial snapshot ("after-initial") and after some updates ("after-update-N"), per phase and size. Each callback's
+initial snapshot ("after-initial") and after some updates ("after-update-N"; "after-step-N" in the pattern phases,
+where N numbers the snapshots of the query's view), per phase and size. Each callback's
 baseline is the count at the last settle point before it, and an update that comes straight after a settle point is
 classified on its own ("update, after a settle"), since the previous snapshots' references are gone then.
 
@@ -15,11 +16,11 @@ AFTER_SETTLE = "update, after a settle"
 
 
 def settle_key(point):
-    """The sample seq a settle point comes before: -1 before listening, 0 after the initial snapshot, N after update N;
-    None for any other point (after-remove)."""
+    """The sample seq a settle point comes before: -1 before listening, 0 after the initial snapshot, N after update N
+    (or, in a pattern phase, after the view's snapshot N: "after-step-N"); None for any other point (after-remove)."""
     if point == "before-listen": return -1
     if point == "after-initial": return 0
-    if point.startswith("after-update-"): return int(point.rsplit("-", 1)[1])
+    if point.startswith(("after-update-", "after-step-")): return int(point.rsplit("-", 1)[1])
     return None
 
 

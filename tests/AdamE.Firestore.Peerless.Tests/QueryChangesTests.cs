@@ -5,28 +5,52 @@ namespace AdamE.Firestore.Peerless.Tests;
 
 /// <summary>
 /// The stateful query decoder behind <see cref="QueryFrameState"/> (docs/wire-format.md, version 1.1): query frames
-/// that carry a sequence number, and changes-only frames (kind 3), which are applied to the previous result. A frame
-/// it rejects must be a <see cref="PeerlessFormatException"/> and must leave the state exactly as it was.
+/// that carry a sequence number, and changes-only frames (kind 3), which are applied to the previous result and say
+/// whether the listener is shown them. A frame it rejects must be a <see cref="PeerlessFormatException"/> and must
+/// leave the state exactly as it was.
 /// </summary>
 public sealed class QueryChangesTests
 {
     private static readonly FirestoreSnapshotMetadata Live = new(false, false);
     private static readonly FirestoreSnapshotMetadata Cached = new(true, false);
+    private static readonly FirestoreSnapshotMetadata LivePending = new(false, true);
+    private static readonly FirestoreSnapshotMetadata CachedPending = new(true, true);
 
     // Section 3 of a full frame with sequence 0. Appended to a 1.0 query frame, it makes that frame one a state accepts.
     private static readonly byte[] SequenceZero = [3, 4, 0, 0, 0, 0, 0, 0, 0];
 
     private static string FixturePath(string name) => Path.Combine(FixturesDirectoryAttribute.Resolve(), name + ".bin");
 
-    // What fixtures/wire/README.md describes for query-changes.bin.
+    // What fixtures/wire/README.md describes for query-changes.bin: frame 1, over query-nested.bin as frame 0.
     private static byte[] ChangesFixture() => TestFrameEncoder.Changes(
-        Live, [Doc("items/c", Live, 1)], sequence: 1, baseCount: 2, newCount: 2, [(1, -1), (-1, 0)]);
+        LivePending, [Doc("items/c", Live, 1)], sequence: 1, baseCount: 2, newCount: 2, [(1, -1), (-1, 0)]);
 
-    [Fact]
-    public void The_test_encoder_reproduces_the_checked_in_changes_frame()
+    // And for query-changes-not-raised.bin: frame 2 of the same listener.
+    private static byte[] NotRaisedFixture() => TestFrameEncoder.Changes(
+        LivePending,
+        [new FirestoreDocument("items/c", true, LivePending, new FirestoreMap([KeyValuePair.Create("n", FirestoreValue.FromDouble(1.0))]))],
+        sequence: 2, baseCount: 2, newCount: 2, [(0, 0)], raised: false);
+
+    public static TheoryData<string> ChangesFixtures => ["query-changes", "query-changes-not-raised"];
+
+    private static byte[] ChangesFixture(string name) => name == "query-changes" ? ChangesFixture() : NotRaisedFixture();
+
+    // A state that has applied every frame the named fixture builds on.
+    private static QueryFrameState FixtureBase(string name)
     {
-        byte[] encoded = ChangesFixture();
-        string path = FixturePath("query-changes");
+        var state = new QueryFrameState();
+        _ = state.Decode([.. File.ReadAllBytes(FixturePath("query-nested")), .. SequenceZero]);
+        if (name != "query-changes")
+            _ = state.Decode(File.ReadAllBytes(FixturePath("query-changes")));
+        return state;
+    }
+
+    [Theory]
+    [MemberData(nameof(ChangesFixtures))]
+    public void The_test_encoder_reproduces_the_checked_in_changes_frame(string name)
+    {
+        byte[] encoded = ChangesFixture(name);
+        string path = FixturePath(name);
 
         if (Environment.GetEnvironmentVariable("PEERLESS_REGENERATE_FIXTURES") == "1")
             File.WriteAllBytes(path, encoded);
@@ -37,62 +61,84 @@ public sealed class QueryChangesTests
     }
 
     [Fact]
-    public void The_changes_fixture_applies_to_the_nested_fixture()
+    public void The_changes_fixtures_apply_to_the_nested_fixture_one_after_the_other()
     {
         var state = new QueryFrameState();
         long totalBefore = QueryFrameState.TotalChangesFrames;
+        long notRaisedBefore = QueryFrameState.TotalNotRaisedFrames;
 
-        FirestoreQuerySnapshot first = state.Decode([.. File.ReadAllBytes(FixturePath("query-nested")), .. SequenceZero]);
+        FirestoreQuerySnapshot first = state.Decode([.. File.ReadAllBytes(FixturePath("query-nested")), .. SequenceZero], out bool firstRaised);
+        Assert.True(firstRaised);
         SnapshotAssert.Equal(GoldenFixtures.All["query-nested"], first);
-        Assert.Null(state.Uniform);
+        Assert.False(state.UniformFromCache);
+        Assert.Equal(1, state.PendingDocuments);
         Assert.Equal(1u, state.Applied);
         FirestoreDocument[] earlier = [.. first.Documents];
 
-        FirestoreQuerySnapshot second = state.Decode(File.ReadAllBytes(FixturePath("query-changes")));
+        FirestoreQuerySnapshot second = state.Decode(File.ReadAllBytes(FixturePath("query-changes")), out bool secondRaised);
 
-        Assert.Equal(Live, second.Metadata);
+        Assert.True(secondRaised);
+        Assert.Equal(LivePending, second.Metadata);
         Assert.Equal(["items/c", "items/a"], second.Documents.Select(static document => document.Path));
         Assert.Equal(Live, second.Documents[0].Metadata);
         Assert.Equal(1, second.Documents[0].Fields["n"].AsInteger());
 
-        // items/a was not in the frame: it had pending writes and the new snapshot has none, so it is a new document
-        // around the same fields.
-        Assert.Equal(new FirestoreSnapshotMetadata(false, true), earlier[0].Metadata);
-        Assert.Equal(Live, second.Documents[1].Metadata);
-        Assert.NotSame(earlier[0], second.Documents[1]);
-        Assert.Same(earlier[0].Fields, second.Documents[1].Fields);
+        // items/a was not in the frame: it keeps its own pending writes, which is why the snapshot has them, and
+        // since it already is not from cache it is the very object the first snapshot holds.
+        Assert.Equal(LivePending, earlier[0].Metadata);
+        Assert.Same(earlier[0], second.Documents[1]);
 
         // The snapshot the app already has is not touched.
         Assert.Equal(earlier, first.Documents);
         SnapshotAssert.Equal(GoldenFixtures.All["query-nested"], first);
 
-        Assert.Equal(Live, state.Uniform);
+        Assert.False(state.UniformFromCache);
+        Assert.Equal(1, state.PendingDocuments);
         Assert.Equal(2u, state.Applied);
-        Assert.Equal((1, 1, 1, 1, 0, 0, 1), Counters(state));
-        Assert.True(QueryFrameState.TotalChangesFrames > totalBefore);
+        Assert.Equal((1, 1, 1, 1, 0, 0, 0), Counters(state));
+        Assert.Equal(0, state.NotRaisedFrames);
+
+        // Frame 2 is one the listener is not shown: the app wrote 1.0 over the integer 1, which iOS's SDK compares as
+        // equal. The result the state keeps has the new value and the document's pending writes all the same.
+        FirestoreQuerySnapshot third = state.Decode(File.ReadAllBytes(FixturePath("query-changes-not-raised")), out bool thirdRaised);
+
+        Assert.False(thirdRaised);
+        Assert.Equal(LivePending, third.Metadata);
+        Assert.Equal(["items/c", "items/a"], third.Documents.Select(static document => document.Path));
+        Assert.Equal(LivePending, third.Documents[0].Metadata);
+        Assert.Equal(FirestoreValueKind.Double, third.Documents[0].Fields["n"].Kind);
+        Assert.Equal(1.0, third.Documents[0].Fields["n"].AsDouble());
+        Assert.Same(earlier[0], third.Documents[1]);
+        Assert.Equal(third.Documents, state.Documents);
+
+        // The second snapshot, which the app does have, still reads as it did.
+        Assert.Equal(FirestoreValueKind.Integer, second.Documents[0].Fields["n"].Kind);
+        Assert.Equal(Live, second.Documents[0].Metadata);
+
+        Assert.Equal(2, state.PendingDocuments);
+        Assert.Equal(3u, state.Applied);
+        Assert.Equal((1, 2, 1, 1, 0, 1, 0), Counters(state));
+        Assert.Equal(1, state.NotRaisedFrames);
+        Assert.True(QueryFrameState.TotalChangesFrames >= totalBefore + 2);
+        Assert.True(QueryFrameState.TotalNotRaisedFrames > notRaisedBefore);
     }
 
-    [Fact]
-    public void Truncated_and_bit_flipped_changes_fixtures_decode_or_are_rejected_and_never_anything_else()
+    [Theory]
+    [MemberData(nameof(ChangesFixtures))]
+    public void Truncated_and_bit_flipped_changes_fixtures_decode_or_are_rejected_and_never_anything_else(string name)
     {
-        byte[] full = [.. File.ReadAllBytes(FixturePath("query-nested")), .. SequenceZero];
-        byte[] bytes = File.ReadAllBytes(FixturePath("query-changes"));
-        QueryFrameState Base()
-        {
-            var state = new QueryFrameState();
-            _ = state.Decode(full);
-            return state;
-        }
+        byte[] bytes = File.ReadAllBytes(FixturePath(name));
+        uint next = FixtureBase(name).Applied + 1;
 
         for (int length = 0; length < bytes.Length; length++)
-            AssertRejected(Base(), bytes[..length]);
+            AssertRejected(FixtureBase(name), bytes[..length]);
 
         int decoded = 0;
         for (int bit = 0; bit < bytes.Length * 8; bit++)
         {
             byte[] mutated = [.. bytes];
             mutated[bit / 8] ^= (byte)(1 << (bit % 8));
-            QueryFrameState state = Base();
+            QueryFrameState state = FixtureBase(name);
             var before = new Remembered(state);
             FirestoreQuerySnapshot snapshot;
             try
@@ -106,13 +152,13 @@ public sealed class QueryChangesTests
                 continue;
             }
 
-            // Some changes are legal (a newer minor version, a reserved bit, another path or value): the result must
-            // still be a sound snapshot that the state now holds.
+            // Some changes are legal (a newer minor version, a reserved bit of section 1 or 2, the not-raised flag,
+            // another value): the result must still be a sound snapshot that the state now holds.
             decoded++;
             SnapshotAssert.Equal(snapshot, SnapshotDecoder.Decode(TestFrameEncoder.Encode(snapshot)));
             Assert.Equal(snapshot.Documents, state.Documents);
-            Assert.Equal(2u, state.Applied);
-            Assert.All(snapshot.Documents, document => Assert.Equal(snapshot.Metadata, document.Metadata));
+            Assert.Equal(next, state.Applied);
+            AssertSound(snapshot, state);
         }
 
         Assert.InRange(decoded, 1, bytes.Length * 8 - 1);
@@ -193,7 +239,7 @@ public sealed class QueryChangesTests
     [Fact]
     public void A_state_is_required_and_belongs_to_one_listener()
     {
-        Assert.Throws<ArgumentNullException>(() => SnapshotDecoder.DecodeQuery(ChangesFixture(), null!));
+        Assert.Throws<ArgumentNullException>(() => SnapshotDecoder.DecodeQuery(ChangesFixture(), null!, out _));
 
         var state = new QueryFrameState();
         state.Claim();
@@ -228,16 +274,49 @@ public sealed class QueryChangesTests
     [Fact]
     public void A_full_frame_keeps_each_documents_own_flags_and_becomes_the_base()
     {
-        FirestoreQuerySnapshot snapshot = Query(new(true, true), Doc("a/1", Cached, 1), Doc("a/2", new(false, true), 2));
+        FirestoreQuerySnapshot snapshot = Query(CachedPending, Doc("a/1", Cached, 1), Doc("a/2", LivePending, 2));
         var state = new QueryFrameState();
 
-        FirestoreQuerySnapshot decoded = state.Decode(TestFrameEncoder.EncodeSequenced(snapshot, 0));
+        FirestoreQuerySnapshot decoded = state.Decode(TestFrameEncoder.EncodeSequenced(snapshot, 0), out bool raised);
 
+        Assert.True(raised);
         SnapshotAssert.Equal(snapshot, decoded);
         Assert.Equal(decoded.Documents, state.Documents);
-        Assert.Null(state.Uniform);
+        Assert.Null(state.UniformFromCache);
+        Assert.Equal(1, state.PendingDocuments);
         Assert.Equal(1u, state.Applied);
         Assert.Equal((1, 0, 0, 0, 0, 0, 0), Counters(state));
+    }
+
+    // What a full frame leaves known about its documents' isFromCache: the value they all have, or nothing when they
+    // differ. With no documents there is nothing to differ, and the snapshot's own flag is as good as any.
+    [Theory]
+    [InlineData(false, new[] { false, false, false }, false)]
+    [InlineData(true, new[] { true, true, true }, true)]
+    [InlineData(true, new[] { false, false }, false)]
+    [InlineData(false, new[] { true }, true)]
+    [InlineData(false, new[] { false, true, false }, null)]
+    [InlineData(true, new[] { true, true, false }, null)]
+    [InlineData(false, new bool[0], false)]
+    [InlineData(true, new bool[0], true)]
+    public void A_full_frame_records_the_isFromCache_its_documents_share(bool snapshotFromCache, bool[] documentsFromCache, bool? expected)
+    {
+        var state = new QueryFrameState();
+        FirestoreDocument[] documents = [.. documentsFromCache.Select(static (fromCache, index) => Doc($"a/{index}", new(fromCache, false), index))];
+
+        FirestoreQuerySnapshot first = state.Decode(TestFrameEncoder.EncodeSequenced(Query(new(snapshotFromCache, false), documents), 0));
+
+        Assert.Equal(expected, state.UniformFromCache);
+
+        // Known or not, a changes-only frame from the server leaves every document not from cache, and the ones that
+        // already were are the same objects.
+        FirestoreQuerySnapshot second = state.Decode(TestFrameEncoder.Changes(Live, [], 1, documents.Length, documents.Length, []));
+
+        Assert.All(second.Documents, static document => Assert.Equal(Live, document.Metadata));
+        for (int index = 0; index < documents.Length; index++)
+            Assert.Equal(!documentsFromCache[index], ReferenceEquals(first.Documents[index], second.Documents[index]));
+        Assert.Equal(documentsFromCache.Count(static fromCache => fromCache), state.Rewrapped);
+        Assert.False(state.UniformFromCache);
     }
 
     [Fact]
@@ -292,49 +371,163 @@ public sealed class QueryChangesTests
     }
 
     [Fact]
-    public void Documents_the_frame_does_not_carry_take_the_new_metadata_once()
+    public void Documents_the_frame_does_not_carry_keep_their_pending_writes_and_take_the_snapshots_isFromCache_once()
     {
-        FirestoreDocument[] documents = [Doc("a/1", Cached, 1), Doc("a/2", new(true, true), 2), Doc("a/3", Live, 3)];
+        FirestoreDocument[] documents = [Doc("a/1", Cached, 1), Doc("a/2", CachedPending, 2), Doc("a/3", Live, 3)];
         var state = new QueryFrameState();
-        FirestoreQuerySnapshot first = state.Decode(TestFrameEncoder.EncodeSequenced(Query(new(true, true), documents), 0));
+        FirestoreQuerySnapshot first = state.Decode(TestFrameEncoder.EncodeSequenced(Query(CachedPending, documents), 0));
 
         // No document changed, but the snapshot is now from the server: a/1 and a/2 are rewrapped, a/3 already fits.
-        FirestoreQuerySnapshot second = state.Decode(TestFrameEncoder.Changes(Live, [], 1, 3, 3, []));
+        // a/2 still has its pending writes, so the snapshot does too.
+        FirestoreQuerySnapshot second = state.Decode(TestFrameEncoder.Changes(LivePending, [], 1, 3, 3, []));
 
-        SnapshotAssert.Equal(Query(Live, Doc("a/1", Live, 1), Doc("a/2", Live, 2), Doc("a/3", Live, 3)), second);
+        SnapshotAssert.Equal(Query(LivePending, Doc("a/1", Live, 1), Doc("a/2", LivePending, 2), Doc("a/3", Live, 3)), second);
         Assert.NotSame(first.Documents[0], second.Documents[0]);
         Assert.Same(first.Documents[0].Fields, second.Documents[0].Fields);
         Assert.Same(first.Documents[0].Path, second.Documents[0].Path);
         Assert.Same(first.Documents[1].Fields, second.Documents[1].Fields);
         Assert.Same(first.Documents[2], second.Documents[2]);
         Assert.Equal(2, state.Rewrapped);
-        Assert.Equal(Live, state.Uniform);
+        Assert.Equal(false, state.UniformFromCache);
+        Assert.Equal(1, state.PendingDocuments);
 
-        // The same metadata again: every document that did not change is the very same object.
-        FirestoreDocument changed = Doc("a/2", Live, 20);
-        FirestoreQuerySnapshot third = state.Decode(TestFrameEncoder.Changes(Live, [changed], 2, 3, 3, [(1, 1)]));
+        // The same isFromCache again: every document that did not change is the very same object, the pending one
+        // included, whatever the carried document's own pending writes are.
+        FirestoreDocument changed = Doc("a/3", LivePending, 30);
+        FirestoreQuerySnapshot third = state.Decode(TestFrameEncoder.Changes(LivePending, [changed], 2, 3, 3, [(2, 2)]));
 
         Assert.Same(second.Documents[0], third.Documents[0]);
-        Assert.Equal(20, third.Documents[1].Fields["n"].AsInteger());
-        Assert.Same(second.Documents[2], third.Documents[2]);
+        Assert.Same(second.Documents[1], third.Documents[1]);
+        Assert.Equal(LivePending, third.Documents[2].Metadata);
+        Assert.Equal(30, third.Documents[2].Fields["n"].AsInteger());
         Assert.Equal(2, state.Rewrapped);
+        Assert.Equal(2, state.PendingDocuments);
 
-        // Back to the cache: the two documents the frame does not carry are rewrapped, the carried one is not.
-        FirestoreQuerySnapshot fourth = state.Decode(TestFrameEncoder.Changes(Cached, [Doc("a/3", Cached, 30)], 3, 3, 3, [(2, 2)]));
+        // Back to the cache: the two documents the frame does not carry are rewrapped, each with the pending writes
+        // it had, and the carried one is not.
+        FirestoreQuerySnapshot fourth = state.Decode(TestFrameEncoder.Changes(CachedPending, [Doc("a/3", Cached, 31)], 3, 3, 3, [(2, 2)]));
 
-        Assert.All(fourth.Documents, static document => Assert.Equal(Cached, document.Metadata));
+        SnapshotAssert.Equal(Query(CachedPending, Doc("a/1", Cached, 1), Doc("a/2", CachedPending, 2), Doc("a/3", Cached, 31)), fourth);
         Assert.Same(third.Documents[0].Fields, fourth.Documents[0].Fields);
         Assert.Same(third.Documents[1].Fields, fourth.Documents[1].Fields);
         Assert.Equal(4, state.Rewrapped);
-        Assert.Equal(Cached, state.Uniform);
+        Assert.Equal(true, state.UniformFromCache);
+        Assert.Equal(1, state.PendingDocuments);
 
         // A full frame's documents say for themselves what they are, so nothing is assumed about them afterwards.
-        _ = state.Decode(TestFrameEncoder.EncodeSequenced(Query(Cached, Doc("a/1", Cached), Doc("a/2", new(false, true))), 4));
-        Assert.Null(state.Uniform);
-        FirestoreQuerySnapshot sixth = state.Decode(TestFrameEncoder.Changes(Cached, [], 5, 2, 2, []));
+        _ = state.Decode(TestFrameEncoder.EncodeSequenced(Query(Cached, Doc("a/1", Cached), Doc("a/2", LivePending)), 4));
+        Assert.Null(state.UniformFromCache);
+        FirestoreQuerySnapshot sixth = state.Decode(TestFrameEncoder.Changes(CachedPending, [], 5, 2, 2, []));
 
-        Assert.All(sixth.Documents, static document => Assert.Equal(Cached, document.Metadata));
+        Assert.Equal([Cached, CachedPending], sixth.Documents.Select(static document => document.Metadata));
         Assert.Equal(5, state.Rewrapped);
+    }
+
+    [Fact]
+    public void A_carried_document_has_its_own_pending_writes()
+    {
+        QueryFrameState state = Primed(out FirestoreQuerySnapshot first);
+
+        // The app writes a/2: the document comes with pending writes and so does the snapshot.
+        FirestoreQuerySnapshot written = state.Decode(TestFrameEncoder.Changes(LivePending, [Doc("a/2", LivePending, 20)], 1, 3, 3, [(1, 1)]));
+
+        Assert.Equal([Live, LivePending, Live], written.Documents.Select(static document => document.Metadata));
+        Assert.Same(first.Documents[0], written.Documents[0]);
+        Assert.Same(first.Documents[2], written.Documents[2]);
+        Assert.Equal(1, state.PendingDocuments);
+
+        // A second write, of a new document that sorts first, while the first is still pending.
+        FirestoreQuerySnapshot added = state.Decode(TestFrameEncoder.Changes(LivePending, [Doc("a/0", LivePending)], 2, 3, 4, [(-1, 0)]));
+
+        Assert.Equal([LivePending, Live, LivePending, Live], added.Documents.Select(static document => document.Metadata));
+        Assert.Same(written.Documents[1], added.Documents[2]);
+        Assert.Equal(2, state.PendingDocuments);
+
+        // The server acknowledges the first write and moves the document to the end: one pending document is left.
+        FirestoreQuerySnapshot acknowledged = state.Decode(TestFrameEncoder.Changes(LivePending, [Doc("a/2", Live, 20)], 3, 4, 4, [(2, 3)]));
+
+        Assert.Equal(["a/0", "a/1", "a/3", "a/2"], acknowledged.Documents.Select(static document => document.Path));
+        Assert.Equal([LivePending, Live, Live, Live], acknowledged.Documents.Select(static document => document.Metadata));
+        Assert.Equal(1, state.PendingDocuments);
+
+        // The other write is rejected by the server and its document goes: nothing is pending any more.
+        FirestoreQuerySnapshot settled = state.Decode(TestFrameEncoder.Changes(Live, [], 4, 4, 3, [(0, -1)]));
+
+        Assert.All(settled.Documents, static document => Assert.Equal(Live, document.Metadata));
+        Assert.Same(acknowledged.Documents[3], settled.Documents[2]);
+        Assert.Equal(0, state.PendingDocuments);
+        Assert.Equal(0, state.Rewrapped);
+    }
+
+    [Fact]
+    public void A_frame_that_is_not_raised_updates_the_result_and_says_so()
+    {
+        QueryFrameState state = Primed(out FirestoreQuerySnapshot first);
+
+        // A write whose data the SDK compares as equal: only a/2's pending state changes, which a listener without
+        // metadata changes is not shown. Nobody is called, but the next frame's changes are against this result.
+        FirestoreDocument quiet = Doc("a/2", LivePending, 2);
+        FirestoreQuerySnapshot hidden = state.Decode(
+            TestFrameEncoder.Changes(LivePending, [quiet], 1, 3, 3, [(1, 1)], raised: false), out bool raised);
+
+        Assert.False(raised);
+        SnapshotAssert.Equal(Query(LivePending, first.Documents[0], quiet, first.Documents[2]), hidden);
+        Assert.Equal(hidden.Documents, state.Documents);
+        Assert.Equal(2u, state.Applied);
+        Assert.Equal(1, state.PendingDocuments);
+        Assert.Equal((1, 1, 0, 0, 0, 1, 0), Counters(state));
+        Assert.Equal(1, state.NotRaisedFrames);
+
+        // The frame after it is raised and builds on the hidden one: it removes a/1, and a/2 is the document the
+        // hidden frame brought.
+        FirestoreQuerySnapshot shown = state.Decode(TestFrameEncoder.Changes(LivePending, [], 2, 3, 2, [(0, -1)]), out raised);
+
+        Assert.True(raised);
+        Assert.Equal(["a/2", "a/3"], shown.Documents.Select(static document => document.Path));
+        Assert.Same(hidden.Documents[1], shown.Documents[0]);
+        Assert.Equal((1, 2, 0, 1, 0, 1, 0), Counters(state));
+        Assert.Equal(1, state.NotRaisedFrames);
+
+        // The acknowledgement of that write, which the listener is not shown either: a/2 comes again, without its
+        // pending writes.
+        FirestoreQuerySnapshot again = state.Decode(
+            TestFrameEncoder.Changes(Live, [Doc("a/2", Live, 2)], 3, 2, 2, [(0, 0)], raised: false), out raised);
+
+        Assert.False(raised);
+        Assert.Equal(Live, again.Documents[0].Metadata);
+        Assert.Equal(2, state.NotRaisedFrames);
+        Assert.Equal(0, state.PendingDocuments);
+
+        // A not-raised frame with nothing in it is still a frame: it takes its sequence number.
+        _ = state.Decode(TestFrameEncoder.Changes(Live, [], 4, 2, 2, [], raised: false), out raised);
+        Assert.False(raised);
+        Assert.Equal(5u, state.Applied);
+        Assert.Same(again.Documents[0], state.Documents![0]);
+    }
+
+    // Bit 0 of the changes section's flags is "not raised". A decoder that ignored a bit it doesn't know could show
+    // the listener a snapshot it must not see, or apply a frame the wrong way, so every other bit is refused.
+    [Theory]
+    [InlineData(0x02)]
+    [InlineData(0x03)]
+    [InlineData(0x04)]
+    [InlineData(0x08)]
+    [InlineData(0x10)]
+    [InlineData(0x20)]
+    [InlineData(0x40)]
+    [InlineData(0x80)]
+    [InlineData(0x81)]
+    [InlineData(0xFE)]
+    [InlineData(0xFF)]
+    public void Reserved_bits_of_a_changes_only_frames_flags_are_rejected(byte flags)
+    {
+        QueryFrameState state = Primed(out _);
+
+        PeerlessFormatException failure = AssertRejected(
+            state, Changes(section => section.ChangesPrefix(1, 3, 3, 0, flags)), $"flags are 0x{flags:X2}; only bit 0 has a meaning.");
+
+        // The flags byte comes right after the sequence, in an 8-byte changes section at the end of the frame.
+        Assert.Equal(Changes(static section => section.ChangesPrefix(1, 3, 3, 0)).Length - 4, failure.Offset);
     }
 
     [Fact]
@@ -355,8 +548,10 @@ public sealed class QueryChangesTests
         Assert.All(snapshot.Documents, static document => Assert.Equal(Cached, document.Metadata));
     }
 
+    // The flags of sections 1 and 2 describe data, and their unknown bits are ignored as in 1.0. (Not so the flags
+    // of the changes section; see above.)
     [Fact]
-    public void Unknown_flag_bits_in_a_changes_only_frame_are_ignored()
+    public void Unknown_metadata_and_document_flag_bits_in_a_changes_only_frame_are_ignored()
     {
         QueryFrameState state = Primed(out _);
         byte[] frame = new TestFrameEncoder().Header(Wire.FrameKind.QueryChanges, minor: Wire.ChangesMinorVersion)
@@ -433,7 +628,7 @@ public sealed class QueryChangesTests
 
         // It would apply cleanly a second time (same size, same paths); only its sequence gives it away.
         PeerlessFormatException failure = AssertRejected(state, frame, "frame 2 is expected");
-        Assert.Equal(frame.Length - 10, failure.Offset); // the sequence, at the start of the 10-byte changes section
+        Assert.Equal(frame.Length - 11, failure.Offset); // the sequence, at the start of the 11-byte changes section
     }
 
     [Fact]
@@ -527,17 +722,17 @@ public sealed class QueryChangesTests
         // Rule 3: a full frame from before the one expected.
         { "a full frame older than expected", TestFrameEncoder.EncodeSequenced(Query(Live), 0), "Frame 0 is older than the frame expected next, 1." },
 
-        // Rule 5: the snapshot of a changes-only frame has no pending writes.
+        // Rule 5: the flags of the changes section have one bit.
         {
-            "a snapshot with pending writes", Changes(static section => section.ChangesPrefix(1, 3, 3, 0), metadataFlags: Wire.MetadataFlags.HasPendingWrites),
-            "A changes-only frame's snapshot has pending writes."
+            "a reserved flag", Changes(static section => section.ChangesPrefix(1, 3, 3, 0, flags: 0x02)),
+            "A changes-only frame's flags are 0x02; only bit 0 has a meaning."
+        },
+        {
+            "a reserved flag beside the not-raised one", Changes(static section => section.ChangesPrefix(1, 3, 3, 0, flags: 0x81)),
+            "A changes-only frame's flags are 0x81; only bit 0 has a meaning."
         },
 
-        // Rule 6: a carried document's own flags are the snapshot's.
-        {
-            "a carried document with pending writes", Changes(static section => section.ChangesPrefix(1, 3, 3, 1).Change(1, 1), Doc("a/2", new(false, true))),
-            "A changes-only frame carries a document with pending writes."
-        },
+        // Rule 6: a carried document exists and has the snapshot's isFromCache.
         {
             "a carried document from the cache in a snapshot from the server", Changes(
                 static section => section.ChangesPrefix(1, 3, 3, 1).Change(1, 1), Doc("a/2", Cached)),
@@ -592,8 +787,14 @@ public sealed class QueryChangesTests
         },
         { "a result of 2^31-1 documents", Changes(static section => section.ChangesPrefix(1, 3, int.MaxValue, 0)), "can't come from" },
 
-        // Rule 10: the number of changes is capped, and bounded by the bytes that could hold them.
-        { "more changes than the limit", ManyReplacements(Wire.MaxChanges + 1), "lists 1025 changes; the format's limit is 1024" },
+        // Rule 10: the number of changes is bounded by the bytes that could hold them, and the number that remove,
+        // add or move a document is capped.
+        { "one structural change more than the limit", RemoveAndAdd(Wire.MaxStructuralChanges + 1), "removes, adds or moves more than 1024 documents" },
+        { "one move more than the limit", Moves(Wire.MaxStructuralChanges + 1), "removes, adds or moves more than 1024 documents" },
+        {
+            "the limit in removals and additions, then a move", RemoveAndAdd(Wire.MaxStructuralChanges, thenMove: true),
+            "removes, adds or moves more than 1024 documents"
+        },
         {
             "more changes than the section can hold", Changes(static section => section.ChangesPrefix(1, 3, 3, 2).Change(0, -1).Raw([2, 1])),
             "Length 2 runs past the end of the section."
@@ -682,11 +883,11 @@ public sealed class QueryChangesTests
         // Rule 14: nothing is left over.
         {
             "bytes after the last change", Changes(static section => section.ChangesPrefix(1, 3, 3, 0).Byte(0)),
-            "Section 3 declared 8 bytes but its content used only 7."
+            "Section 3 declared 9 bytes but its content used only 8."
         },
         {
             "a whole change after the last one", Changes(static section => section.ChangesPrefix(1, 3, 2, 1).Change(0, -1).Change(0, -1)),
-            "Section 3 declared 13 bytes but its content used only 10."
+            "Section 3 declared 14 bytes but its content used only 11."
         },
         {
             "a carried document no change uses", Changes(static section => section.ChangesPrefix(1, 3, 3, 0), Doc("a/4", Live)),
@@ -703,15 +904,15 @@ public sealed class QueryChangesTests
 
         // Rule 15: varints have one shape, and a section's content can't run past it.
         {
-            "a base count not in its shortest form", Changes(static section => section.Int32(1).Raw([0x83, 0x00]).Varint(3).Varint(0)),
+            "a base count not in its shortest form", Changes(static section => section.Int32(1).Byte(0).Raw([0x83, 0x00]).Varint(3).Varint(0)),
             "A varint is not in its shortest form."
         },
         {
-            "a new count longer than 5 bytes", Changes(static section => section.Int32(1).Varint(3).Raw([0xFF, 0xFF, 0xFF, 0xFF, 0x08]).Varint(0)),
+            "a new count longer than 5 bytes", Changes(static section => section.Int32(1).Byte(0).Varint(3).Raw([0xFF, 0xFF, 0xFF, 0xFF, 0x08]).Varint(0)),
             "A varint is longer than 5 bytes or larger than 2^31-1."
         },
         {
-            "a change count not in its shortest form", Changes(static section => section.Int32(1).Varint(3).Varint(3).Raw([0x80, 0x00])),
+            "a change count not in its shortest form", Changes(static section => section.Int32(1).Byte(0).Varint(3).Varint(3).Raw([0x80, 0x00])),
             "A varint is not in its shortest form."
         },
         {
@@ -725,10 +926,37 @@ public sealed class QueryChangesTests
         },
         { "an empty changes section", Changes(static _ => { }), "past the end of its section" },
         { "a changes section that ends inside its sequence", Changes(static section => section.Raw([1, 0, 0])), "past the end of its section" },
-        { "a changes section that ends before its counts", Changes(static section => section.Int32(1).Varint(3)), "past the end of its section" },
+        { "a changes section that ends before its flags", Changes(static section => section.Int32(1)), "past the end of its section" },
+        { "a changes section that ends before its counts", Changes(static section => section.Int32(1).Byte(0).Varint(3)), "past the end of its section" },
         {
             "a changes section that ends inside a change", Changes(static section => section.ChangesPrefix(1, 3, 2, 1).Raw([2, 0x81, 0x81])),
             "past the end of its section"
+        },
+
+        // Rule 16: the snapshot has pending writes exactly when a document of the result does. (The base has none.)
+        {
+            "a snapshot with pending writes over a result with none",
+            Changes(static section => section.ChangesPrefix(1, 3, 3, 0), metadataFlags: Wire.MetadataFlags.HasPendingWrites),
+            "A changes-only frame's snapshot has pending writes, but no document of its result has any."
+        },
+        {
+            "a snapshot with pending writes whose carried documents have none",
+            Changes(static section => section.ChangesPrefix(1, 3, 3, 1).Change(1, 1), metadataFlags: Wire.MetadataFlags.HasPendingWrites, carried: Doc("a/2", Live)),
+            "but no document of its result has any"
+        },
+        {
+            "a replaced document with pending writes in a snapshot without", Changes(static section => section.ChangesPrefix(1, 3, 3, 1).Change(1, 1), Doc("a/2", LivePending)),
+            "A changes-only frame's snapshot has no pending writes, but 1 documents of its result have some."
+        },
+        {
+            "an added and a moved document with pending writes in a snapshot without", Changes(
+                static section => section.ChangesPrefix(1, 3, 4, 2).Change(-1, 0).Change(1, 3), Doc("a/0", LivePending), Doc("a/1", LivePending)),
+            "but 2 documents of its result have some"
+        },
+        {
+            "a not-raised frame that breaks the same rule", Changes(
+                static section => section.ChangesPrefix(1, 3, 3, 1, Wire.ChangesFlags.NotRaised).Change(1, 1), Doc("a/2", LivePending)),
+            "but 1 documents of its result have some"
         },
     };
 
@@ -738,7 +966,13 @@ public sealed class QueryChangesTests
     {
         QueryFrameState state = Primed(out FirestoreQuerySnapshot first);
 
-        AssertRejected(state, frame, expected);
+        PeerlessFormatException failure = AssertRejected(state, frame, expected);
+
+        // A rejected changes-only frame says what an app can do about it; a rejected full frame is only malformed.
+        bool changesOnly = frame[6] == Wire.FrameKind.QueryChanges;
+        Assert.Equal(changesOnly, failure.Message.StartsWith(SnapshotDecoder.ChangesFrameRejectedPrefix, StringComparison.Ordinal));
+        Assert.Equal(changesOnly, failure.Message.Contains("Listening again recovers.", StringComparison.Ordinal));
+        Assert.Equal(changesOnly, failure.Message.Contains(PeerlessSwitches.FullQueryFramesName, StringComparison.Ordinal));
 
         // The listener is failed by now, but the state itself is sound: the frame it expected still applies.
         FirestoreQuerySnapshot next = state.Decode(RemoveLast(sequence: 1, baseCount: 3));
@@ -788,7 +1022,8 @@ public sealed class QueryChangesTests
 
         string quoted = cut ? held[..256] + "..." : held;
         Assert.Equal(
-            $"A change modifies \"c/y\", but the document at index 0 is \"{quoted}\".",
+            SnapshotDecoder.ChangesFrameRejectedPrefix + $"A change modifies \"c/y\", but the document at index 0 is \"{quoted}\"."
+            + SnapshotDecoder.ChangesFrameRejectedSuffix,
             Assert.IsType<PeerlessFormatException>(failure).Message.Split(" (at byte ")[0]);
         long bound = 48L * frame.Length + 16 * 1024;
         Assert.True(allocated <= bound, $"Rejecting a {frame.Length}-byte frame over a {length:N0}-character path allocated {allocated:N0} bytes (bound {bound:N0}).");
@@ -803,20 +1038,215 @@ public sealed class QueryChangesTests
         _ = state.Decode(TestFrameEncoder.EncodeSequenced(Query(Live, Doc(held, Live, 1)), 0));
 
         PeerlessFormatException failure = AssertRejected(
-            state, TestFrameEncoder.Changes(Live, [Doc("c/y", Live, 2)], 1, 1, 1, [(0, 0)]), "is \"" + held[..255] + "...\".");
+            state, TestFrameEncoder.Changes(Live, [Doc("c/y", Live, 2)], 1, 1, 1, [(0, 0)]), "is \"" + held[..255] + "...\". Listening again");
 
         Assert.DoesNotContain(failure.Message, static character => char.IsSurrogate(character));
     }
 
+    // A rejected changes-only frame stops a listener the app registered through the ordinary API, so its message is
+    // written for the app: what happened, that listening again recovers, and the switch that turns such frames off.
     [Fact]
-    public void As_many_changes_as_the_limit_apply()
+    public void A_rejected_changes_only_frame_says_how_to_recover_and_names_the_switch()
     {
+        QueryFrameState state = Primed(out FirestoreQuerySnapshot first);
+        byte[] lost = RemoveLast(sequence: 5, baseCount: 3);
+
+        PeerlessFormatException failure = AssertRejected(state, lost);
+
+        Assert.Equal(
+            "A changes-only frame could not be applied to the result the listener kept: Changes-only frame 5 does not follow "
+            + "the last applied frame; frame 1 is expected. Listening again recovers. To have query listeners use full frames "
+            + $"only, set the AppContext switch AdamE.Firestore.Peerless.FullQueryFrames to true. (at byte {lost.Length - 11})",
+            failure.Message);
+
+        // Whatever is wrong with it, deep inside a carried document too.
+        byte[] badValue = new TestFrameEncoder().Header(Wire.FrameKind.QueryChanges, minor: Wire.ChangesMinorVersion)
+            .Section(Wire.Section.Metadata, static section => section.Byte(0))
+            .Section(Wire.Section.Documents, static section => section.Varint(1).String("a/2").Byte(Wire.DocumentFlags.Exists).Varint(1).String("n").Byte(99))
+            .Section(Wire.Section.Changes, static section => section.ChangesPrefix(1, 3, 3, 1).Change(1, 1))
+            .ToArray();
+        failure = AssertRejected(state, badValue, "Value tag 99 is not supported.");
+        Assert.StartsWith(SnapshotDecoder.ChangesFrameRejectedPrefix, failure.Message, StringComparison.Ordinal);
+        Assert.Contains(SnapshotDecoder.ChangesFrameRejectedSuffix + " (at byte ", failure.Message, StringComparison.Ordinal);
+
+        // A full frame the state refuses is not a changes-only frame, and a frame cut off inside its header is not
+        // known to be one.
+        failure = AssertRejected(state, TestFrameEncoder.EncodeSequenced(first, 0), "older");
+        Assert.DoesNotContain("changes-only", failure.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(PeerlessSwitches.FullQueryFramesName, failure.Message, StringComparison.Ordinal);
+        failure = AssertRejected(state, lost[..6]);
+        Assert.DoesNotContain(PeerlessSwitches.FullQueryFramesName, failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_snapshot_must_have_pending_writes_exactly_when_a_document_of_the_result_does()
+    {
+        QueryFrameState state = PrimedPending(out FirestoreQuerySnapshot first);
+        Assert.Equal(1, state.PendingDocuments);
+
+        // a/2 is not in these frames and keeps its pending writes, so a snapshot without any contradicts the result.
+        AssertRejected(state, TestFrameEncoder.Changes(Live, [], 1, 3, 3, []), "has no pending writes, but 1 documents of its result have some");
+        AssertRejected(state, TestFrameEncoder.Changes(Live, [], 1, 3, 2, [(0, -1)]), "has no pending writes, but 1 documents");
+        AssertRejected(state, TestFrameEncoder.Changes(Live, [Doc("a/3", Live, 30)], 1, 3, 3, [(2, 2)]), "has no pending writes, but 1 documents");
+        AssertRejected(state, TestFrameEncoder.Changes(Live, [Doc("a/3", LivePending, 30)], 1, 3, 3, [(2, 2)]), "but 2 documents");
+
+        // And the other way: once a/2 is removed, replaced or moved without pending writes, the result has none.
+        AssertRejected(state, TestFrameEncoder.Changes(LivePending, [], 1, 3, 2, [(1, -1)]), "has pending writes, but no document of its result has any");
+        AssertRejected(state, TestFrameEncoder.Changes(LivePending, [Doc("a/2", Live, 2)], 1, 3, 3, [(1, 1)]), "but no document of its result has any");
+        AssertRejected(state, TestFrameEncoder.Changes(LivePending, [Doc("a/2", Live, 2)], 1, 3, 3, [(1, 2)]), "but no document of its result has any");
+        AssertRejected(state, TestFrameEncoder.Changes(LivePending, [Doc("a/2", Live, 2)], 1, 3, 3, [(1, 0)], raised: false), "but no document of its result has any");
+
+        // The frames an encoder really sends for those: each applies, and the count follows.
+        FirestoreQuerySnapshot kept = state.Decode(TestFrameEncoder.Changes(LivePending, [Doc("a/3", Live, 30)], 1, 3, 3, [(2, 2)]));
+        Assert.Same(first.Documents[1], kept.Documents[1]);
+        Assert.Equal(1, state.PendingDocuments);
+
+        _ = state.Decode(TestFrameEncoder.Changes(LivePending, [Doc("a/2", LivePending, 21)], 2, 3, 3, [(1, 1)]));
+        Assert.Equal(1, state.PendingDocuments);
+
+        _ = state.Decode(TestFrameEncoder.Changes(LivePending, [Doc("a/1", LivePending, 11)], 3, 3, 3, [(0, 2)]));
+        Assert.Equal(2, state.PendingDocuments);
+
+        _ = state.Decode(TestFrameEncoder.Changes(LivePending, [], 4, 3, 2, [(0, -1)]));
+        Assert.Equal(["a/3", "a/1"], state.Documents!.Select(static document => document.Path));
+        Assert.Equal(1, state.PendingDocuments);
+
+        FirestoreQuerySnapshot acknowledged = state.Decode(TestFrameEncoder.Changes(Live, [Doc("a/1", Live, 11)], 5, 2, 2, [(1, 1)]));
+        Assert.All(acknowledged.Documents, static document => Assert.Equal(Live, document.Metadata));
+        Assert.Equal(0, state.PendingDocuments);
+
+        AssertRejected(state, TestFrameEncoder.Changes(LivePending, [], 6, 2, 2, []), "but no document of its result has any");
+    }
+
+    [Fact]
+    public void A_full_frame_sets_the_pending_count_from_its_own_documents_whatever_its_snapshot_says()
+    {
+        QueryFrameState state = PrimedPending(out _);
+        _ = state.Decode(TestFrameEncoder.Changes(LivePending, [Doc("a/0", LivePending)], 1, 3, 4, [(-1, 0)]));
+        Assert.Equal(2, state.PendingDocuments);
+
+        // A full frame is not held to the rule (it is read as 1.0 reads it), and what the state counts afterwards is
+        // what the frame's documents say, not what was counted before and not what its snapshot says.
+        _ = state.Decode(TestFrameEncoder.EncodeSequenced(Query(Live, Doc("b/1", LivePending), Doc("b/2", Live), Doc("b/3", Live)), 2));
+        Assert.Equal(1, state.PendingDocuments);
+        AssertRejected(state, TestFrameEncoder.Changes(Live, [], 3, 3, 3, []), "has no pending writes, but 1 documents");
+        _ = state.Decode(TestFrameEncoder.Changes(LivePending, [], 3, 3, 3, []));
+        Assert.Equal(1, state.PendingDocuments);
+
+        _ = state.Decode(TestFrameEncoder.EncodeSequenced(Query(LivePending, Doc("b/1", Live), Doc("b/2", Live)), 4));
+        Assert.Equal(0, state.PendingDocuments);
+        AssertRejected(state, TestFrameEncoder.Changes(LivePending, [], 5, 2, 2, []), "but no document of its result has any");
+        _ = state.Decode(TestFrameEncoder.Changes(Live, [], 5, 2, 2, []));
+
+        // Every document pending, then none left.
+        _ = state.Decode(TestFrameEncoder.EncodeSequenced(Query(LivePending, Doc("b/1", LivePending), Doc("b/2", LivePending)), 6));
+        Assert.Equal(2, state.PendingDocuments);
+        _ = state.Decode(TestFrameEncoder.Changes(Live, [], 7, 2, 0, [(0, -1), (0, -1)]));
+        Assert.Equal(0, state.PendingDocuments);
+        _ = state.Decode(TestFrameEncoder.EncodeSequenced(Query(Cached), 8));
+        Assert.Equal(0, state.PendingDocuments);
+    }
+
+    // A modification that leaves its document where it is costs one array slot, so a frame may hold any number of
+    // them: an app that writes a large batch gets one changes-only frame for it, not a rejected listener.
+    [Fact]
+    public void Modifications_in_place_are_not_limited()
+    {
+        const int count = 5 * Wire.MaxStructuralChanges;
+        QueryFrameState state = Primed(out FirestoreQuerySnapshot first);
+
+        FirestoreQuerySnapshot snapshot = state.Decode(ManyReplacements(count));
+
+        Assert.Equal(count - 1, snapshot.Documents[1].Fields["n"].AsInteger());
+        Assert.Same(first.Documents[0], snapshot.Documents[0]);
+        Assert.Equal((1, 1, 0, 0, 0, count, 0), Counters(state));
+    }
+
+    [Fact]
+    public void One_more_document_than_the_structural_limit_modified_in_place_applies()
+    {
+        const int size = Wire.MaxStructuralChanges + 100;
+        const int changed = Wire.MaxStructuralChanges + 1;
+        var state = new QueryFrameState();
+        FirestoreQuerySnapshot first = state.Decode(TestFrameEncoder.EncodeSequenced(
+            Query(Live, [.. Enumerable.Range(0, size).Select(static index => Doc($"a/{index:D4}", Live, index))]), 0));
+
+        // A local batch write of 1,025 documents: each comes with pending writes, where it was.
+        FirestoreQuerySnapshot snapshot = state.Decode(TestFrameEncoder.Changes(
+            LivePending, [.. Enumerable.Range(0, changed).Select(static index => Doc($"a/{index:D4}", LivePending, -index))],
+            1, size, size, [.. Enumerable.Range(0, changed).Select(static index => (index, index))]));
+
+        Assert.Equal(changed, state.Replaced);
+        Assert.Equal(changed, state.PendingDocuments);
+        Assert.Equal(-(changed - 1), snapshot.Documents[changed - 1].Fields["n"].AsInteger());
+        Assert.Equal(LivePending, snapshot.Documents[changed - 1].Metadata);
+        for (int index = changed; index < size; index++)
+            Assert.Same(first.Documents[index], snapshot.Documents[index]);
+    }
+
+    [Fact]
+    public void As_many_structural_changes_as_the_limit_apply_with_any_number_in_place()
+    {
+        QueryFrameState state = Primed(out FirestoreQuerySnapshot first);
+
+        FirestoreQuerySnapshot snapshot = state.Decode(RemoveAndAdd(Wire.MaxStructuralChanges, replacements: 2000));
+
+        Assert.Equal([$"b/{Wire.MaxStructuralChanges - 1}", "a/2", "a/3"], snapshot.Documents.Select(static document => document.Path));
+        Assert.Equal(1999, snapshot.Documents[1].Fields["n"].AsInteger());
+        Assert.Same(first.Documents[2], snapshot.Documents[2]);
+        Assert.Equal((1, 1, Wire.MaxStructuralChanges / 2, Wire.MaxStructuralChanges / 2, 0, 2000, 0), Counters(state));
+
+        state = Primed(out _);
+        snapshot = state.Decode(Moves(Wire.MaxStructuralChanges));
+
+        // 1,024 moves of the first document to the end leave three documents rotated by one.
+        Assert.Equal(["a/2", "a/3", "a/1"], snapshot.Documents.Select(static document => document.Path));
+        Assert.Equal((1, 1, 0, 0, Wire.MaxStructuralChanges, 0, 0), Counters(state));
+    }
+
+    // The 1,025th structural change is refused where it stands, after 1,024 were applied to the working list: the
+    // state must still hold what it held.
+    [Fact]
+    public void One_structural_change_more_than_the_limit_is_rejected_wherever_it_comes()
+    {
+        QueryFrameState state = Primed(out FirestoreQuerySnapshot first);
+        byte[] frame = RemoveAndAdd(Wire.MaxStructuralChanges + 1);
+
+        PeerlessFormatException failure = AssertRejected(state, frame, "removes, adds or moves more than 1024 documents, the format's limit.");
+
+        // At the last change, the 3 bytes that end the frame.
+        Assert.Equal(frame.Length - 3, failure.Offset);
+        AssertRejected(state, RemoveAndAdd(Wire.MaxStructuralChanges, replacements: 10, thenMove: true), "removes, adds or moves more than 1024");
+        AssertRejected(state, Moves(Wire.MaxStructuralChanges + 1), "removes, adds or moves more than 1024");
+        Assert.Equal(first.Documents, state.Documents);
+
+        // The same frame within the limit still applies afterwards.
+        _ = state.Decode(RemoveAndAdd(Wire.MaxStructuralChanges));
+        Assert.Equal(2u, state.Applied);
+    }
+
+    // The number of changes a frame declares is bounded by its bytes and by nothing else, so it must cost nothing
+    // until each change is read: 200,000 declared changes that fail at the fourth allocate what four do.
+    [Fact]
+    public void A_declared_change_count_allocates_nothing_by_itself()
+    {
+        const int declared = 200_000;
         QueryFrameState state = Primed(out _);
+        byte[] frame = Changes(static section =>
+        {
+            section.ChangesPrefix(1, 3, 0, declared);
+            for (int index = 0; index < declared; index++)
+                section.Change(0, -1);
+        });
+        AssertRejected(state, frame, "old index 0 is past the end of a result of 0 documents"); // Also warms the exception path.
 
-        FirestoreQuerySnapshot snapshot = state.Decode(ManyReplacements(Wire.MaxChanges));
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        Exception? failure = Record.Exception(() => state.Decode(frame));
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
-        Assert.Equal(Wire.MaxChanges - 1, snapshot.Documents[1].Fields["n"].AsInteger());
-        Assert.Equal(Wire.MaxChanges, state.Replaced);
+        Assert.IsType<PeerlessFormatException>(failure);
+        TestContext.Current.SendDiagnosticMessage($"{declared:N0} declared changes, rejected at the fourth: {allocated:N0} bytes");
+        Assert.True(allocated <= 16 * 1024, $"A {frame.Length:N0}-byte frame declaring {declared:N0} changes allocated {allocated:N0} bytes before it was rejected.");
     }
 
     // Counts a frame declares must not be allocated for before the frame has shown it can back them.
@@ -825,7 +1255,7 @@ public sealed class QueryChangesTests
         { "new count", Changes(static section => section.ChangesPrefix(1, 3, int.MaxValue, 0)) },
         { "base count", Changes(static section => section.ChangesPrefix(1, int.MaxValue, 3, 0)) },
         { "change count", Changes(static section => section.ChangesPrefix(1, 3, 3, int.MaxValue).Change(0, -1)) },
-        { "change count just past the limit", ManyReplacements(Wire.MaxChanges + 1, carry: false) },
+        { "change count with no documents to back it", ManyReplacements(100_000, carry: false) },
         { "old index", Changes(static section => section.ChangesPrefix(1, 3, 2, 1).Change(int.MaxValue - 1, -1)) },
         { "new index", Changes(static section => section.ChangesPrefix(1, 3, 4, 1).Change(-1, int.MaxValue - 1), Doc("a/4", Live)) },
     };
@@ -877,34 +1307,43 @@ public sealed class QueryChangesTests
         Assert.True(allocated <= bound, $"Allocated {allocated:N0} bytes (bound {bound:N0}).");
     }
 
-    [Fact]
-    public void One_change_to_a_uniform_result_of_1000_documents_allocates_little_more_than_its_array()
+    // The cost the format exists to keep small, for a change from outside and for a write the app makes itself
+    // (whose document, and so whose snapshot, has pending writes).
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void One_change_to_a_result_of_1000_documents_allocates_little_more_than_its_array(bool pending)
     {
         const int count = 1000;
+        var metadata = new FirestoreSnapshotMetadata(false, pending);
         FirestoreDocument[] documents = [.. Enumerable.Range(0, count).Select(static index => new FirestoreDocument(
             $"items/doc-{index:D5}", true, Live, new FirestoreMap(Enumerable.Range(0, 20).Select(field =>
                 KeyValuePair.Create($"field-{field:D2}", FirestoreValue.FromString($"value {index} {field}"))))))];
         var state = new QueryFrameState();
         _ = state.Decode(TestFrameEncoder.EncodeSequenced(Query(Live, documents), 0));
 
-        // The first changes-only frame looks at every document's flags and leaves the result known to be uniform; the
-        // one measured is the third, a single replacement in the middle.
+        // The full frame's documents all say they are not from cache, so no changes-only frame has to look at each
+        // of them; the one measured is the third, a single replacement in the middle.
+        Assert.Equal(false, state.UniformFromCache);
         byte[][] frames = [.. Enumerable.Range(1, 3).Select(sequence => TestFrameEncoder.Changes(
-            Live, [Doc($"items/doc-{500:D5}", Live, sequence)], (uint)sequence, count, count, [(500, 500)]))];
+            metadata, [Doc($"items/doc-{500:D5}", metadata, sequence)], (uint)sequence, count, count, [(500, 500)]))];
         _ = state.Decode(frames[0]);
         FirestoreQuerySnapshot previous = state.Decode(frames[1]);
 
         long before = GC.GetAllocatedBytesForCurrentThread();
-        FirestoreQuerySnapshot snapshot = state.Decode(frames[2]);
+        FirestoreQuerySnapshot snapshot = state.Decode(frames[2], out bool raised);
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
+        Assert.True(raised);
         Assert.Equal(3, snapshot.Documents[500].Fields["n"].AsInteger());
+        Assert.Equal(metadata, snapshot.Documents[500].Metadata);
         Assert.Same(previous.Documents[499], snapshot.Documents[499]);
         Assert.Equal(0, state.Rewrapped);
+        Assert.Equal(pending ? 1 : 0, state.PendingDocuments);
 
         // One array slot per document and the one document carried, with too little to spare for a second array.
         long bound = 8L * count + 2 * 1024;
-        TestContext.Current.SendDiagnosticMessage($"One change in {count} documents: {allocated:N0} bytes");
+        TestContext.Current.SendDiagnosticMessage($"One {(pending ? "pending " : "")}change in {count} documents: {allocated:N0} bytes");
         Assert.True(allocated <= bound, $"One change in {count} documents allocated {allocated:N0} bytes (bound {bound:N0}).");
     }
 
@@ -937,15 +1376,14 @@ public sealed class QueryChangesTests
         Assert.True(allocated >= 2 * 8L * (count - 1), $"Only {allocated:N0} bytes: the result did not get an array of its own size.");
     }
 
-    // A document the frame doesn't carry, whose metadata has to change, costs one small object around the path and
-    // fields it already had: about 40 bytes (docs/wire-format.md), measured on CoreCLR.
+    // A document the frame doesn't carry, whose isFromCache has to change, costs one small object around the path and
+    // fields it already had: about 40 bytes (docs/wire-format.md), measured on CoreCLR. It keeps its pending writes.
     [Fact]
-    public void Giving_1000_kept_documents_the_new_metadata_allocates_about_40_bytes_each()
+    public void Giving_1000_kept_documents_the_new_isFromCache_allocates_about_40_bytes_each()
     {
         const int count = 1000;
-        var pending = new FirestoreSnapshotMetadata(false, true);
-        FirestoreQuerySnapshot whole = Query(pending, [.. Enumerable.Range(0, count).Select(index => Doc($"a/{index:D4}", pending, index))]);
-        byte[] frame = TestFrameEncoder.Changes(Live, [], sequence: 1, count, count, []);
+        FirestoreQuerySnapshot whole = Query(CachedPending, [.. Enumerable.Range(0, count).Select(static index => Doc($"a/{index:D4}", CachedPending, index))]);
+        byte[] frame = TestFrameEncoder.Changes(LivePending, [], sequence: 1, count, count, []);
         QueryFrameState Base()
         {
             var state = new QueryFrameState();
@@ -962,7 +1400,8 @@ public sealed class QueryChangesTests
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         Assert.Equal(count, state.Rewrapped);
-        Assert.All(snapshot.Documents, static document => Assert.Equal(Live, document.Metadata));
+        Assert.Equal(count, state.PendingDocuments);
+        Assert.All(snapshot.Documents, static document => Assert.Equal(LivePending, document.Metadata));
         Assert.Same(earlier[count / 2].Fields, snapshot.Documents[count / 2].Fields);
         long bound = 8L * count + 40L * count + 2 * 1024;
         TestContext.Current.SendDiagnosticMessage($"Rewrapping {count} documents: {allocated:N0} bytes");
@@ -972,48 +1411,68 @@ public sealed class QueryChangesTests
     private const int Pool = 12;
 
     // One step of a listener's life: what happens to each of the pool's documents (most stay as they are), whether
-    // the frame is full or changes-only, and the flags a full frame gives the snapshot and each document.
+    // the frame is full or changes-only, and the frame's flags. Bit 0 of the frame's flags is the snapshot's
+    // isFromCache. Bit 1 is a full frame's own hasPendingWrites, which nothing holds it to. Bit 2 makes a changes-only
+    // frame one that is not raised, and gives every document of a full frame the snapshot's isFromCache. A document's
+    // own flags: bit 0 is its isFromCache in a full frame that lets them differ, bit 1 whether it has pending writes
+    // when a full frame or a write says so.
     private static readonly Gen<((int Action, int Rank, int Value, int Flags)[] Documents, bool Full, int Flags)> Step = Gen.Select(
-        Gen.Select(Gen.Int[0, 9], Gen.Int[0, 4], Gen.Int[0, 2], Gen.Int[0, 3]).Array[Pool],
+        Gen.Select(Gen.Int[0, 10], Gen.Int[0, 4], Gen.Int[0, 2], Gen.Int[0, 3]).Array[Pool],
         Gen.Int[0, 4].Select(static roll => roll == 0),
-        Gen.Int[0, 3]);
+        Gen.Int[0, 7]);
 
     [Fact]
     public void A_chain_of_changes_only_frames_gives_what_full_frames_would()
     {
-        Gen.Select(Gen.Int[0, int.MaxValue], Step.Array[1, 10]).Sample(static (start, steps) =>
+        // What the run sent, counted across the sampler's threads. Every assertion below depends on what a step
+        // happened to generate, so on their own they would still pass if the generator stopped producing a case.
+        var seen = new Coverage();
+        Gen.Select(Gen.Int[0, int.MaxValue], Step.Array[1, 10]).Sample((start, steps) =>
         {
             var state = new QueryFrameState();
             uint sequence = (uint)start;
             var model = new SortedSet<Entry>();
             FirestoreQuerySnapshot? previous = null;
             (long Full, long Changes, long Added, long Removed, long Moved, long Replaced, long Rewrapped) expected = default;
+            long notRaised = 0;
 
             for (int step = 0; step < steps.Length; step++)
             {
                 SortedSet<Entry> next = previous is null ? Start(steps[step].Documents) : Next(model, steps[step].Documents);
-                var metadata = new FirestoreSnapshotMetadata((steps[step].Flags & 1) != 0, HasPendingWrites: false);
                 if (previous is null || steps[step].Full)
                 {
+                    // A full frame says of every document whether it has pending writes, whatever it had before.
+                    next = Repended(next, steps[step].Documents);
                     FirestoreQuerySnapshot full = Full(next, steps[step]);
 
-                    previous = state.Decode(TestFrameEncoder.EncodeSequenced(full, sequence));
+                    previous = state.Decode(TestFrameEncoder.EncodeSequenced(full, sequence), out bool fullRaised);
 
+                    Assert.True(fullRaised);
                     SnapshotAssert.Equal(full, previous);
-                    Assert.Null(state.Uniform);
+                    bool?[] shared = [.. full.Documents.Select(static document => (bool?)document.Metadata.IsFromCache).Distinct()];
+                    Assert.Equal(shared.Length switch { 0 => full.Metadata.IsFromCache, 1 => shared[0], _ => null }, state.UniformFromCache);
                     expected.Full++;
                 }
                 else
                 {
+                    bool fromCache = (steps[step].Flags & 1) != 0;
+                    bool raise = (steps[step].Flags & 4) == 0;
+                    var metadata = new FirestoreSnapshotMetadata(fromCache, next.Any(static entry => entry.Pending));
                     List<(int OldIndex, int NewIndex, Entry Entry)> changes = Diff(model, next);
-                    byte[] frame = ChangesFrame(changes, metadata, sequence, model.Count, next.Count);
+                    byte[] frame = ChangesFrame(changes, metadata, sequence, model.Count, next.Count, raise);
                     FirestoreDocument[] before = state.Documents!;
                     FirestoreDocument[] earlier = [.. previous.Documents];
 
-                    FirestoreQuerySnapshot snapshot = state.Decode(frame);
+                    FirestoreQuerySnapshot snapshot = state.Decode(frame, out bool raised);
 
-                    // The same as a full frame of the new result would decode to.
-                    FirestoreQuerySnapshot whole = Query(metadata, [.. next.Select(entry => entry.Document(metadata))]);
+                    // Raised or not, the same as a full frame of the new result would decode to: every document with
+                    // its own pending writes and the snapshot's isFromCache.
+                    Assert.Equal(raise, raised);
+                    if (!raise)
+                        Interlocked.Increment(ref seen.NotRaised);
+                    if (changes.Any(change => model.Any(entry => entry.Pending != change.Entry.Pending && entry with { Pending = change.Entry.Pending } == change.Entry)))
+                        Interlocked.Increment(ref seen.PendingAloneChanged);
+                    FirestoreQuerySnapshot whole = Query(metadata, [.. next.Select(entry => entry.Document(fromCache))]);
                     SnapshotAssert.Equal(SnapshotDecoder.Decode(TestFrameEncoder.Encode(whole)), snapshot);
 
                     // The previous snapshot still reads as it did, and the state holds the new one's own array.
@@ -1021,11 +1480,12 @@ public sealed class QueryChangesTests
                     Assert.Equal(earlier, before);
                     Assert.NotSame(before, state.Documents);
                     Assert.Equal(snapshot.Documents, state.Documents);
-                    Assert.Equal(metadata, state.Uniform);
+                    Assert.Equal(fromCache, state.UniformFromCache);
 
-                    // A document the frame did not carry is the same object when its flags already fit, and otherwise
-                    // a new one around the same path and fields.
+                    // A document the frame did not carry is the same object when its isFromCache already fits, and
+                    // otherwise a new one around the same path and fields, with the pending writes it had.
                     var changed = changes.Select(static change => change.Entry.Id).ToHashSet();
+                    bool rewrappedPending = false;
                     foreach (FirestoreDocument document in snapshot.Documents)
                     {
                         FirestoreDocument? kept = earlier.SingleOrDefault(candidate => candidate.Path == document.Path);
@@ -1033,33 +1493,73 @@ public sealed class QueryChangesTests
                         {
                             Assert.DoesNotContain(document, earlier);
                         }
-                        else if (kept.Metadata == metadata)
+                        else if (kept.Metadata.IsFromCache == fromCache)
                         {
                             Assert.Same(kept, document);
+                            if (kept.Metadata.HasPendingWrites)
+                                Interlocked.Increment(ref seen.KeptPendingSame);
                         }
                         else
                         {
                             Assert.NotSame(kept, document);
                             Assert.Same(kept.Path, document.Path);
                             Assert.Same(kept.Fields, document.Fields);
+                            Assert.Equal(kept.Metadata.HasPendingWrites, document.Metadata.HasPendingWrites);
                             expected.Rewrapped++;
+                            rewrappedPending |= kept.Metadata.HasPendingWrites;
                         }
                     }
+
+                    if (rewrappedPending && previous.Metadata.IsFromCache != fromCache)
+                        Interlocked.Increment(ref seen.FlippedAroundPending);
 
                     expected.Changes++;
                     expected.Added += changes.Count(static change => change.OldIndex < 0);
                     expected.Removed += changes.Count(static change => change.NewIndex < 0);
                     expected.Moved += changes.Count(static change => change.OldIndex >= 0 && change.NewIndex >= 0 && change.OldIndex != change.NewIndex);
                     expected.Replaced += changes.Count(static change => change.OldIndex >= 0 && change.OldIndex == change.NewIndex);
+                    if (!raise)
+                        notRaised++;
                     previous = snapshot;
                 }
 
                 model = next;
                 sequence++;
                 Assert.Equal(sequence, state.Applied);
+                Assert.Equal(model.Count(static entry => entry.Pending), state.PendingDocuments);
                 Assert.Equal(expected, Counters(state));
+                Assert.Equal(notRaised, state.NotRaisedFrames);
             }
         });
+
+        // A run of the default length counts each of these a hundred times and more, so none is zero by chance.
+        TestContext.Current.SendDiagnosticMessage(
+            $"Chain of changes-only frames: {seen.NotRaised:N0} not raised, {seen.PendingAloneChanged:N0} with a change of pending writes alone, "
+            + $"{seen.KeptPendingSame:N0} pending documents kept as they were, {seen.FlippedAroundPending:N0} isFromCache changes around a kept pending document");
+        Assert.True(Interlocked.Read(ref seen.NotRaised) > 0, "No changes-only frame of the run was one that is not raised.");
+        Assert.True(Interlocked.Read(ref seen.PendingAloneChanged) > 0, "No changes-only frame of the run changed a document's pending writes and nothing else.");
+        Assert.True(Interlocked.Read(ref seen.KeptPendingSame) > 0, "No changes-only frame of the run kept a document with pending writes as the same object.");
+        Assert.True(Interlocked.Read(ref seen.FlippedAroundPending) > 0, "No changes-only frame of the run changed isFromCache around a kept document with pending writes.");
+    }
+
+    // What the chain property's run exercised of the cases its generator is there to produce. Fields, so that the
+    // sampler's threads can count into them.
+    private sealed class Coverage
+    {
+        /// <summary>Changes-only frames that were not raised.</summary>
+        public long NotRaised;
+
+        /// <summary>Changes-only frames with a change to a document's pending writes and nothing else of it.</summary>
+        public long PendingAloneChanged;
+
+        /// <summary>Documents with pending writes that a changes-only frame did not carry and left the same object.</summary>
+        public long KeptPendingSame;
+
+        /// <summary>
+        /// Changes-only frames whose isFromCache differs from the snapshot's before and that gave it to a document
+        /// with pending writes they did not carry.
+        /// </summary>
+        public long FlippedAroundPending;
     }
 
     [Fact]
@@ -1069,8 +1569,8 @@ public sealed class QueryChangesTests
         {
             SortedSet<Entry> model = Start(first.Documents);
             SortedSet<Entry> next = Next(model, second.Documents);
-            var metadata = new FirestoreSnapshotMetadata((second.Flags & 1) != 0, HasPendingWrites: false);
-            byte[] frame = ChangesFrame(Diff(model, next), metadata, 1, model.Count, next.Count);
+            var metadata = new FirestoreSnapshotMetadata((second.Flags & 1) != 0, next.Any(static entry => entry.Pending));
+            byte[] frame = ChangesFrame(Diff(model, next), metadata, 1, model.Count, next.Count, raised: (second.Flags & 4) == 0);
             QueryFrameState Base()
             {
                 var state = new QueryFrameState();
@@ -1098,21 +1598,21 @@ public sealed class QueryChangesTests
             }
 
             // Whatever the bytes now say, what came out is a sound snapshot, and it is what the state holds.
-            Assert.False(snapshot.Metadata.HasPendingWrites);
-            Assert.All(snapshot.Documents, document => Assert.Equal(snapshot.Metadata, document.Metadata));
+            AssertSound(snapshot, state);
             SnapshotAssert.Equal(snapshot, SnapshotDecoder.Decode(TestFrameEncoder.Encode(snapshot)));
             Assert.Equal(snapshot.Documents, state.Documents);
             Assert.Equal(2u, state.Applied);
         });
     }
 
-    // A document of the model: the query orders by rank, then by path.
-    private sealed record Entry(int Id, int Rank, int Value) : IComparable<Entry>
+    // A document of the model: the query orders by rank, then by path. Whether it has pending writes is the
+    // document's own, and no part of where it sorts.
+    private sealed record Entry(int Id, int Rank, int Value, bool Pending) : IComparable<Entry>
     {
         public int CompareTo(Entry? other) =>
             other is null ? 1 : Rank != other.Rank ? Rank.CompareTo(other.Rank) : Id.CompareTo(other.Id);
 
-        public FirestoreDocument Document(FirestoreSnapshotMetadata metadata) => new($"items/{Id:D2}", true, metadata, new FirestoreMap(
+        public FirestoreDocument Document(bool fromCache) => new($"items/{Id:D2}", true, new(fromCache, Pending), new FirestoreMap(
         [
             KeyValuePair.Create("rank", FirestoreValue.FromInteger(Rank)),
             KeyValuePair.Create("value", FirestoreValue.FromString($"value {Value}")),
@@ -1121,34 +1621,49 @@ public sealed class QueryChangesTests
 
     // A first result: most of the pool, so there is something to remove, move and keep.
     private static SortedSet<Entry> Start((int Action, int Rank, int Value, int Flags)[] steps) =>
-        [.. Enumerable.Range(0, Pool).Where(id => steps[id].Action >= 3).Select(id => new Entry(id, steps[id].Rank, steps[id].Value))];
+        [.. Enumerable.Range(0, Pool).Where(id => steps[id].Action >= 3).Select(id => new Entry(id, steps[id].Rank, steps[id].Value, (steps[id].Flags & 2) != 0))];
 
-    // A full frame's snapshot: any snapshot flags, and each document its own.
-    private static FirestoreQuerySnapshot Full(SortedSet<Entry> result, ((int Action, int Rank, int Value, int Flags)[] Documents, bool Full, int Flags) step) =>
-        Query(new FirestoreSnapshotMetadata((step.Flags & 1) != 0, (step.Flags & 2) != 0), [.. result.Select(entry =>
-            entry.Document(new FirestoreSnapshotMetadata((step.Documents[entry.Id].Flags & 1) != 0, (step.Documents[entry.Id].Flags & 2) != 0)))]);
+    // The result with every document's pending writes as the step's flags have them, as a full frame may say.
+    private static SortedSet<Entry> Repended(SortedSet<Entry> result, (int Action, int Rank, int Value, int Flags)[] steps) =>
+        [.. result.Select(entry => entry with { Pending = (steps[entry.Id].Flags & 2) != 0 })];
 
-    // The changes-only frame an encoder would send for these changes: every carried document has the snapshot's metadata.
+    // A full frame's snapshot: any snapshot flags, each document's own pending writes, and for isFromCache either the
+    // snapshot's on every document or each document's own.
+    private static FirestoreQuerySnapshot Full(SortedSet<Entry> result, ((int Action, int Rank, int Value, int Flags)[] Documents, bool Full, int Flags) step)
+    {
+        var metadata = new FirestoreSnapshotMetadata((step.Flags & 1) != 0, (step.Flags & 2) != 0);
+        return Query(metadata, [.. result.Select(entry =>
+            entry.Document((step.Flags & 4) != 0 ? metadata.IsFromCache : (step.Documents[entry.Id].Flags & 1) != 0))]);
+    }
+
+    // The changes-only frame an encoder would send for these changes: every carried document has the snapshot's
+    // isFromCache and its own pending writes.
     private static byte[] ChangesFrame(
-        List<(int OldIndex, int NewIndex, Entry Entry)> changes, FirestoreSnapshotMetadata metadata, uint sequence, int baseCount, int newCount) =>
+        List<(int OldIndex, int NewIndex, Entry Entry)> changes, FirestoreSnapshotMetadata metadata, uint sequence, int baseCount, int newCount,
+        bool raised) =>
         TestFrameEncoder.Changes(
-            metadata, [.. changes.Where(static change => change.NewIndex >= 0).Select(change => change.Entry.Document(metadata))],
-            sequence, baseCount, newCount, [.. changes.Select(static change => (change.OldIndex, change.NewIndex))]);
+            metadata, [.. changes.Where(static change => change.NewIndex >= 0).Select(change => change.Entry.Document(metadata.IsFromCache))],
+            sequence, baseCount, newCount, [.. changes.Select(static change => (change.OldIndex, change.NewIndex))], raised);
 
+    // What a step does to the result. A write the app makes gives the document pending writes or takes them away
+    // with the step's flag; the last action flips them and nothing else, which both SDKs list (to a listener with
+    // metadata changes) as a modification where the document is.
     private static SortedSet<Entry> Next(SortedSet<Entry> current, (int Action, int Rank, int Value, int Flags)[] steps)
     {
         var next = new SortedSet<Entry>();
         for (int id = 0; id < Pool; id++)
         {
             Entry? entry = current.SingleOrDefault(candidate => candidate.Id == id);
-            (int action, int rank, int value, _) = steps[id];
+            (int action, int rank, int value, int flags) = steps[id];
+            bool pending = (flags & 2) != 0;
             Entry? after = action switch
             {
                 <= 4 => entry,
-                <= 6 => entry is null ? new Entry(id, rank, value) : null,
+                <= 6 => entry is null ? new Entry(id, rank, value, pending) : null,
                 7 => entry is null ? null : entry with { Rank = rank },
-                8 => entry is null ? null : entry with { Value = value },
-                _ => entry is null ? null : new Entry(id, rank, value),
+                8 => entry is null ? null : entry with { Value = value, Pending = pending },
+                9 => entry is null ? null : new Entry(id, rank, value, pending),
+                _ => entry is null ? null : entry with { Pending = !entry.Pending },
             };
             if (after is not null)
                 next.Add(after);
@@ -1157,9 +1672,10 @@ public sealed class QueryChangesTests
         return next;
     }
 
-    // The change list both SDKs report between two results (Android: DocumentChange.changesFromSnapshot over the
-    // view's sorted changes): removals, then additions, then modifications, each in query order, with indexes into a
-    // list that every earlier change has already been applied to.
+    // The change list both SDKs report, to a listener registered with metadata changes, between two results (Android:
+    // DocumentChange.changesFromSnapshot over the view's sorted changes): removals, then additions, then
+    // modifications, each in query order, with indexes into a list that every earlier change has already been
+    // applied to. A document whose pending writes alone changed is a modification like any other.
     private static List<(int OldIndex, int NewIndex, Entry Entry)> Diff(SortedSet<Entry> before, SortedSet<Entry> after)
     {
         var tracker = new SortedSet<Entry>(before);
@@ -1190,15 +1706,18 @@ public sealed class QueryChangesTests
         static int IndexOf(SortedSet<Entry> set, int id) => set.TakeWhile(entry => entry.Id != id).Count();
     }
 
-    // Everything a rejected frame must leave alone: the base array and what it holds, the expected sequence, and
-    // every counter of the state. (Not the process-wide total: the property tests run on several threads at once.)
+    // Everything a rejected frame must leave alone: the base array and what it holds, the expected sequence, what is
+    // known of the documents' flags, and every counter of the state. (Not the process-wide totals: the property tests
+    // run on several threads at once.)
     private readonly struct Remembered(QueryFrameState state)
     {
         private readonly FirestoreDocument[]? documents = state.Documents;
         private readonly FirestoreDocument[]? contents = state.Documents is { } held ? [.. held] : null;
-        private readonly FirestoreSnapshotMetadata? uniform = state.Uniform;
+        private readonly bool? uniformFromCache = state.UniformFromCache;
+        private readonly int pendingDocuments = state.PendingDocuments;
         private readonly uint applied = state.Applied;
         private readonly (long, long, long, long, long, long, long) counters = Counters(state);
+        private readonly long notRaised = state.NotRaisedFrames;
 
         public void AssertUnchanged(QueryFrameState state)
         {
@@ -1210,10 +1729,23 @@ public sealed class QueryChangesTests
                     Assert.Same(contents[index], state.Documents[index]);
             }
 
-            Assert.Equal(uniform, state.Uniform);
+            Assert.Equal(uniformFromCache, state.UniformFromCache);
+            Assert.Equal(pendingDocuments, state.PendingDocuments);
             Assert.Equal(applied, state.Applied);
             Assert.Equal(counters, Counters(state));
+            Assert.Equal(notRaised, state.NotRaisedFrames);
         }
+    }
+
+    // What every result of a changes-only frame is: each document with the snapshot's isFromCache, pending writes on
+    // the snapshot exactly when on one of its documents, and the state knowing both without looking again.
+    private static void AssertSound(FirestoreQuerySnapshot snapshot, QueryFrameState state)
+    {
+        Assert.All(snapshot.Documents, document => Assert.Equal(snapshot.Metadata.IsFromCache, document.Metadata.IsFromCache));
+        int pending = snapshot.Documents.Count(static document => document.Metadata.HasPendingWrites);
+        Assert.Equal(pending > 0, snapshot.Metadata.HasPendingWrites);
+        Assert.Equal(pending, state.PendingDocuments);
+        Assert.Equal(snapshot.Metadata.IsFromCache, state.UniformFromCache);
     }
 
     private static PeerlessFormatException AssertRejected(QueryFrameState state, byte[] frame, string? expected = null)
@@ -1237,6 +1769,14 @@ public sealed class QueryChangesTests
     {
         var state = new QueryFrameState();
         first = state.Decode(TestFrameEncoder.EncodeSequenced(Query(Live, Doc("a/1", Live, 1), Doc("a/2", Live, 2), Doc("a/3", Live, 3)), 0));
+        return state;
+    }
+
+    // The same, except that a/2 has pending writes, and so the snapshot.
+    private static QueryFrameState PrimedPending(out FirestoreQuerySnapshot first)
+    {
+        var state = new QueryFrameState();
+        first = state.Decode(TestFrameEncoder.EncodeSequenced(Query(LivePending, Doc("a/1", Live, 1), Doc("a/2", LivePending, 2), Doc("a/3", Live, 3)), 0));
         return state;
     }
 
@@ -1278,9 +1818,74 @@ public sealed class QueryChangesTests
         },
         carry ? [.. Enumerable.Range(0, count).Select(static index => Doc("a/2", Live, index))] : []);
 
+    // `count` structural changes against the primed base, in the order both SDKs list them one pair at a time: the
+    // first document is removed, then a new one, b/<number>, is added in its place. Then, if asked, `replacements`
+    // modifications of a/2 where it is, and last a move of the first document to the end. The frame is valid in
+    // everything but, perhaps, how many structural changes it holds.
+    private static byte[] RemoveAndAdd(int count, int replacements = 0, bool thenMove = false)
+    {
+        var carried = new List<FirestoreDocument>();
+        var changes = new List<(int OldIndex, int NewIndex)>();
+        string front = "a/1";
+        int length = 3;
+        for (int index = 0; index < count; index++)
+        {
+            if (index % 2 == 0)
+            {
+                changes.Add((0, -1));
+                length--;
+            }
+            else
+            {
+                front = $"b/{index}";
+                carried.Add(Doc(front, Live, index));
+                changes.Add((-1, 0));
+                length++;
+            }
+        }
+
+        // With an odd count the last removal left a/2 in front.
+        int second = length == 3 ? 1 : 0;
+        for (int index = 0; index < replacements; index++)
+        {
+            carried.Add(Doc("a/2", Live, index));
+            changes.Add((second, second));
+        }
+
+        if (thenMove)
+        {
+            carried.Add(Doc(length == 3 ? front : "a/2", Live));
+            changes.Add((0, length - 1));
+        }
+
+        return TestFrameEncoder.Changes(Live, carried, 1, 3, length, changes);
+    }
+
+    // `count` moves against the primed base, each of the first document to the end.
+    private static byte[] Moves(int count)
+    {
+        List<string> paths = ["a/1", "a/2", "a/3"];
+        var carried = new List<FirestoreDocument>();
+        for (int index = 0; index < count; index++)
+        {
+            carried.Add(Doc(paths[0], Live, index));
+            paths.Add(paths[0]);
+            paths.RemoveAt(0);
+        }
+
+        return TestFrameEncoder.Changes(Live, carried, 1, 3, 3, [.. Enumerable.Repeat((0, 2), count)]);
+    }
+
     private static FirestoreQuerySnapshot Query(FirestoreSnapshotMetadata metadata, params FirestoreDocument[] documents) =>
         new(metadata, documents);
 
     private static FirestoreDocument Doc(string path, FirestoreSnapshotMetadata metadata, long n = 0) =>
         new(path, true, metadata, new FirestoreMap([KeyValuePair.Create("n", FirestoreValue.FromInteger(n))]));
+}
+
+// The entry the tests that don't care whether a frame is raised decode through. The core has no such entry of its
+// own: a listener must know whether a frame is raised, so its only Decode says so.
+internal static class QueryFrameStateTestExtensions
+{
+    public static FirestoreQuerySnapshot Decode(this QueryFrameState state, ReadOnlySpan<byte> frame) => state.Decode(frame, out _);
 }

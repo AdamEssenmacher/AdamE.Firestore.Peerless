@@ -3,7 +3,8 @@
 // more than one key is written entry by entry with the writer's building blocks; single-key maps and arrays go through
 // -writeValue:, as snapshot data does.
 //
-// ListenerTests.m adds the listener's lock, stop, error and release paths.
+// ListenerTests.m adds the listener's lock, stop, error and release paths. TestSupport.h holds what the test files
+// share.
 //
 // A plain executable rather than XCTest, so it runs headless on a simulator with `simctl spawn` and needs no Xcode
 // project: scripts/test-ios-shim.sh. Usage: GoldenFixtureTests <fixtures/wire directory>. Exit code 0 = all passed.
@@ -15,6 +16,7 @@
 #import <FirebaseFirestoreInternal/FIRGeoPoint.h>
 
 #import "AdamEPeerlessFrameWriter.h"
+#import "TestSupport.h"
 
 static int failures = 0;
 static int passes = 0;
@@ -26,9 +28,13 @@ static NSString *Hex(const uint8_t *bytes, size_t length) {
     return text;
 }
 
-static void Expect(NSString *name, NSData *expected, AdamEPeerlessFrameWriter *writer) {
+static NSData *Bytes(const uint8_t *bytes, size_t length) {
+    return [NSData dataWithBytes:bytes length:length];
+}
+
+static void ExpectBytes(NSString *name, NSData *expected, NSData *actual) {
     NSString *want = Hex(expected.bytes, expected.length);
-    NSString *got = Hex(writer.bytes, writer.length);
+    NSString *got = Hex(actual.bytes, actual.length);
     if ([want isEqualToString:got]) {
         passes++;
         printf("PASS %s\n", name.UTF8String);
@@ -38,18 +44,29 @@ static void Expect(NSString *name, NSData *expected, AdamEPeerlessFrameWriter *w
     }
 }
 
-static void ExpectFixture(NSString *directory, NSString *name, AdamEPeerlessFrameWriter *writer) {
-    NSData *expected = [NSData dataWithContentsOfFile:[directory stringByAppendingPathComponent:[name stringByAppendingString:@".bin"]]];
-    if (expected == nil) {
-        failures++;
-        printf("FAIL %s: fixture not found in %s\n", name.UTF8String, directory.UTF8String);
-        return;
-    }
-    Expect(name, expected, writer);
+static void Expect(NSString *name, NSData *expected, AdamEPeerlessFrameWriter *writer) {
+    ExpectBytes(name, expected, Bytes(writer.bytes, writer.length));
 }
 
-static NSData *Bytes(const uint8_t *bytes, size_t length) {
-    return [NSData dataWithBytes:bytes length:length];
+// A fixture's bytes. One that can't be read is recorded as a failure of `test`, and nil is returned.
+static NSData *Fixture(NSString *directory, NSString *name, NSString *test) {
+    NSData *fixture = [NSData dataWithContentsOfFile:[directory stringByAppendingPathComponent:[name stringByAppendingString:@".bin"]]];
+    if (fixture == nil) {
+        failures++;
+        printf("FAIL %s: fixture not found in %s\n", test.UTF8String, directory.UTF8String);
+    }
+    return fixture;
+}
+
+// Takes bytes rather than a writer, so that a frame which arrived in a callback can be compared too.
+void ExpectFixtureBytes(NSString *directory, NSString *name, NSData *actual) {
+    NSData *expected = Fixture(directory, name, name);
+    if (expected != nil)
+        ExpectBytes(name, expected, actual);
+}
+
+static void ExpectFixture(NSString *directory, NSString *name, AdamEPeerlessFrameWriter *writer) {
+    ExpectFixtureBytes(directory, name, Bytes(writer.bytes, writer.length));
 }
 
 static void DocumentScalars(NSString *fixtures) {
@@ -117,8 +134,7 @@ static void DocumentMissing(NSString *fixtures) {
     ExpectFixture(fixtures, @"document-missing", writer);
 }
 
-static void QueryNested(NSString *fixtures) {
-    AdamEPeerlessFrameWriter *writer = [[AdamEPeerlessFrameWriter alloc] initWithCapacity:64];
+static void WriteQueryNested(AdamEPeerlessFrameWriter *writer) {
     [writer writeHeader:AdamEPeerlessFrameKindQuery];
     [writer writeMetadataSectionFromCache:NO hasPendingWrites:YES];
     [writer beginSection:AdamEPeerlessSectionDocuments];
@@ -151,7 +167,86 @@ static void QueryNested(NSString *fixtures) {
     [writer writeString:@"long-string"];
     [writer writeValue:[@"" stringByPaddingToLength:200 withString:@"a" startingAtIndex:0]];
     [writer endSection];
+}
+
+static void QueryNested(NSString *fixtures) {
+    AdamEPeerlessFrameWriter *writer = [[AdamEPeerlessFrameWriter alloc] initWithCapacity:64];
+    WriteQueryNested(writer);
     ExpectFixture(fixtures, @"query-nested", writer);
+}
+
+// The base of query-changes.bin: query-nested followed by a sequence section holding 0 (fixtures/wire/README.md). As
+// in the Android test it is built from the blocks, so its header still says minor 0; the header of a real frame with
+// a sequence is checked by WriteQuerySnapshotWithItsSequence.
+static void QueryNestedWithItsSequence(NSString *fixtures) {
+    NSString *name = @"query-nested with its sequence";
+    const uint8_t section[] = {0x03, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    AdamEPeerlessFrameWriter *writer = [[AdamEPeerlessFrameWriter alloc] initWithCapacity:64];
+    WriteQueryNested(writer);
+    [writer writeSequenceSection:0];
+    NSMutableData *expected = [Fixture(fixtures, @"query-nested", name) mutableCopy];
+    if (expected == nil)
+        return;
+    [expected appendBytes:section length:sizeof section];
+    Expect(name, expected, writer);
+}
+
+// Removes items/b from query-nested and adds items/c {n: 1} in front of items/a, in a snapshot that has pending writes
+// because items/a, which the frame doesn't carry, has them (fixtures/wire/README.md).
+static void QueryChanges(NSString *fixtures) {
+    AdamEPeerlessFrameWriter *writer = [[AdamEPeerlessFrameWriter alloc] initWithCapacity:64];
+    [writer writeHeader:AdamEPeerlessFrameKindQueryChanges minor:AdamEPeerlessMinorChanges];
+    [writer writeMetadataSectionFromCache:NO hasPendingWrites:YES];
+    [writer beginSection:AdamEPeerlessSectionDocuments];
+    [writer writeVarint:1];
+    [writer writeDocumentPath:@"items/c" exists:YES fromCache:NO hasPendingWrites:NO data:@{@"n": @1LL}];
+    [writer endSection];
+    [writer beginSection:AdamEPeerlessSectionChanges];
+    [writer writeChangesPrefixWithSequence:1 flags:0 baseCount:2 newCount:2 changeCount:2];
+    [writer writeChangeFromIndex:1 toIndex:NSNotFound];
+    [writer writeChangeFromIndex:NSNotFound toIndex:0];
+    [writer endSection];
+
+    // Written out here as well as read from the file, which the .NET tests can regenerate: the two then can't move
+    // together unnoticed.
+    const uint8_t expected[] = {
+        0x50, 0x4C, 0x53, 0x46, 0x01, 0x01, 0x03, 0x00,
+        0x01, 0x01, 0x00, 0x00, 0x00, 0x02,
+        0x02, 0x16, 0x00, 0x00, 0x00, 0x01, 0x07, 0x69, 0x74, 0x65, 0x6D, 0x73, 0x2F, 0x63, 0x01, 0x01, 0x01, 0x6E, 0x03,
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x03, 0x0E, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x02, 0x02, 0x02, 0x02, 0x02, 0x00, 0x00, 0x00, 0x01,
+    };
+    _Static_assert(sizeof expected == 60, "query-changes.bin is 60 bytes");
+    Expect(@"query-changes, as written out in the test", Bytes(expected, sizeof expected), writer);
+    ExpectFixture(fixtures, @"query-changes", writer);
+}
+
+// The frame after query-changes: the app wrote the double 1.0 over items/c's integer 1, which Firestore calls equal,
+// so the snapshot is one a listener registered without metadata changes isn't shown. The document was replaced where
+// it is, pending, and the frame's flags say "not raised" (fixtures/wire/README.md). The value must stay a double.
+static void QueryChangesNotRaised(NSString *fixtures) {
+    AdamEPeerlessFrameWriter *writer = [[AdamEPeerlessFrameWriter alloc] initWithCapacity:64];
+    [writer writeHeader:AdamEPeerlessFrameKindQueryChanges minor:AdamEPeerlessMinorChanges];
+    [writer writeMetadataSectionFromCache:NO hasPendingWrites:YES];
+    [writer beginSection:AdamEPeerlessSectionDocuments];
+    [writer writeVarint:1];
+    [writer writeDocumentPath:@"items/c" exists:YES fromCache:NO hasPendingWrites:YES data:@{@"n": @1.0}];
+    [writer endSection];
+    [writer beginSection:AdamEPeerlessSectionChanges];
+    [writer writeChangesPrefixWithSequence:2 flags:AdamEPeerlessChangesFlagNotRaised baseCount:2 newCount:2 changeCount:1];
+    [writer writeChangeFromIndex:0 toIndex:0];
+    [writer endSection];
+
+    const uint8_t expected[] = {
+        0x50, 0x4C, 0x53, 0x46, 0x01, 0x01, 0x03, 0x00,
+        0x01, 0x01, 0x00, 0x00, 0x00, 0x02,
+        0x02, 0x16, 0x00, 0x00, 0x00, 0x01, 0x07, 0x69, 0x74, 0x65, 0x6D, 0x73, 0x2F, 0x63, 0x05, 0x01, 0x01, 0x6E, 0x04,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF0, 0x3F,
+        0x03, 0x0B, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x02, 0x02, 0x01, 0x01, 0x01, 0x01,
+    };
+    _Static_assert(sizeof expected == 57, "query-changes-not-raised.bin is 57 bytes");
+    Expect(@"query-changes-not-raised, as written out in the test", Bytes(expected, sizeof expected), writer);
+    ExpectFixture(fixtures, @"query-changes-not-raised", writer);
 }
 
 static void WriteQueryEmpty(AdamEPeerlessFrameWriter *writer) {
@@ -345,9 +440,6 @@ static void CollidingLoneSurrogateKeysAreRefused(void) {
     }
 }
 
-// Defined below, beside the listener tests that share it.
-void ListenerTestsRecord(BOOL ok, NSString *name, NSString *detail);
-
 // A frame of a header and, if given, one bytes value: NSData is copied in exactly, so the frame's length is known.
 static void WriteFrame(AdamEPeerlessFrameWriter *writer, NSData *payload) {
     [writer reset];
@@ -481,33 +573,79 @@ static void FramesThatNeedMoreThanTheirLengthDoNotShrink(void) {
                                                    whileEncoding]);
 }
 
-// Stand-ins for a query snapshot, with only what -writeQuerySnapshot: reads. The writer is typed for FIR classes but
-// only sends these messages, so the stand-ins can carry data that makes it throw.
-@interface PeerlessFakeMetadata : NSObject
-@property(nonatomic) BOOL isFromCache;
-@property(nonatomic) BOOL hasPendingWrites;
-@end
-@implementation PeerlessFakeMetadata
-@end
-@interface PeerlessFakeReference : NSObject
-@property(nonatomic, copy) NSString *path;
-@end
-@implementation PeerlessFakeReference
-@end
-@interface PeerlessFakeDocument : NSObject
-@property(nonatomic) PeerlessFakeMetadata *metadata;
-@property(nonatomic) PeerlessFakeReference *reference;
-@property(nonatomic) BOOL exists;
-@property(nonatomic) NSDictionary *data;
-@end
-@implementation PeerlessFakeDocument
-@end
-@interface PeerlessFakeQuerySnapshot : NSObject
-@property(nonatomic) PeerlessFakeMetadata *metadata;
-@property(nonatomic) NSArray *documents;
-@end
-@implementation PeerlessFakeQuerySnapshot
-@end
+// The golden frames above are built from the writer's building blocks, so they say nothing about -writeQuerySnapshot:
+// itself, the method a query listener calls. These tests give it a stand-in snapshot (TestSupport.h) and compare the
+// whole frame.
+static void WriteQuerySnapshotEmpty(NSString *fixtures) {
+    NSString *name = @"-writeQuerySnapshot: of an empty snapshot writes query-empty";
+    PeerlessFakeQuerySnapshot *snapshot = [PeerlessFakeQuerySnapshot snapshotFromCache:YES hasPendingWrites:NO documents:@[]];
+    AdamEPeerlessFrameWriter *writer = [[AdamEPeerlessFrameWriter alloc] initWithCapacity:64];
+    [writer writeQuerySnapshot:(id)snapshot];
+    NSData *expected = Fixture(fixtures, @"query-empty", name);
+    if (expected != nil)
+        Expect(name, expected, writer);
+}
+
+// A snapshot with pending writes, not from cache, of three documents whose flags all differ. Each document has at most
+// one field, so NSDictionary's order can't matter. items/c does not exist, and holds data the writer must not write.
+static PeerlessFakeQuerySnapshot *ThreeDocumentSnapshot(void) {
+    return [PeerlessFakeQuerySnapshot snapshotFromCache:NO hasPendingWrites:YES documents:@[
+        [PeerlessFakeDocument documentWithPath:@"items/a" exists:YES fromCache:NO hasPendingWrites:YES data:@{@"n": @1LL}],
+        [PeerlessFakeDocument documentWithPath:@"items/b" exists:YES fromCache:YES hasPendingWrites:NO data:@{@"s": @"two"}],
+        [PeerlessFakeDocument documentWithPath:@"items/c" exists:NO fromCache:NO hasPendingWrites:NO data:@{@"unread": @3LL}],
+    ]];
+}
+
+// The frame -writeQuerySnapshot: must write for ThreeDocumentSnapshot, from the building blocks.
+static NSData *ThreeDocumentFrame(void) {
+    AdamEPeerlessFrameWriter *writer = [[AdamEPeerlessFrameWriter alloc] initWithCapacity:64];
+    [writer writeHeader:AdamEPeerlessFrameKindQuery];
+    [writer writeMetadataSectionFromCache:NO hasPendingWrites:YES];
+    [writer beginSection:AdamEPeerlessSectionDocuments];
+    [writer writeVarint:3];
+    [writer writeString:@"items/a"];
+    [writer writeByte:0x01 | 0x04];
+    [writer writeVarint:1];
+    [writer writeString:@"n"];
+    [writer writeValue:@1LL];
+    [writer writeString:@"items/b"];
+    [writer writeByte:0x01 | 0x02];
+    [writer writeVarint:1];
+    [writer writeString:@"s"];
+    [writer writeValue:@"two"];
+    [writer writeString:@"items/c"];
+    [writer writeByte:0x00];
+    [writer endSection];
+    return Bytes(writer.bytes, writer.length);
+}
+
+static void WriteQuerySnapshotMatchesTheBlocks(void) {
+    AdamEPeerlessFrameWriter *writer = [[AdamEPeerlessFrameWriter alloc] initWithCapacity:64];
+    [writer writeQuerySnapshot:(id)ThreeDocumentSnapshot()];
+    Expect(@"-writeQuerySnapshot: writes what the building blocks write", ThreeDocumentFrame(), writer);
+}
+
+// A full frame of a listener in changes mode is the version 1.0 frame with minor 1 in its header (byte 5) and the
+// sequence section after its two sections. It returns how many documents it wrote.
+static void WriteQuerySnapshotWithItsSequence(void) {
+    const uint32_t sequences[] = {0, 0x12345678};
+    AdamEPeerlessFrameWriter *writer = [[AdamEPeerlessFrameWriter alloc] initWithCapacity:64];
+    for (size_t index = 0; index < sizeof sequences / sizeof sequences[0]; index++) {
+        uint32_t sequence = sequences[index];
+        NSUInteger written = [writer writeQuerySnapshot:(id)ThreeDocumentSnapshot() sequence:sequence];
+        NSMutableData *expected = [ThreeDocumentFrame() mutableCopy];
+        ((uint8_t *)expected.mutableBytes)[5] = 1;
+        const uint8_t section[] = {0x03, 0x04, 0x00, 0x00, 0x00, (uint8_t)sequence, (uint8_t)(sequence >> 8),
+                                   (uint8_t)(sequence >> 16), (uint8_t)(sequence >> 24)};
+        [expected appendBytes:section length:sizeof section];
+        Expect([NSString stringWithFormat:@"-writeQuerySnapshot:sequence: adds minor 1 and sequence 0x%X", sequence],
+               expected, writer);
+        ListenerTestsRecord(written == 3,
+                            [NSString stringWithFormat:@"-writeQuerySnapshot:sequence: returns the 3 documents it wrote "
+                                                       @"(sequence 0x%X)", sequence],
+                            [NSString stringWithFormat:@"returned %lu", (unsigned long)written]);
+    }
+}
 
 // When the writer throws mid-snapshot (here, keys colliding in lone surrogates), the strong references its methods
 // hold (the snapshot, its metadata, its documents) must be released as the exception unwinds. ARC does that only with
@@ -617,8 +755,6 @@ static void LargeDocument(NSString *fixtures) {
                         @"large dictionary", @"map body differs from independent key lookups");
 }
 
-extern void RunListenerTests(void);
-
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         if (argc < 2) {
@@ -630,8 +766,14 @@ int main(int argc, const char *argv[]) {
         LargeDocument(fixtures);
         DocumentMissing(fixtures);
         QueryNested(fixtures);
+        QueryNestedWithItsSequence(fixtures);
+        QueryChanges(fixtures);
+        QueryChangesNotRaised(fixtures);
         QueryEmpty(fixtures);
         AReusedWriterProducesTheSameFrameAgain(fixtures);
+        WriteQuerySnapshotEmpty(fixtures);
+        WriteQuerySnapshotMatchesTheBlocks();
+        WriteQuerySnapshotWithItsSequence();
         StringEdgeCases();
         UnsignedNumbersNeverWrap();
         RefusesNestingDeeperThan100();
@@ -642,6 +784,7 @@ int main(int argc, const char *argv[]) {
         AnIdleWriterGivesBackAnOversizedBuffer();
         FramesThatNeedMoreThanTheirLengthDoNotShrink();
         RunListenerTests();
+        RunChangesTests(fixtures);
         printf("SHIM_TESTS passed=%d failed=%d\n", passes, failures);
         return failures == 0 ? 0 : 1;
     }

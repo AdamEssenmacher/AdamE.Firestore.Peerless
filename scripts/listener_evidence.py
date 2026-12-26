@@ -22,6 +22,25 @@ def one(lines, name):
     return values[0]
 
 
+def query_frames(lines, phase, listeners):
+    """What the run file says the phase's listeners were sent, or None for a run from before it said. They are
+    registered as an app registers them: changes-only frames, or full frames when the run set the app's switch."""
+    said = [line for line in lines if line.startswith(f"queryFrames: {phase}: ")]
+    if not said:
+        return None
+    require(len(said) == 1, "Repeated query frames record.")
+    match = re.fullmatch(rf"queryFrames: {phase}: (changes|full)(?:; full (\d+), changes-only (\d+), not raised (\d+), "
+                         r"skipped callbacks (\d+)|; frames not counted); (\d+) listeners", said[0])
+    switch = [line for line in lines if line.startswith("fullQueryFramesSwitch: ")] == ["fullQueryFramesSwitch: set"]
+    require(match and match[1] == ("full" if switch else "changes") and int(match[6]) == listeners,
+            "Listeners did not get an app's query frames.")
+    if match[2] is None:
+        require(match[1] == "full", "Uncounted changes-only query frames.")
+        return dict(frames=match[1])
+    require(match[4] == match[5] and (match[1] == "changes" or match[3] == "0"), "Inconsistent query frame counts.")
+    return dict(frames=match[1], full=int(match[2]), changes_only=int(match[3]), not_raised=int(match[4]))
+
+
 def stress(lines, seed):
     cases = Counter()
     group = set()
@@ -211,6 +230,10 @@ def validate_phases(folder, meta, phases):
                 result[phase] = lifecycle(lines, driver, launch, android, strict)
                 points = [result[phase]]
                 names = ["after"]
+            # Fixed labels and counts only, like the rest of the record.
+            frames = query_frames(lines, phase, 2000 if phase == "stress" else 5)
+            if frames:
+                result[phase]["query_frames"] = frames
             require([row["point"] for row in rows] == names, "Missing settle measurements.")
             expected_size = "1000" if phase == "stress" else "1"
             for row, point in zip(rows, points):

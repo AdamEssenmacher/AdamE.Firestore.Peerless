@@ -110,6 +110,26 @@ internal sealed class EmulatorWriter : IDisposable
         return () => SendAsync(body, what);
     }
 
+    /// <summary>
+    /// Prepares setting documents in one commit, each <see cref="SeedSpec.Document"/> for its index with the name given
+    /// and at <paramref name="version"/>.
+    /// </summary>
+    public Func<Task> PrepareEntering(string collection, IReadOnlyList<EnteringDocument> documents, long version)
+    {
+        byte[] body = Commit(writer =>
+        {
+            foreach (EnteringDocument document in documents)
+            {
+                Dictionary<string, object?> fields = SeedSpec.Document(document.Index);
+                fields["name"] = document.Name;
+                fields["version"] = version;
+                WriteSet(writer, collection, BenchmarkPlan.DocumentId(document.Index), fields);
+            }
+        });
+        string what = $"The write of {documents.Count} new documents of {collection}";
+        return () => SendAsync(body, what);
+    }
+
     public void Dispose() => client.Dispose();
 
     private async Task SendAsync(byte[] body, string what)

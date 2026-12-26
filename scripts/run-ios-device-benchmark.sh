@@ -9,7 +9,19 @@
 # On the first run, iOS asks on the device whether the app may find devices on the local network: tap Allow. Keep the
 # device unlocked while a run launches.
 #
-# Usage: scripts/run-ios-device-benchmark.sh <device-udid> [peered|peered-changes|peerless] [extra launch arguments, e.g. -sizes 10,100]
+# Usage: scripts/run-ios-device-benchmark.sh <device-udid> [peered|peered-changes|peerless|peerless-changes]
+#        [extra launch arguments, e.g. -sizes 10,100]
+#   The modes are those of scripts/run-ios-benchmark.sh, whose header describes them: peerless-changes is Peerless
+#   as it ships, whose query listeners get the frames the public overloads choose (changes-only frames, or the run
+#   fails); its run file has a "frames:" line per query size, and the run fails unless every one-document update
+#   arrived as a changes-only frame (so not with a size of 1: the shim backs off there by its own rule). Every run
+#   file has a "queryFrames:" line per query listener saying which frames it really used.
+#   Add -bulkUpdates N (peered-changes, peerless and peerless-changes only) for the bulk-change phase, as there:
+#   one commit changes 250, then 750, then all of 1,000 documents, N times each, with a "bulk:" line per callback
+#   in the run file. Compare runs with the same N.
+#   Add -pattern <names> for the pattern phases (local, local-metadata, churn, network, network-metadata, limit), with
+#   -patternSize, -patternChanged, -patternRounds, -patternChurn and -patternTrickle as there, and -fullQueryFrames YES
+#   to set the app's full-frames switch.
 #   CODESIGN_KEY        the signing identity (e.g. "Apple Development: Name (ID)"); required
 #   CODESIGN_PROVISION  the provisioning profile's name; it must cover com.adame.firestore.peerless.benchmarks and the
 #                       device (a team wildcard development profile does); required
@@ -23,12 +35,12 @@
 # Add -traceRace YES to retain per-listener disposal diagnostics. This changes race timing.
 set -euo pipefail
 
-usage="usage: run-ios-device-benchmark.sh <device-udid> [peered|peered-changes|peerless] [launch args, e.g. -sizes 10,100]"
+usage="usage: run-ios-device-benchmark.sh <device-udid> [peered|peered-changes|peerless|peerless-changes] [launch args, e.g. -sizes 10,100]"
 device="${1:?$usage}"
 mode="${2:-peered}"
 case "$mode" in
-  peered|peered-changes|peerless) ;;
-  *) echo "$usage" >&2; echo "Unknown mode '$mode': the second argument is the mode (peered, peered-changes or peerless)." >&2; exit 2 ;;
+  peered|peered-changes|peerless|peerless-changes) ;;
+  *) echo "$usage" >&2; echo "Unknown mode '$mode': the second argument is the mode (peered, peered-changes, peerless or peerless-changes)." >&2; exit 2 ;;
 esac
 shift 2 || shift $# || true
 root="$(cd "$(dirname "$0")/.." && pwd)"

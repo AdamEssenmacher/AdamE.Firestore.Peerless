@@ -4,9 +4,11 @@ namespace AdamE.Firestore.Peerless.Tests.Android;
 
 /// <summary>
 /// Starts the tests on the thread pool, so the main looper stays free for the work they wait on, then finishes.
-/// scripts/test-android-managed.sh launches it with <c>--es run &lt;token&gt;</c>. <c>--es frames changes</c> makes the
-/// public query overloads ask for changes-only frames (an internal prototype), so the compatibility cases run over
-/// them; without it, or with <c>full</c>, every listener is what an app gets.
+/// scripts/test-android-managed.sh launches it with <c>--es run &lt;token&gt;</c> and <c>--es frames &lt;pass&gt;</c>,
+/// which says what the public query overloads are to ask the shim for (see <see cref="FramesPass"/>):
+/// <c>default</c> sets nothing, so every listener is what an app gets; <c>full</c> sets the
+/// <c>AdamE.Firestore.Peerless.FullQueryFrames</c> switch; <c>changes-always</c> sets the test override to
+/// <see cref="QueryFrames.ChangesAlways"/>. Without the extra it is <c>default</c>.
 /// </summary>
 [Activity(Label = "Peerless Tests", MainLauncher = true, Exported = true)]
 public sealed class MainActivity : Activity
@@ -25,25 +27,25 @@ public sealed class MainActivity : Activity
         bool compatibility = Intent?.GetBooleanExtra("compat", false) == true;
         string fixture = Intent?.GetStringExtra("fixture") ?? "";
         bool restart = Intent?.GetBooleanExtra("restart", false) == true;
-        string frames = Intent?.GetStringExtra("frames") ?? "full";
+        string frames = Intent?.GetStringExtra("frames") ?? "default";
         run = Task.Run(async () =>
         {
             try
             {
                 IReadOnlyList<TestCase> tests;
-                if (frames is not ("full" or "changes"))
+                if (FramesPasses.Parse(frames) is not { } pass)
                 {
                     // Run as a failing test, so the script reads the reason under this run's token instead of waiting
                     // out its timeout.
-                    tests = [new("frames", () => throw new TestFailure($"Unknown frames extra '{frames}': full or changes."))];
+                    tests = [new("frames", () => throw new TestFailure(
+                        $"Unknown frames extra '{frames}': default, full or changes-always."))];
                 }
                 else
                 {
-                    bool changes = frames == "changes";
-                    // Before any test listens: the public query overloads read it each time they register.
-                    if (changes)
-                        PeerlessListener.DefaultQueryFrames = QueryFrames.ChangesAlways;
-                    tests = compatibility ? MetadataTests.Cases(fixture, restart, changes) : ReceiverTests.All;
+                    // Before any test listens. The receiver tests ask for each kind of frames themselves, so the
+                    // script launches them with nothing set.
+                    pass.Apply();
+                    tests = compatibility ? MetadataTests.Cases(fixture, restart, pass) : ReceiverTests.All;
                 }
 
                 await TestRunner.RunAsync(tests, token).ConfigureAwait(false);

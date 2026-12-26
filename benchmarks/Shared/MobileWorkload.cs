@@ -35,6 +35,8 @@ internal sealed partial class BenchmarkRunner
             await SettleAsync(plan.Phase, plan.Size, "after-remove");
             Resource(writer, plan, "settled", 0);
         }
+        // The workload's listeners are registered as an app's are: which frames that gave them, and how many.
+        writer.Note("queryFrames", workloadFrames.Describe("workload"));
         failures.ThrowIfFailed();
         writer.Note("workloadPassed", profile);
     }

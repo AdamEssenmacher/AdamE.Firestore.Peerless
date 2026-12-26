@@ -3,6 +3,7 @@
 #import <time.h>
 
 #import <FirebaseCore/FIRTimestamp.h>
+#import <FirebaseFirestoreInternal/FIRDocumentChange.h>
 #import <FirebaseFirestoreInternal/FIRDocumentReference.h>
 #import <FirebaseFirestoreInternal/FIRDocumentSnapshot.h>
 #import <FirebaseFirestoreInternal/FIRGeoPoint.h>
@@ -23,6 +24,14 @@ enum {
     PLSTagArray = 10,
     PLSTagMap = 11,
     PLSTagUnsupported = 12,
+};
+
+// A change's type on the wire. The values are also FIRDocumentChangeType's, but the type written comes from which
+// indexes a change has, never from its own type.
+enum {
+    PLSChangeAdded = 0,
+    PLSChangeModified = 1,
+    PLSChangeRemoved = 2,
 };
 
 // Classes resolved once. They come from the app's own FirebaseFirestoreInternal and FirebaseCore frameworks.
@@ -142,6 +151,10 @@ static size_t PLSCapacityFor(size_t length) {
     [self shrinkToCapacity:PLSCapacityFor(_largestRecentNeed)];
     _smallFrames = 0;
     _largestRecentNeed = 0;
+}
+
+- (int)smallFrames {
+    return _smallFrames;
 }
 
 - (uint64_t)dataNanos {
@@ -519,19 +532,103 @@ static void PLSSnapshotDocument(AdamEPeerlessFrameWriter *self, FIRDocumentSnaps
     PLSDocument(self, document.reference.path, exists, metadata.isFromCache, metadata.hasPendingWrites, data);
 }
 
-- (void)writeQuerySnapshot:(FIRQuerySnapshot *)snapshot {
-    [self reset];
-    [self writeHeader:AdamEPeerlessFrameKindQuery];
+// The metadata section and the documents section of a whole query snapshot, which a full frame has in either
+// version. Returns the number of documents written.
+static NSUInteger PLSQuerySections(AdamEPeerlessFrameWriter *self, FIRQuerySnapshot *snapshot) {
     FIRSnapshotMetadata *metadata = snapshot.metadata;
     [self writeMetadataSectionFromCache:metadata.isFromCache hasPendingWrites:metadata.hasPendingWrites];
     NSArray<FIRQueryDocumentSnapshot *> *documents = snapshot.documents;
+    NSUInteger count = documents.count;
     [self beginSection:AdamEPeerlessSectionDocuments];
-    PLSVarint(self, (uint32_t)documents.count);
+    PLSVarint(self, (uint32_t)count);
     for (FIRQueryDocumentSnapshot *document in documents) {
         @autoreleasepool {
             PLSSnapshotDocument(self, document);
         }
     }
+    [self endSection];
+    return count;
+}
+
+- (void)writeQuerySnapshot:(FIRQuerySnapshot *)snapshot {
+    [self reset];
+    [self writeHeader:AdamEPeerlessFrameKindQuery];
+    PLSQuerySections(self, snapshot);
+}
+
+- (NSUInteger)writeQuerySnapshot:(FIRQuerySnapshot *)snapshot sequence:(uint32_t)sequence {
+    [self reset];
+    [self writeHeader:AdamEPeerlessFrameKindQuery minor:AdamEPeerlessMinorChanges];
+    NSUInteger count = PLSQuerySections(self, snapshot);
+    [self writeSequenceSection:sequence];
+    return count;
+}
+
+- (void)writeQueryChanges:(NSArray<FIRDocumentChange *> *)changes
+                documents:(NSArray<FIRQueryDocumentSnapshot *> *)documents
+                fromCache:(BOOL)fromCache
+         hasPendingWrites:(BOOL)hasPendingWrites
+                notRaised:(BOOL)notRaised
+                 sequence:(uint32_t)sequence
+                baseCount:(uint32_t)baseCount
+                 newCount:(uint32_t)newCount {
+    // The listener only asks for a frame a decoder accepts, so none of this happens there. It is checked before the
+    // reset so that a frame a decoder would refuse never replaces a good one in the buffer.
+    NSUInteger changeCount = changes.count;
+    if (changeCount > (NSUInteger)INT32_MAX)
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"A changes-only frame's counts end at 2^31 - 1: it has %lu changes.",
+                           (unsigned long)changeCount];
+    NSUInteger carried = 0;
+    // What a decoder caps is the changes that make it shift its list. One that replaces a document where it is costs
+    // it one slot, so any number of those may be sent.
+    NSUInteger structural = 0;
+    for (FIRDocumentChange *change in changes) {
+        // What -writeChangeFromIndex:toIndex: refuses, found here while the previous frame is still in the buffer.
+        NSUInteger oldIndex = change.oldIndex, newIndex = change.newIndex;
+        BOOL hasOld = oldIndex != NSNotFound, hasNew = newIndex != NSNotFound;
+        if (!hasOld && !hasNew)
+            [NSException raise:NSInternalInconsistencyException
+                        format:@"A change in a changes-only frame needs an old index, a new index or both."];
+        if ((hasOld && oldIndex >= (NSUInteger)INT32_MAX) || (hasNew && newIndex >= (NSUInteger)INT32_MAX))
+            [NSException raise:NSInternalInconsistencyException
+                        format:@"A change's index in a changes-only frame must be under 2^31 - 1 (old index %lu, new "
+                               @"index %lu).", (unsigned long)oldIndex, (unsigned long)newIndex];
+        if (hasNew)
+            carried++;
+        if (oldIndex != newIndex)
+            structural++;
+    }
+    if (structural > AdamEPeerlessMaxStructuralChanges)
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"A changes-only frame removes, adds or moves at most %lu documents, not %lu.",
+                           (unsigned long)AdamEPeerlessMaxStructuralChanges, (unsigned long)structural];
+    if (carried != documents.count)
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"A changes-only frame carries one document for each change with a new index: %lu, not %lu.",
+                           (unsigned long)carried, (unsigned long)documents.count];
+    if (baseCount > (uint32_t)INT32_MAX || newCount > (uint32_t)INT32_MAX)
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"A changes-only frame's counts end at 2^31 - 1: the base has %u documents and the result "
+                           @"%u.", baseCount, newCount];
+
+    [self reset];
+    [self writeHeader:AdamEPeerlessFrameKindQueryChanges minor:AdamEPeerlessMinorChanges];
+    [self writeMetadataSectionFromCache:fromCache hasPendingWrites:hasPendingWrites];
+    [self beginSection:AdamEPeerlessSectionDocuments];
+    PLSVarint(self, (uint32_t)carried);
+    for (FIRQueryDocumentSnapshot *document in documents) {
+        @autoreleasepool {
+            // As a full frame writes it: the same path and values, and its own flags, pending writes included.
+            PLSSnapshotDocument(self, document);
+        }
+    }
+    [self endSection];
+    [self beginSection:AdamEPeerlessSectionChanges];
+    [self writeChangesPrefixWithSequence:sequence flags:notRaised ? AdamEPeerlessChangesFlagNotRaised : 0
+                               baseCount:baseCount newCount:newCount changeCount:(uint32_t)changeCount];
+    for (FIRDocumentChange *change in changes)
+        [self writeChangeFromIndex:change.oldIndex toIndex:change.newIndex];
     [self endSection];
 }
 
@@ -554,8 +651,12 @@ static void PLSSnapshotDocument(AdamEPeerlessFrameWriter *self, FIRDocumentSnaps
 }
 
 - (void)writeHeader:(AdamEPeerlessFrameKind)kind {
+    [self writeHeader:kind minor:0];
+}
+
+- (void)writeHeader:(AdamEPeerlessFrameKind)kind minor:(uint8_t)minor {
     PLSEnsure(self, 8);
-    const uint8_t header[8] = {'P', 'L', 'S', 'F', 1, 0, kind, 0};
+    const uint8_t header[8] = {'P', 'L', 'S', 'F', 1, minor, kind, 0};
     memcpy(_buffer + _length, header, 8);
     _length += 8;
 }
@@ -564,6 +665,41 @@ static void PLSSnapshotDocument(AdamEPeerlessFrameWriter *self, FIRDocumentSnaps
     [self beginSection:AdamEPeerlessSectionMetadata];
     PLSByte(self, (uint8_t)((fromCache ? 0x01 : 0) | (hasPendingWrites ? 0x02 : 0)));
     [self endSection];
+}
+
+- (void)writeSequenceSection:(uint32_t)sequence {
+    [self beginSection:AdamEPeerlessSectionChanges];
+    PLSInt32(self, (int32_t)sequence);
+    [self endSection];
+}
+
+- (void)writeChangesPrefixWithSequence:(uint32_t)sequence flags:(uint8_t)flags baseCount:(uint32_t)baseCount
+                              newCount:(uint32_t)newCount changeCount:(uint32_t)changeCount {
+    // The largest varint a decoder reads is 2^31 - 1. (The Android writer refuses the same counts, which are negative
+    // there.) Checked here and not in PLSVarint, which every value's length and count goes through.
+    if (baseCount > (uint32_t)INT32_MAX || newCount > (uint32_t)INT32_MAX || changeCount > (uint32_t)INT32_MAX)
+        [NSException raise:NSRangeException
+                    format:@"A changes prefix's counts end at 2^31 - 1 (base %u, result %u, changes %u).",
+                           baseCount, newCount, changeCount];
+    PLSInt32(self, (int32_t)sequence);
+    PLSByte(self, flags);
+    PLSVarint(self, baseCount);
+    PLSVarint(self, newCount);
+    PLSVarint(self, changeCount);
+}
+
+- (void)writeChangeFromIndex:(NSUInteger)oldIndex toIndex:(NSUInteger)newIndex {
+    BOOL hasOld = oldIndex != NSNotFound, hasNew = newIndex != NSNotFound;
+    if (!hasOld && !hasNew)
+        [NSException raise:NSInvalidArgumentException format:@"A change needs an old index, a new index or both."];
+    // The frame stores index + 1, and the largest varint a decoder reads is 2^31 - 1.
+    if ((hasOld && oldIndex >= (NSUInteger)INT32_MAX) || (hasNew && newIndex >= (NSUInteger)INT32_MAX))
+        [NSException raise:NSRangeException
+                    format:@"A change's index must be under 2^31 - 1 (old index %lu, new index %lu).",
+                           (unsigned long)oldIndex, (unsigned long)newIndex];
+    PLSByte(self, !hasOld ? PLSChangeAdded : !hasNew ? PLSChangeRemoved : PLSChangeModified);
+    PLSVarint(self, hasOld ? (uint32_t)oldIndex + 1 : 0);
+    PLSVarint(self, hasNew ? (uint32_t)newIndex + 1 : 0);
 }
 
 - (void)beginSection:(AdamEPeerlessSection)section {

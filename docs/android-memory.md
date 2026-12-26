@@ -70,6 +70,10 @@ callback and takes three more settles with a one-second pause before each.
 The active registration count covers the harness. It cannot detect a native
 registration retained after a successful disposal call.
 
+Both listeners get [changes-only frames](mobile-api.md#how-query-snapshots-are-delivered), as an app's
+do. The `queryFrames: memoryStudy:` line of the run file says which frames they got and how many. The
+results published so far used full frames, so do not compare them directly with new runs.
+
 ## Separate startup and GC effects
 
 The original profiles run writer, fixed, then replace. Use the pairs below to put

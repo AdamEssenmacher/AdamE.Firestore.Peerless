@@ -11,7 +11,8 @@ namespace AdamE.Firestore.Peerless.Benchmarks;
 
 /// <summary>
 /// How a run listens: the ordinary peered binding converting every document or only <c>DocumentChanges</c>, or Peerless
-/// with one of its two deliveries, or Peerless with the internal changes-only frames for query listeners.
+/// with full frames through one of its two deliveries, or Peerless as it ships, whose query listeners get the frames
+/// the public overloads choose: changes-only frames.
 /// </summary>
 internal enum ListenMode
 {
@@ -25,7 +26,7 @@ internal enum ListenMode
 /// <summary>Where the run reaches the Firestore emulator, how it listens, and how much it does.</summary>
 internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, BenchmarkPlan Plan, bool Verify,
     string LaunchId, bool TraceRace, bool FailRace, int StressCycles, int StressSeed, bool Lifecycle, string? Workload,
-    string? MemoryStudy, int BulkUpdates = 0)
+    string? MemoryStudy, int BulkUpdates = 0, PatternPlan? Patterns = null, bool FullQueryFrames = false)
 {
     public bool FailRace { get; } = FailRace && (!TraceRace || !Verify)
         ? throw new ArgumentException("failRace requires traceRace and verification enabled.")
@@ -44,6 +45,20 @@ internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, 
         _ when Mode is not (ListenMode.PeeredChanges or ListenMode.PeerlessDirect or ListenMode.PeerlessChanges) =>
             throw new ArgumentException("bulkUpdates needs peered-changes, peerless-direct or peerless-changes."),
         _ => BulkUpdates,
+    };
+
+    /// <summary>
+    /// The opt-in pattern phases (<see cref="PatternPhases"/>); null, the default, leaves them out. Only for the
+    /// three modes they compare.
+    /// </summary>
+    public PatternPlan? Patterns { get; } = Patterns switch
+    {
+        null => null,
+        _ when Workload is not null || MemoryStudy is not null =>
+            throw new ArgumentException("pattern can't be combined with a workload or a memory study."),
+        _ when Mode is not (ListenMode.PeeredChanges or ListenMode.PeerlessDirect or ListenMode.PeerlessChanges) =>
+            throw new ArgumentException("pattern needs peered-changes, peerless-direct or peerless-changes."),
+        _ => Patterns,
     };
 
     public string ModeName => Mode switch
@@ -81,7 +96,21 @@ internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, 
         intent?.GetBooleanExtra("lifecycle", false) ?? false,
         intent?.GetStringExtra("workload"),
         intent?.GetStringExtra("memoryStudy"),
-        intent?.GetIntExtra("bulkUpdates", 0) ?? 0);
+        intent?.GetIntExtra("bulkUpdates", 0) ?? 0,
+        PatternPlan.Parse(
+            intent?.GetStringExtra("pattern"),
+            intent?.GetIntExtra("patternSize", 0) ?? 0,
+            ListExtra(intent, "patternChanged"),
+            intent?.GetIntExtra("patternRounds", 0) ?? 0,
+            intent?.GetIntExtra("patternChurn", 0) ?? 0,
+            intent?.GetIntExtra("patternTrickle", 0) ?? 0),
+        intent?.GetBooleanExtra("fullQueryFrames", false) ?? false);
+
+    // A list of one number is as easily passed with --ei as with --es, and would otherwise be ignored.
+    private static string? ListExtra(Intent? intent, string key) =>
+        intent?.GetStringExtra(key) ?? (intent?.HasExtra(key) == true
+            ? intent.GetIntExtra(key, 0).ToString(CultureInfo.InvariantCulture)
+            : null);
 }
 
 /// <summary>
@@ -92,7 +121,7 @@ internal sealed record BenchmarkOptions(string Host, int Port, ListenMode Mode, 
 /// </summary>
 internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions options, Action<string> status,
     AndroidResultPolicy policy)
-    : IBulkChangePlatform<Sample>
+    : IPatternPlatform<Sample>
 {
     public const string Tag = "PeerlessBench";
 
@@ -116,6 +145,15 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
     // peerless-changes only: the listener now being measured got a partial snapshot before its initial one. The
     // shim's back-off counts from the listener's first snapshot, so it may already be under way at the initial one.
     private bool partialFirst;
+
+    // The listener now being measured is a pattern phase's, which checks each of its callbacks itself.
+    private bool patternListening;
+
+    // What the harness's own work has taken of the callback thread, for the pattern phases' steps.
+    private readonly HarnessWork harness = new();
+
+    // What the listeners of the harnesses that listen as an app does were sent (see FrameTotals).
+    private readonly FrameTotals workloadFrames = new();
 
     // Set at the top of RunAsync; a sample written without it is a bug, not something to drop silently.
     private ResultWriter Results => results ?? throw new InvalidOperationException("The result writer is not set.");
@@ -164,6 +202,15 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
             writer.Note("bulkUpdates", $"{options.BulkUpdates} per case; one commit changes "
                 + $"{string.Join(" then ", BenchmarkPhases.BulkChanged)} of {BenchmarkPhases.BulkSize} documents");
         }
+        if (options.Patterns is { } asked)
+            writer.Note("patterns", asked.Describe());
+        if (options.FullQueryFrames)
+        {
+            // The app's own switch, set as an app sets it: every listener registered through the public overloads,
+            // or as they do, gets full frames from here on.
+            AppContext.SetSwitch(PeerlessSwitches.FullQueryFramesName, true);
+            writer.Note("fullQueryFramesSwitch", "set");
+        }
         writer.Note("stopwatchFrequency", Stopwatch.Frequency.ToString(CultureInfo.InvariantCulture));
         GCMemoryInfo memory = GC.GetGCMemoryInfo();
         writer.Note("gc", $"server={System.Runtime.GCSettings.IsServerGC} latency={System.Runtime.GCSettings.LatencyMode} "
@@ -174,6 +221,13 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
             // A build that fell back from NativeAOT would still run, and its numbers would mean something else.
             if (System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
                 throw new BenchmarkCheckException("Dynamic code is supported: this is not a NativeAOT build.");
+            // The restated rule the frames are checked against has its own copy of the format's limit.
+            if (ChangesBackoff.MaxStructuralChanges != Wire.MaxStructuralChanges)
+            {
+                throw new BenchmarkCheckException(
+                    $"ChangesBackoff.MaxStructuralChanges is {ChangesBackoff.MaxStructuralChanges}, but the format's "
+                    + $"limit is {Wire.MaxStructuralChanges}.");
+            }
 
             listening = Connect(FirebaseApp.DefaultAppName);
             // Created once per run, inside the try: a host it can't make a URL of fails the run with a reason.
@@ -187,17 +241,25 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
                 string collection = $"lifecycle-{options.LaunchId}";
                 await Emulator.SeedBatchAsync(collection, 0, 1).ConfigureAwait(false);
                 using Query query = Listening.Collection(collection);
+                var frames = new FrameTotals();
                 var check = new ListenerLifecycle(
-                    (frame, error) => PeerlessListener.Listen(query,
+                    (frame, error) => ListenAsAnApp(query,
                         snapshot => frame(snapshot.Documents.Count switch
                         {
                             0 when snapshot.Metadata.IsFromCache => -1,
                             1 => snapshot.Documents[0].Fields["version"].AsInteger(),
                             _ => -2,
-                        }), error),
+                        }), error, frames),
                     message => writer.Note("lifecycle", message),
                     () => SettleAsync("lifecycle", 1, "after"));
-                await check.Run().ConfigureAwait(false);
+                try
+                {
+                    await check.Run().ConfigureAwait(false);
+                }
+                finally
+                {
+                    writer.Note("queryFrames", frames.Describe("lifecycle"));
+                }
             }
 
             if (options.StressCycles != 0)
@@ -242,6 +304,8 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
                 await BenchmarkPhases.RunAsync(this, options.Plan).ConfigureAwait(false);
                 if (options.BulkUpdates != 0)
                     await BenchmarkPhases.RunBulkAsync(this, options.BulkUpdates).ConfigureAwait(false);
+                if (options.Patterns is { } patterns)
+                    await PatternPhases.RunAsync(this, patterns).ConfigureAwait(false);
             }
 
             writer.Note("outcome", "completed");
@@ -294,57 +358,85 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
         return firestore;
     }
 
-    // In peerless-changes mode a query listener asks for changes-only frames as an app would get them, backing off
-    // after a snapshot that changed most of its result, and its sampler holds the one state its frames are decoded
-    // against.
-    private (IDisposable Registration, ISampler Sampler) Listen(Query query) => Listen(
-        sampler => query.AddSnapshotListener(sampler),
-        sampler => sampler.Frames is { } state
-            ? PeerlessListener.Listen(query, sampler.OnSnapshot, sampler.OnError, Delivery, sampler,
-                frames: QueryFrames.Changes, state: state)
-            : PeerlessListener.Listen(query, sampler.OnSnapshot, sampler.OnError, Delivery, sampler),
-        options.Mode == ListenMode.PeerlessChanges ? new QueryFrameState() : null);
-
-    // A document listener has no DocumentChanges and no changes-only frames, so each changes mode does here what its
-    // plain mode does.
-    private (IDisposable Registration, ISampler Sampler) Listen(DocumentReference document) => Listen(
-        sampler => document.AddSnapshotListener(sampler),
-        sampler => PeerlessListener.Listen(document, sampler.OnSnapshot, sampler.OnError, Delivery, sampler));
-
-    private (IDisposable Registration, ISampler Sampler) Listen(
-        Func<PeeredSampler, IListenerRegistration> peered, Func<PeerlessSampler, IDisposable> peerless,
-        QueryFrameState? frames = null)
+    // A measured query listener, in the run's mode. peerless-changes is Peerless as it ships: the frames are the ones
+    // the public overloads choose (PeerlessListener.ResolveQueryFrames), and the sampler holds the one state they are
+    // decoded against. The other Peerless modes are full frames, asked for by name so that no default decides it.
+    // When the listener is removed the run file gets its "queryFrames:" line under `label`: which frames it really
+    // used and how many of each kind it got. Frames is one of PatternFrames.
+    private (IDisposable Registration, ISampler Sampler, string Frames) Listen(Query query, string label, bool metadata = false)
     {
         if (options.Mode is ListenMode.Peered or ListenMode.PeeredChanges)
         {
             var sampler = new PeeredSampler
             {
                 Changes = options.Mode == ListenMode.PeeredChanges ? new ChangedDocuments() : null,
+                Harness = harness,
             };
-            IListenerRegistration registration = peered(sampler);
-            return (new PeeredRegistration(registration, sampler), sampler);
+            IListenerRegistration registration = metadata
+                ? query.AddSnapshotListener(MetadataChanges.Include!, sampler)
+                : query.AddSnapshotListener(sampler);
+            return (new NotedRegistration(new PeeredRegistration(registration, sampler),
+                () => Results.Note("queryFrames", $"{label}: {PatternFrames.Binding}")), sampler, PatternFrames.Binding);
         }
 
-        var peerlessSampler = new PeerlessSampler { Frames = frames };
-        IDisposable listener = peerless(peerlessSampler);
-        return (frames is null ? listener : new FramesNoted(listener, NoteFrames), peerlessSampler);
+        QueryFrames frames = options.Mode == ListenMode.PeerlessChanges ? PeerlessListener.ResolveQueryFrames() : QueryFrames.Full;
+        if (options.Mode == ListenMode.PeerlessChanges && frames != QueryFrames.Changes)
+        {
+            // The mode's rows are of changes-only frames; full frames under its name would be another mode's figures.
+            throw new BenchmarkCheckException(
+                $"peerless-changes: a public query listener gets {FramesName(frames)} frames in this process, not "
+                + $"changes-only frames (is the {PeerlessSwitches.FullQueryFramesName} switch set?), so the run can't measure them");
+        }
+
+        QueryFrameState? state = frames == QueryFrames.Full ? null : new QueryFrameState();
+        var peerless = new PeerlessSampler { Frames = state, Harness = harness };
+        IDisposable listener = PeerlessListener.Listen(query, peerless.OnSnapshot, peerless.OnError, Delivery, peerless,
+            includeMetadataChanges: metadata, frames: frames, state: state);
+        return (new NotedRegistration(listener, () =>
+        {
+            // The frame counts first, so they are there whether the listener's phase finished or failed.
+            if (state is not null)
+                NoteFrames();
+            long hidden = state?.NotRaisedFrames ?? 0;
+            Results.Note("queryFrames", PatternFrames.Line(label, FramesName(frames),
+                state?.FullFrames ?? peerless.FramesArrived, (state?.ChangesFrames ?? 0) - hidden, hidden,
+                peerless.SkippedCallbacks));
+        }), peerless, FramesName(frames));
     }
 
-    // Removes a changes-mode listener, then writes its frame counts to the run file, so they are there whether its
-    // phase finished or failed.
-    private sealed class FramesNoted(IDisposable registration, Action note) : IDisposable
+    private static string FramesName(QueryFrames frames) => frames switch
     {
-        public void Dispose()
+        QueryFrames.Full => PatternFrames.Full,
+        QueryFrames.Changes => PatternFrames.Changes,
+        _ => "changes-always",
+    };
+
+    // A listener as an app registers one: with the frames the public overloads choose. It goes through the internal
+    // overload only so that the state its frames are applied to is at hand, and what it was sent can be added to
+    // `totals` when it is removed.
+    private static IDisposable ListenAsAnApp(
+        Query query, Action<FirestoreQuerySnapshot> onSnapshot, Action<Exception> onError, FrameTotals totals,
+        FrameDelivery delivery = FrameDelivery.DirectBuffer)
+    {
+        QueryFrames frames = PeerlessListener.ResolveQueryFrames();
+        QueryFrameState? state = frames == QueryFrames.Full ? null : new QueryFrameState();
+        IDisposable listener = PeerlessListener.Listen(query, onSnapshot, onError, delivery, observer: null,
+            frames: frames, state: state);
+        return new NotedRegistration(listener, () => totals.Add(FramesName(frames), state));
+    }
+
+    // A document listener has no DocumentChanges and no changes-only frames, so each changes mode does here what its
+    // plain mode does.
+    private (IDisposable Registration, ISampler Sampler) Listen(DocumentReference document)
+    {
+        if (options.Mode is ListenMode.Peered or ListenMode.PeeredChanges)
         {
-            try
-            {
-                registration.Dispose();
-            }
-            finally
-            {
-                note();
-            }
+            var sampler = new PeeredSampler();
+            return (new PeeredRegistration(document.AddSnapshotListener(sampler), sampler), sampler);
         }
+
+        var peerless = new PeerlessSampler();
+        return (PeerlessListener.Listen(document, peerless.OnSnapshot, peerless.OnError, Delivery, peerless), peerless);
     }
 
     // The frame counters of one measured listener: at its initial snapshot, at its latest callback and at the one
@@ -356,14 +448,21 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
         /// <summary>
         /// Where the shim's back-off stands for this listener, for the bulk phase (BulkArrived). The tally is made
         /// at the listener's initial snapshot, which is its first (the bulk phase fails on a partial one), so this
-        /// starts where a new listener's encoder does: with nothing to sit out.
+        /// starts where a new listener's encoder does: with nothing to sit out, and that first snapshot sent in full.
         /// </summary>
-        public ChangesBackoff Backoff { get; } = new();
+        public ChangesBackoff Backoff { get; } = Started(size);
+
+        private static ChangesBackoff Started(int size)
+        {
+            var rule = new ChangesBackoff();
+            _ = rule.Next(ViewSnapshot.First(size));
+            return rule;
+        }
 
         /// <summary>
-        /// A partial snapshot came before the initial one. The shim then sent the initial snapshot as the changes
-        /// since the partial one, and if that list was large (the partial one held under half of the result) it
-        /// sends the next snapshot in full without asking.
+        /// A partial snapshot came before the initial one, so the initial one was not the listener's first and the
+        /// shim's rule had a say in it: what it then does with the first updates depends on what the partial one
+        /// held, which is not known here.
         /// </summary>
         public bool PartialFirst { get; init; }
 
@@ -454,7 +553,10 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
 
         current.Previous = current.Latest;
         current.Latest = counts;
-        if (kind == "partial")
+        // A frame the app was not shown is no update's callback either. Nothing here writes through the measured
+        // instance, so the shim has none to send; one that comes all the same has its own row and is not counted
+        // with the updates.
+        if (kind is "partial" or "not-raised")
             return;
         current.Updates++;
         // A bulk update is a changes-only frame, or a full one while the shim backs off; BulkArrived checks and
@@ -462,7 +564,7 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
         if (kind != "update")
             return;
         long full = counts.Full - current.Initial.Full;
-        long changes = counts.Changes - current.Initial.Changes;
+        long changes = counts.Changes - counts.NotRaised - (current.Initial.Changes - current.Initial.NotRaised);
         if (full != 0 || changes != current.Updates)
         {
             // Not the shim's mistake when the listener's first snapshot was a partial one: see PartialFirst.
@@ -470,8 +572,8 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
                 $"frames: {phase} {size}: {current.Updates} update callbacks since the initial snapshot, but "
                 + $"{changes} changes-only frames and {full} full frames; each update should be one changes-only frame"
                 + (current.PartialFirst
-                    ? ". A partial snapshot came before the initial one, so the shim may be backing off as its rule "
-                      + "says (the initial snapshot was then a large list of changes since the partial one): run again"
+                    ? ". A partial snapshot came before the initial one, so the initial one was not the listener's "
+                      + "first and the shim may be backing off as its rule says: run again"
                     : string.Empty));
         }
 
@@ -534,10 +636,11 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
         {
             // Like the peered listener, each takes its first snapshot that is not from the cache: the three register
             // at different moments, so any cache snapshots they see can legitimately differ.
+            // Full frames by name: this check is of the full frame against the binding, whatever an app's listener gets.
             using IDisposable directRegistration = PeerlessListener.Listen(query, snapshot => FirstFromServer(direct, snapshot),
-                error => direct.TrySetException(error), FrameDelivery.DirectBuffer, observer: null);
+                error => direct.TrySetException(error), FrameDelivery.DirectBuffer, observer: null, frames: QueryFrames.Full);
             using IDisposable bytesRegistration = PeerlessListener.Listen(query, snapshot => FirstFromServer(bytes, snapshot),
-                error => bytes.TrySetException(error), FrameDelivery.ByteArray, observer: null);
+                error => bytes.TrySetException(error), FrameDelivery.ByteArray, observer: null, frames: QueryFrames.Full);
             FirestoreSnapshot expected = await peered.First.WaitAsync(VerifyTimeout).ConfigureAwait(false);
             string? directDifference = SnapshotAssertions.Difference(expected, await direct.Task.WaitAsync(VerifyTimeout).ConfigureAwait(false));
             string? bytesDifference = SnapshotAssertions.Difference(expected, await bytes.Task.WaitAsync(VerifyTimeout).ConfigureAwait(false));
@@ -651,7 +754,7 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
                     using Query query = ordered.Limit(ChangedDocumentsScenario.Limit);
                     fullListener = PeerlessListener.Listen(query, snapshot => full = snapshot,
                         error => received($"the full-frame listener failed: {error.GetType().Name}: {error.Message}"),
-                        FrameDelivery.DirectBuffer, observer: null);
+                        FrameDelivery.DirectBuffer, observer: null, frames: QueryFrames.Full);
                     try
                     {
                         changesListener = PeerlessListener.Listen(query, snapshot => OnChanges(snapshot, received),
@@ -718,20 +821,29 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
                 throw new InvalidOperationException("Could not post stress registration.");
             return done.Task;
         }
+        // Listeners as an app registers them, so the stress run is of the frames an app gets, through both deliveries.
+        var frames = new FrameTotals();
         IDisposable ListenStress(int id, Action<long> frame, Action<Exception> error) =>
-            PeerlessListener.Listen(query, snapshot =>
+            ListenAsAnApp(query, snapshot =>
             {
                 if (snapshot.Documents.Count == 1)
                     frame(snapshot.Documents[0].Fields["version"].AsInteger());
                 else
                     frame(-1);
-            }, error, id % 4 < 2 ? FrameDelivery.DirectBuffer : FrameDelivery.ByteArray, observer: null);
+            }, error, frames, id % 4 < 2 ? FrameDelivery.DirectBuffer : FrameDelivery.ByteArray);
 
         var stress = new ListenerStress(OnMain, ListenStress,
             version => PrepareUpdate(collection, BenchmarkPlan.DocumentId(0), version)(),
             point => SettleAsync("stress", options.StressCycles, point),
             message => Results.Note("stress", message));
-        await stress.Run(options.StressCycles, options.StressSeed).ConfigureAwait(false);
+        try
+        {
+            await stress.Run(options.StressCycles, options.StressSeed).ConfigureAwait(false);
+        }
+        finally
+        {
+            Results.Note("queryFrames", frames.Describe("stress"));
+        }
     }
 
     // Opt in only for the race self-check. No document data, no change to production listeners or measured samples.
@@ -744,6 +856,8 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
             Write($"arrived javaStartNs={arrival.StartNanos} encodeNs={arrival.EncodeNanos} bytes={arrival.Length}");
 
         public void Completed() => Write("callback returned");
+
+        public void Skipped() => Write("frame not raised");
     }
 
     /// <summary>
@@ -811,7 +925,9 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
                             started.TrySetException(error);
                         },
                         delivery,
-                        observer: trace);
+                        observer: trace,
+                        // The removal contract is the same for every kind of frame; full ones are asked for by name.
+                        frames: QueryFrames.Full);
                 }
                 finally
                 {
@@ -829,6 +945,11 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
                         await PrepareUpdate(collection, BenchmarkPlan.DocumentId(write % 50), write)().ConfigureAwait(false);
                         if (write == 0)
                             trace?.Write("first write completed");
+                        // For each write the Firestore emulator sends the whole result again. Written without a pause, the
+                        // documents change faster than those answers arrive, and now and then the backlog grows until a new
+                        // listener's first result waits behind a minute's worth of older ones and the check times out.
+                        // Paced, frames still arrive faster than a callback here returns.
+                        await Task.Delay(5).ConfigureAwait(false);
                     }
                 });
 
@@ -990,8 +1111,9 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
     {
         framesDue = options.Mode == ListenMode.PeerlessChanges;
         partialFirst = false;
+        patternListening = false;
         using CollectionReference target = Listening.Collection(collection);
-        (IDisposable registration, ISampler sampler) = Listen(target);
+        (IDisposable registration, ISampler sampler, _) = Listen(target, collection);
         return (registration, sampler.Samples, () => sampler.Latest);
     }
 
@@ -999,6 +1121,7 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
         string collection, string documentId)
     {
         framesDue = false;
+        patternListening = false;
         using CollectionReference parent = Listening.Collection(collection);
         using DocumentReference target = parent.Document(documentId);
         (IDisposable registration, ISampler sampler) = Listen(target);
@@ -1011,19 +1134,122 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
     public Func<Task> PrepareBulkUpdate(string collection, IReadOnlyList<string> documentIds, long version) =>
         Emulator.PrepareUpdates(collection, documentIds, version);
 
+    // IPatternPlatform: the pattern phases drive these.
+
+    public async Task<PatternListener<Sample>> ListenToPatternAsync(string collection, int limit, bool metadata)
+    {
+        framesDue = false;
+        partialFirst = false;
+        tally = null;
+        patternListening = true;
+        PatternListener<Sample>? pattern = null;
+        // Both in one main-thread turn, the watching listener first: no snapshot can come between the two
+        // registrations, and Firestore then calls them in that order for each one.
+        await OnUi(() =>
+        {
+            using CollectionReference target = Listening.Collection(collection);
+            using Query? ordered = limit > 0 ? target.OrderBy("name") : null;
+            using Query? limited = ordered?.Limit(limit);
+            Query query = limited ?? target;
+            var watcher = new ViewWatcher(harness);
+            IListenerRegistration watching = query.AddSnapshotListener(MetadataChanges.Include!, watcher);
+            var watched = new PeeredWatch(watching, watcher);
+            try
+            {
+                (IDisposable registration, ISampler sampler, string frames) = Listen(query, collection, metadata);
+                pattern = new PatternListener<Sample>(new ListenerPair(watched, registration), sampler.Samples,
+                    watcher.Events, () => sampler.Latest, frames);
+            }
+            catch
+            {
+                watched.Dispose();
+                throw;
+            }
+        }).ConfigureAwait(false);
+        return pattern!;
+    }
+
+    // Removes the watching listener and releases its peers, as PeeredRegistration does for a measured one.
+    private sealed class PeeredWatch(IListenerRegistration registration, ViewWatcher watcher) : IDisposable
+    {
+        public void Dispose()
+        {
+            try
+            {
+                registration.Remove();
+            }
+            finally
+            {
+                registration.Dispose();
+                watcher.Dispose();
+            }
+        }
+    }
+
+    public Func<Task> PrepareLocalUpdate(string collection, IReadOnlyList<string> documentIds, long version)
+    {
+        // Everything but handing the batch over happens here, and every peer but the batch's is released here, so the
+        // write adds one global reference to the counts the samples take, for as long as it takes to commit.
+        WriteBatch batch = Listening.Batch();
+        try
+        {
+            using CollectionReference parent = Listening.Collection(collection);
+            using Java.Lang.Long value = Java.Lang.Long.ValueOf(version);
+            var fields = new Dictionary<string, Java.Lang.Object>(StringComparer.Ordinal) { ["version"] = value };
+            foreach (string documentId in documentIds)
+            {
+                using DocumentReference document = parent.Document(documentId);
+                // Update returns the batch itself, which is not to be released yet.
+                _ = batch.Update(document, fields);
+            }
+        }
+        catch
+        {
+            batch.Dispose();
+            throw;
+        }
+
+        return () =>
+        {
+            using (batch)
+            {
+                using global::Android.Gms.Tasks.Task commit = batch.Commit();
+                // The listener is added before this returns, so the task's peer can go at once.
+                return commit.AsTask();
+            }
+        };
+    }
+
+    public Func<Task> PrepareEnter(string collection, IReadOnlyList<EnteringDocument> documents, long version) =>
+        Emulator.PrepareEntering(collection, documents, version);
+
+    public Task SetNetworkAsync(bool enabled) => SetNetwork(enabled);
+
+    public async Task<CallbackThreadCpu> CallbackThreadCpuAsync()
+    {
+        (long total, long own) = (0, 0);
+        await OnUi(() => (total, own) = (Probes.ThreadCpuNanos(), harness.Nanos)).ConfigureAwait(false);
+        return new CallbackThreadCpu(total / 1_000_000.0, own / 1_000_000.0);
+    }
+
+    // Counted in what the listener now holds, so it means the same in every mode: had a commit come as two snapshots,
+    // the first would still have some of its documents at their old version. With changes-only frames the sample has
+    // the very result its callback rebuilt, which is counted instead.
+    public int AtVersion(Sample sample, object? latest, long version) => (sample.Rebuilt ?? latest) switch
+    {
+        FirestoreQuerySnapshot snapshot =>
+            snapshot.Documents.Count(document => document.Fields["version"].AsInteger() == version),
+        List<PlainDocument> documents =>
+            documents.Count(document => document.Fields["version"] is long current && current == version),
+        _ => -1,
+    };
+
+    public void Note(string key, string value) => Results.Note(key, value);
+
     public void BulkArrived(int size, string kind, int sequence, int changed, long version, Sample sample, object? latest)
     {
-        // Counted in what the listener now holds, so it means the same in every mode: had the commit come as two
-        // snapshots, the first would still have some of its documents at their old version. In changes mode the
-        // sample has the very result its callback rebuilt, which is counted instead.
-        int arrived = (sample.Rebuilt ?? latest) switch
-        {
-            FirestoreQuerySnapshot snapshot =>
-                snapshot.Documents.Count(document => document.Fields["version"].AsInteger() == version),
-            List<PlainDocument> documents =>
-                documents.Count(document => document.Fields["version"] is long current && current == version),
-            _ => -1,
-        };
+        int arrived = AtVersion(sample, latest, version);
+
         const string split = ", so the commit did not arrive as one snapshot";
         string? wrong = arrived == changed ? null : $"{arrived} documents were at version {version}, not {changed}{split}";
 
@@ -1040,9 +1266,9 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
             long full = current.Latest.Full - current.Previous.Full;
             long changes = current.Latest.Changes - current.Previous.Changes;
             long listed = current.Latest.Applied - current.Previous.Applied;
-            // The shim's rule, restated (ChangesBackoff). Nothing here writes locally, so every commit is a snapshot
-            // the rule counts, and each change is a document modified where it is: the list has one entry per
-            // changed document and no removals. The rule's state carries from one case to the next, as the
+            // The shim's rule, restated (ChangesBackoff). Nothing here writes through the measured instance, so
+            // every commit is a snapshot with nothing pending that the app is shown, and each change is a document
+            // modified where it is: the list has one entry per changed document and no removals. The rule's state carries from one case to the next, as the
             // listener's does. A frame of the other kind is a shim that does not follow the rule, and its row would
             // be counted with the wrong kind's.
             int sittingOut = current.Backoff.Quiet;
@@ -1075,7 +1301,8 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
                     FrameDue.FullNotAsked =>
                         "it arrived as a changes-only frame, where the shim should have been backing off: a full "
                         + $"frame, sent without asking what changed (it still had {sittingOut} to send that way)",
-                    _ => $"it arrived as a changes-only frame, which may list at most {Wire.MaxChanges} changes",
+                    _ => "it arrived as a changes-only frame, which may remove, add or move at most "
+                        + $"{Wire.MaxStructuralChanges} documents",
                 };
             }
 
@@ -1113,6 +1340,9 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
     public void Record(string phase, int size, int sequence, string kind, Sample sample, double? writeToDoneMilliseconds)
     {
         Results.Sample(phase, size, sequence, kind, sample, writeToDoneMilliseconds, lastSettledGlobal);
+        // A pattern phase checks each of its callbacks itself, against the shim's whole rule.
+        if (patternListening)
+            return;
         if (sample.Frames is { } counts)
             CountFrames(phase, size, sequence, kind, counts, sample.Rebuilt);
         else if (framesDue)
@@ -1122,7 +1352,9 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
 
     public void Report(string message)
     {
-        Log.Info(Tag, message);
+        Progress(message);
         status(message);
     }
+
+    public void Progress(string message) => Log.Info(Tag, message);
 }

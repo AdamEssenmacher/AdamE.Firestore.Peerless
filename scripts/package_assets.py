@@ -25,7 +25,8 @@ def check_android(root, payload, assembly, scratch):
         jar = scratch / "classes.jar"
         jar.write_bytes(aar.read("classes.jar"))
     # PeerlessListeners: listen for a query and for a document, listenScheduled and dispatchStartNanos, plus the
-    # query overloads of listen and listenScheduled that take which frames to send (an internal prototype).
+    # query overloads of listen and listenScheduled that take which frames to send (changes-only frames, which the
+    # public query listeners ask for by default, or full frames).
     for cls, count in [("PeerlessListeners", 6), ("FrameSink", 4)]:
         name = f"com.adame.firestore.peerless.{cls}"
         listing = subprocess.check_output(["javap", "-classpath", jar, "-s", name], text=True)
@@ -44,7 +45,9 @@ def check_ios(root, payload, assembly, scratch):
                    "Check the constant declaration and update the ABI pattern in scripts/package_assets.py.")
     version = match.group(1)
     entries = re.findall(r'EntryPoint = "(adame_peerless_\w+)"', source)
-    require(entries and all(entry.encode() in assembly for entry in entries), "missing managed imports")
+    # With the NUL that ends a name in the assembly's metadata, so that an import whose name starts another's (as
+    # adame_peerless_listen_query starts adame_peerless_listen_query_frames) is not found in the longer one.
+    require(entries and all(entry.encode() + b"\0" in assembly for entry in entries), "missing managed imports")
     with ZipFile(BytesIO(payload)) as resources:
         ref = ET.fromstring(resources.read("manifest")).find("NativeReference")
         require(ref.get("Name") == XC.name and ref.findtext("Kind") == "Static"

@@ -18,21 +18,7 @@
 #import <FirebaseFirestoreInternal/FIRListenerRegistration.h>
 
 #import "AdamEPeerlessTesting.h"
-
-extern void ListenerTestsRecord(BOOL ok, NSString *name, NSString *detail);
-
-@interface AdamEPeerlessFakeRegistration : NSObject <FIRListenerRegistration>
-@property(atomic) int removes;
-@property(atomic, copy, nullable) void (^onRemove)(void);
-@end
-
-@implementation AdamEPeerlessFakeRegistration
-- (void)remove {
-    self.removes += 1;
-    if (self.onRemove != nil)
-        self.onRemove();
-}
-@end
+#import "TestSupport.h"
 
 typedef NS_ENUM(int, Behaviour) {
     BehaviourCount,

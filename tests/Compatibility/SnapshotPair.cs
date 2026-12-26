@@ -37,6 +37,52 @@ internal sealed class SnapshotPair(View view, Action<string> log) : IDisposable
     }
 
     /// <summary>
+    /// Every snapshot the two listeners have been shown and nobody has read, which must be the same number of
+    /// snapshots and equal one for one: for a step the SDK may take in more than one way (a reconnect, a limit
+    /// query filling up again), where what matters is that Peerless is shown exactly what the binding is, callback
+    /// for callback. <paramref name="settle"/> lets whatever Firestore has already raised reach its listeners. It
+    /// runs before each read, and again when the two counts differ, since a snapshot raised meanwhile may have
+    /// reached one listener and not yet the other; counts that still differ after that are a failure.
+    /// </summary>
+    public async Task<List<FirestoreSnapshot>> Drain(string phase, Func<Task> settle)
+    {
+        List<FirestoreSnapshot> control = [];
+        List<FirestoreSnapshot> actual = [];
+        int compared = 0;
+        for (int attempt = 0; ; attempt++)
+        {
+            await settle();
+            Read(binding.Reader, control, "binding");
+            Read(peerless.Reader, actual, "Peerless");
+            for (; compared < Math.Min(control.Count, actual.Count); compared++)
+            {
+                if (SnapshotAssertions.Difference(control[compared], actual[compared]) is string difference)
+                    throw new InvalidOperationException($"{phase} {view} mismatch at snapshot {compared + 1}: {difference}");
+            }
+
+            if (control.Count == actual.Count)
+                return actual;
+            if (attempt == 2)
+            {
+                throw new InvalidOperationException(
+                    $"{phase} {view}: the binding was shown {control.Count} snapshots and Peerless {actual.Count}");
+            }
+        }
+
+        void Read(ChannelReader<FirestoreSnapshot> reader, List<FirestoreSnapshot> into, string source)
+        {
+            while (reader.TryRead(out FirestoreSnapshot? snapshot))
+            {
+                log($"{phase} {source} {view}: {snapshot.Metadata}");
+                into.Add(snapshot);
+            }
+
+            if (reader.Completion.IsFaulted)
+                throw new InvalidOperationException($"{phase} {source} {view} failed", reader.Completion.Exception);
+        }
+    }
+
+    /// <summary>
     /// Fails if either listener has delivered a snapshot no <see cref="Expect(string, FirestoreSnapshotMetadata, string[])"/>
     /// has read, or has failed: for a step that must reach neither. The caller first lets whatever the step could
     /// have caused be delivered.

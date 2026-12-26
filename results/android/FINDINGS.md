@@ -64,8 +64,9 @@ for its arguments, its Task and its completion listener; settles come every 5 up
 single-document phase). Peered updates carry the same harness references inside their larger numbers.
 
 **Every snapshot is converted in full on both sides**, including one caused by a single-document update: the peered
-listener converts all of `getDocuments()`, and Peerless encodes and decodes the whole snapshot. A changes-only frame
-is specified as future work but not built, so both paths do the same amount of work per snapshot.
+listener converts all of `getDocuments()`, and Peerless encoded and decoded the whole snapshot. Changes-only frames
+weren't built yet, so both paths did the same amount of work per snapshot. They are the default for query listeners now:
+see [their findings](../changes-only/FINDINGS-default.md).
 
 Peerless here means `peerless-direct`, the chosen delivery. Wall and CPU cover the whole path each mode has: peered
 from entry into the .NET listener, Peerless from entry into the *Java* listener, so Peerless includes encoding. Both

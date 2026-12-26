@@ -49,13 +49,24 @@ internal static class ReceiverTests
         new("a buffer after Stop is released", BufferAfterStopIsReleased),
         new("a stopped changes-mode receiver lets go of its last result", StoppedReceiverLetsLastResultGo),
         new("a changes-only frame is applied to the full frame before it", ChangesFrameFollowsFullFrame),
+        new("a frame that is not raised is applied and the app is not called", NotRaisedFrameIsAppliedSilently),
         new("a changes-only frame with no full frame before it fails the listener", ChangesFrameFirstFailsListener),
+        new("a rejected changes-only frame stops the listener and names the switch", RejectedChangesFrameNamesTheSwitch),
+        new("the public query overloads ask for changes-only frames unless the switch or the override says otherwise",
+            PublicOverloadsResolveFrames),
+        new("a public query listener gets changes-only frames by default and full frames with the switch",
+            PublicListenerGetsChangesFrames, TimeoutSeconds: 60),
         new("a frame state is refused once a listener has it and stays free when Listen registers nothing", UsedFrameStateIsRefused, TimeoutSeconds: 30),
     ];
 
     private const int PermissionDenied = (int)FirestoreListenErrorCode.PermissionDenied;
     private const int EncodingFailed = -1; // any negative code is the shim's own encoding failure
     private static readonly TimeSpan DeliveryTimeout = TimeSpan.FromSeconds(5);
+    private static readonly FirestoreSnapshotMetadata Settled = new(false, false);
+    private static readonly FirestoreSnapshotMetadata Pending = new(false, true);
+
+    // The tests run one after another, on whichever pool thread the one before finished on.
+    private static FirebaseFirestore? offlineFirestore;
 
     // #51: once the gate is closed the error goes nowhere, and an encoding failure's cause is this listener's own
     // exception, so its global reference is dropped at once.
@@ -384,7 +395,7 @@ internal static class ReceiverTests
             // One target behind both callbacks and the observer, so it goes only once all three are let go.
             var target = new CallbackTarget();
             var receiver = new FrameReceiver(
-                static bytes => SnapshotDecoder.DecodeDocument(bytes), target.OnSnapshot, target.OnError, target);
+                DecodeDocument, target.OnSnapshot, target.OnError, target);
             if (stopInSnapshot)
                 target.StopInSnapshot = receiver;
             receiver.Attach(new FakeRegistration());
@@ -442,7 +453,7 @@ internal static class ReceiverTests
         bool arrivedFirst = false;
         var snapshots = new List<FirestoreSnapshot>();
         var receiver = new FrameReceiver(
-            static bytes => SnapshotDecoder.DecodeDocument(bytes),
+            DecodeDocument,
             snapshot =>
             {
                 arrivedFirst = observer.Arrivals.Count == 1;
@@ -505,7 +516,7 @@ internal static class ReceiverTests
         byte[] cachedCopy = MarkedFromCache(scalars);
         var snapshots = new List<FirestoreDocumentSnapshot>();
         var receiver = new FrameReceiver(
-            static bytes => SnapshotDecoder.DecodeDocument(bytes),
+            DecodeDocument,
             snapshot => snapshots.Add((FirestoreDocumentSnapshot)snapshot),
             error => throw new TestFailure($"onError: {error}"),
             observer: null);
@@ -639,26 +650,79 @@ internal static class ReceiverTests
         string[] after = [.. snapshots[1].Documents.Select(document => document.Path)];
         Check.That(before is ["items/a", "items/b"], $"the full frame gave {string.Join(", ", before)}");
         Check.That(after is ["items/c", "items/a"], $"the changes-only frame gave {string.Join(", ", after)}");
-        Check.That(snapshots[1].Metadata == new FirestoreSnapshotMetadata(false, false),
-            $"the result's metadata is {snapshots[1].Metadata}");
+        // The result has pending writes because items/a, which the frame doesn't carry, still has them.
+        Check.That(snapshots[1].Metadata == Pending, $"the result's metadata is {snapshots[1].Metadata}");
 
-        // items/a had pending writes in the full frame. Every document of a changes-only frame's result carries that
-        // frame's metadata, so it is a new document around the same fields; the earlier snapshot keeps its own.
+        // A document a changes-only frame doesn't carry keeps its own pending writes, and the result comes from where
+        // the last one did, so items/a is the very object the full frame's snapshot has.
         FirestoreDocument kept = snapshots[0].Documents[0];
-        FirestoreDocument rewrapped = snapshots[1].Documents[1];
-        Check.That(kept.Metadata == new FirestoreSnapshotMetadata(false, true), $"items/a had {kept.Metadata}");
-        Check.That(rewrapped.Metadata == new FirestoreSnapshotMetadata(false, false),
-            $"items/a now has {rewrapped.Metadata}");
-        Check.That(ReferenceEquals(rewrapped.Fields, kept.Fields), "items/a's fields were not kept");
+        Check.That(kept.Metadata == Pending, $"items/a had {kept.Metadata}");
+        Check.That(ReferenceEquals(snapshots[1].Documents[1], kept), "items/a is not the document the full frame gave");
         FirestoreDocument added = snapshots[1].Documents[0];
-        Check.That(added.Metadata == new FirestoreSnapshotMetadata(false, false)
-            && added.Fields.Count == 1 && added.Fields["n"].AsInteger() == 1, $"items/c is {added} with {added.Metadata}");
+        Check.That(added.Metadata == Settled && added.Fields.Count == 1 && added.Fields["n"].AsInteger() == 1,
+            $"items/c is {added} with {added.Metadata}");
 
-        Check.That(state is { FullFrames: 1, ChangesFrames: 1, Added: 1, Removed: 1, Moved: 0, Replaced: 0, Rewrapped: 1 },
-            $"frames {state.FullFrames} full, {state.ChangesFrames} changes; {state.Added} added, " +
-            $"{state.Removed} removed, {state.Moved} moved, {state.Replaced} replaced, {state.Rewrapped} rewrapped");
+        Check.That(state is { FullFrames: 1, ChangesFrames: 1, NotRaisedFrames: 0, Added: 1, Removed: 1, Moved: 0, Replaced: 0, Rewrapped: 0 },
+            $"frames {Counted(state)}");
         receiver.Stop();
         Check.That(buffer.Handle == IntPtr.Zero, "Stop kept the buffer's reference");
+        return Task.CompletedTask;
+    }
+
+    // The three fixtures as one listener's frames 0, 1 and 2, timed, through the one direct buffer. The second is a
+    // snapshot the app is shown. The third is one it isn't (the app wrote a value Firestore compares as equal, so to
+    // a listener without metadata changes nothing happened): the receiver decodes it, so the state has the result
+    // the next frame builds on, and calls neither onSnapshot nor the observer's Completed.
+    private static Task NotRaisedFrameIsAppliedSilently()
+    {
+        byte[][] frames = [ReadChangesBase(), ReadFixture("query-changes.bin"), ReadFixture("query-changes-not-raised.bin")];
+        var state = new QueryFrameState();
+        var observer = new RecordingObserver();
+        var snapshots = new List<FirestoreQuerySnapshot>();
+        var receiver = new FrameReceiver(
+            state.Decode,
+            snapshot => snapshots.Add((FirestoreQuerySnapshot)snapshot),
+            error => throw new TestFailure($"onError: {error}"),
+            observer);
+        var registration = new FakeRegistration();
+        receiver.Attach(registration);
+
+        Java.Nio.ByteBuffer buffer = DirectBuffer([], frames.Max(frame => frame.Length));
+        receiver.OnBuffer(buffer);
+        for (int index = 0; index < frames.Length; index++)
+        {
+            buffer.Clear();
+            buffer.Put(frames[index]);
+            receiver.OnTimedFrame(null, frames[index].Length, 1, 2, 3, 4);
+            // Each frame is reported once it arrives, and then ends in one of the two: the third in Skipped.
+            (int completions, int skips) = index < 2 ? (index + 1, 0) : (2, 1);
+            Check.That(observer.Arrivals.Count == index + 1 && observer.Completions == completions && observer.Skips == skips,
+                $"after frame {index}: {observer.Arrivals.Count} arrivals, {observer.Completions} completions, {observer.Skips} skips");
+            Check.That(snapshots.Count == Math.Min(index + 1, 2), $"after frame {index}: {snapshots.Count} snapshots");
+        }
+
+        Check.That(registration.Removes == 0, "the listener was stopped");
+        FirestoreQuerySnapshot raised = snapshots[1];
+        Check.That(raised.Metadata == Pending && raised.Documents.Select(document => document.Path).SequenceEqual(["items/c", "items/a"]),
+            $"the raised frame gave {string.Join(", ", raised.Documents.Select(document => document.Path))} with {raised.Metadata}");
+
+        // The snapshot the app has is untouched: its items/c is still the settled integer.
+        Check.That(raised.Documents[0].Metadata == Settled && raised.Documents[0].Fields["n"].AsInteger() == 1,
+            $"the raised snapshot's items/c is now {raised.Documents[0]} with {raised.Documents[0].Metadata}");
+
+        // The result the state keeps is the third frame's: items/c is the document it carried, a pending double, and
+        // items/a, which neither changes-only frame carried, is still the object the full frame gave.
+        FirestoreDocument[] kept = state.Documents ?? throw new TestFailure("the state kept no result");
+        Check.That(kept.Select(document => document.Path).SequenceEqual(["items/c", "items/a"]),
+            $"the state keeps {string.Join(", ", kept.Select(document => document.Path))}");
+        Check.That(!ReferenceEquals(kept[0], raised.Documents[0]) && kept[0].Metadata == Pending
+            && kept[0].Fields["n"].Kind == FirestoreValueKind.Double && kept[0].Fields["n"].AsDouble() == 1.0,
+            $"the state's items/c is {kept[0]} with {kept[0].Metadata}");
+        Check.That(ReferenceEquals(kept[1], raised.Documents[1]) && ReferenceEquals(kept[1], snapshots[0].Documents[0])
+            && kept[1].Metadata == Pending, "the state's items/a is not the document the full frame gave");
+        Check.That(state is { FullFrames: 1, ChangesFrames: 2, NotRaisedFrames: 1, Added: 1, Removed: 1, Moved: 0, Replaced: 1, Rewrapped: 0, Applied: 3, PendingDocuments: 2 },
+            $"frames {Counted(state)}; {state.Applied} applied, {state.PendingDocuments} pending documents");
+        receiver.Stop();
         return Task.CompletedTask;
     }
 
@@ -678,6 +742,7 @@ internal static class ReceiverTests
         receiver.OnFrame(javaFrame, changes.Length);
 
         Check.That(errors is [PeerlessFormatException], $"errors {string.Join("; ", errors)}");
+        CheckNamesTheSwitch(errors[0]);
         Check.That(snapshots == 0, $"{snapshots} snapshots");
         Check.That(registration.Removes == 1, $"removed {registration.Removes} times");
         Check.That(javaFrame.Handle == IntPtr.Zero, "the receiver kept the Java frame's reference");
@@ -694,23 +759,197 @@ internal static class ReceiverTests
         return Task.CompletedTask;
     }
 
+    // A changes-only frame that doesn't follow the last one applied (here frame 2 straight after frame 0, as if frame
+    // 1 was lost) is refused, and the listener stops: an app that never asked for changes-only frames gets an error
+    // on a listener that was working. So the message has to say what happened, that listening again recovers, and
+    // which switch turns changes-only frames off. The result the state kept is as it was.
+    private static Task RejectedChangesFrameNamesTheSwitch()
+    {
+        byte[] full = ReadChangesBase();
+        byte[] skipped = ReadFixture("query-changes-not-raised.bin");
+        var state = new QueryFrameState();
+        var observer = new RecordingObserver();
+        var errors = new List<Exception>();
+        var snapshots = new List<FirestoreQuerySnapshot>();
+        var receiver = new FrameReceiver(state.Decode, snapshot => snapshots.Add((FirestoreQuerySnapshot)snapshot), errors.Add, observer);
+        var registration = new FakeRegistration();
+        receiver.Attach(registration);
+
+        receiver.OnTimedFrame(NewJavaFrame(full), full.Length, 1, 2, 3, 4);
+        FirestoreDocument[] kept = state.Documents ?? throw new TestFailure("the state kept no result");
+        Java.Lang.Object javaFrame = NewJavaFrame(skipped);
+        receiver.OnTimedFrame(javaFrame, skipped.Length, 1, 2, 3, 4);
+
+        Check.That(errors is [PeerlessFormatException], $"errors {string.Join("; ", errors)}");
+        CheckNamesTheSwitch(errors[0]);
+        Check.That(errors[0].Message.Contains("frame 1 is expected", StringComparison.Ordinal), $"the message is: {errors[0].Message}");
+        Check.That(snapshots.Count == 1, $"{snapshots.Count} snapshots");
+        Check.That(registration.Removes == 1, $"removed {registration.Removes} times");
+        Check.That(javaFrame.Handle == IntPtr.Zero, "the receiver kept the Java frame's reference");
+        // The rejected frame arrived, and ended in neither of the two a decoded frame ends in.
+        Check.That(observer is { Arrivals.Count: 2, Completions: 1, Skips: 0 },
+            $"{observer.Arrivals.Count} arrivals, {observer.Completions} completions, {observer.Skips} skips");
+        Check.That(ReferenceEquals(state.Documents, kept) && state is { FullFrames: 1, ChangesFrames: 0, NotRaisedFrames: 0, Applied: 1 },
+            $"the rejected frame changed the state: {Counted(state)}; {state.Applied} applied");
+        receiver.Stop();
+        return Task.CompletedTask;
+    }
+
+    // What an app must be able to read in the error of a listener a changes-only frame stopped.
+    private static void CheckNamesTheSwitch(Exception error)
+    {
+        Check.That(error.Message.Contains("A changes-only frame could not be applied", StringComparison.Ordinal)
+            && error.Message.Contains("Listening again recovers.", StringComparison.Ordinal)
+            && error.Message.Contains($"set the AppContext switch {FramesPasses.FullQueryFramesSwitch} to true", StringComparison.Ordinal),
+            $"the message is: {error.Message}");
+    }
+
+    // What the public query overloads ask the shim for is decided each time one registers a listener: changes-only
+    // frames with the back-off unless the app's switch says full frames, and the tests' override before either.
+    private static Task PublicOverloadsResolveFrames()
+    {
+        Check.That(PeerlessListener.QueryFramesOverride is null && !SwitchIsSet(),
+            "the receiver tests must be launched with neither the switch nor the override set");
+        try
+        {
+            Check.That(PeerlessListener.ResolveQueryFrames() == QueryFrames.Changes, $"by default: {PeerlessListener.ResolveQueryFrames()}");
+            AppContext.SetSwitch(FramesPasses.FullQueryFramesSwitch, true);
+            Check.That(PeerlessListener.ResolveQueryFrames() == QueryFrames.Full, $"with the switch: {PeerlessListener.ResolveQueryFrames()}");
+            foreach (QueryFrames frames in (QueryFrames[])[QueryFrames.ChangesAlways, QueryFrames.Changes, QueryFrames.Full])
+            {
+                PeerlessListener.QueryFramesOverride = frames;
+                Check.That(PeerlessListener.ResolveQueryFrames() == frames,
+                    $"with the switch and the override {frames}: {PeerlessListener.ResolveQueryFrames()}");
+            }
+
+            PeerlessListener.QueryFramesOverride = null;
+            AppContext.SetSwitch(FramesPasses.FullQueryFramesSwitch, false);
+            Check.That(PeerlessListener.ResolveQueryFrames() == QueryFrames.Changes,
+                $"with the switch set to false: {PeerlessListener.ResolveQueryFrames()}");
+            PeerlessListener.QueryFramesOverride = QueryFrames.Full;
+            Check.That(PeerlessListener.ResolveQueryFrames() == QueryFrames.Full,
+                $"with the override Full and no switch: {PeerlessListener.ResolveQueryFrames()}");
+        }
+        finally
+        {
+            PeerlessListener.QueryFramesOverride = null;
+            AppContext.SetSwitch(FramesPasses.FullQueryFramesSwitch, false);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private static bool SwitchIsSet() => AppContext.TryGetSwitch(FramesPasses.FullQueryFramesSwitch, out bool enabled) && enabled;
+
+    // The resolver's answer reaching the shim, through Firestore itself: with the network disabled a collection grows
+    // by the device's own writes, one document at a time, and from the third snapshot on a listener in changes mode
+    // is sent a changes-only frame (the first two are full: there is nothing to build on, and then a result that
+    // grew from nothing). The frames a listener was sent show in the process's count of changes-only frames decoded,
+    // so nothing else may be listening meanwhile. Both public query overloads, by default, with the switch, and with
+    // the override on top of the switch; then the internal overload with each kind of frames named.
+    private static async Task PublicListenerGetsChangesFrames()
+    {
+        FirebaseFirestore db = await OfflineFirestore().ConfigureAwait(false);
+        Check.That(PeerlessListener.QueryFramesOverride is null && !SwitchIsSet(),
+            "the receiver tests must be launched with neither the switch nor the override set");
+        int runs = 0;
+
+        // Returns how many changes-only frames the listener was sent for its five snapshots: none, then one document
+        // more each time.
+        async Task<long> Frames(string name, Func<Query, Action<FirestoreQuerySnapshot>, Action<Exception>, IDisposable> listen)
+        {
+            using CollectionReference collection = db.Collection($"public-{++runs}");
+            var snapshots = System.Threading.Channels.Channel.CreateUnbounded<FirestoreQuerySnapshot>();
+            long before = QueryFrameState.TotalChangesFrames;
+            long notRaised = QueryFrameState.TotalNotRaisedFrames;
+            using IDisposable listener = listen(collection, snapshot => snapshots.Writer.TryWrite(snapshot),
+                error => snapshots.Writer.TryComplete(error));
+            for (int count = 0; count <= 4; count++)
+            {
+                if (count > 0)
+                {
+                    // Never accepted, with the network off: the write is the device's own and stays pending.
+                    using var fields = new Java.Util.HashMap();
+                    fields.Put(new Java.Lang.String("n"), Java.Lang.Long.ValueOf(count));
+                    _ = collection.Document($"d{count}").Set(fields);
+                }
+
+                FirestoreQuerySnapshot snapshot;
+                try
+                {
+                    snapshot = await snapshots.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                }
+                catch (Exception error)
+                {
+                    throw new TestFailure($"{name}: no snapshot with {count} documents: {error}");
+                }
+
+                Check.That(snapshot.Documents.Count == count && snapshot.Metadata == new FirestoreSnapshotMetadata(true, count > 0)
+                    && snapshot.Documents.Select(document => document.Fields["n"].AsInteger()).SequenceEqual(Enumerable.Range(1, count).Select(n => (long)n)),
+                    $"{name}: snapshot {count} has {snapshot.Documents.Count} documents with {snapshot.Metadata}");
+            }
+
+            listener.Dispose();
+            Check.That(!snapshots.Reader.TryRead(out _), $"{name}: the listener was shown a sixth snapshot");
+            Check.That(QueryFrameState.TotalNotRaisedFrames == notRaised, $"{name}: a frame was not raised");
+            return QueryFrameState.TotalChangesFrames - before;
+        }
+
+        static IDisposable Plain(Query query, Action<FirestoreQuerySnapshot> onSnapshot, Action<Exception> onError) =>
+            PeerlessListener.Listen(query, onSnapshot, onError);
+        static IDisposable WithMetadata(Query query, Action<FirestoreQuerySnapshot> onSnapshot, Action<Exception> onError) =>
+            PeerlessListener.Listen(query, onSnapshot, onError, includeMetadataChanges: true);
+        static Func<Query, Action<FirestoreQuerySnapshot>, Action<Exception>, IDisposable> Asking(QueryFrames frames) =>
+            (query, onSnapshot, onError) => PeerlessListener.Listen(
+                query, onSnapshot, onError, FrameDelivery.DirectBuffer, observer: null, frames: frames);
+
+        // Of the five snapshots the last three are changes-only frames: one added document each.
+        async Task Expect(string name, Func<Query, Action<FirestoreQuerySnapshot>, Action<Exception>, IDisposable> listen, long expected)
+        {
+            long frames = await Frames(name, listen).ConfigureAwait(false);
+            Check.That(frames == expected, $"{name}: {frames} changes-only frames were decoded, expected {expected}");
+        }
+
+        try
+        {
+            await Expect("by default", Plain, 3).ConfigureAwait(false);
+            await Expect("by default, with metadata changes", WithMetadata, 3).ConfigureAwait(false);
+            AppContext.SetSwitch(FramesPasses.FullQueryFramesSwitch, true);
+            await Expect("with the switch", Plain, 0).ConfigureAwait(false);
+            await Expect("with the switch, with metadata changes", WithMetadata, 0).ConfigureAwait(false);
+            PeerlessListener.QueryFramesOverride = QueryFrames.ChangesAlways;
+            await Expect("with the switch and the override", Plain, 3).ConfigureAwait(false);
+            await Expect("with the switch and the override, with metadata changes", WithMetadata, 3).ConfigureAwait(false);
+            PeerlessListener.QueryFramesOverride = QueryFrames.Full;
+            AppContext.SetSwitch(FramesPasses.FullQueryFramesSwitch, false);
+            await Expect("with the override for full frames", Plain, 0).ConfigureAwait(false);
+        }
+        finally
+        {
+            PeerlessListener.QueryFramesOverride = null;
+            AppContext.SetSwitch(FramesPasses.FullQueryFramesSwitch, false);
+        }
+
+        // The internal overload, which the harnesses use, sends what it is asked for whatever the switch says.
+        AppContext.SetSwitch(FramesPasses.FullQueryFramesSwitch, true);
+        try
+        {
+            await Expect("asked for full frames", Asking(QueryFrames.Full), 0).ConfigureAwait(false);
+            await Expect("asked for changes-only frames", Asking(QueryFrames.Changes), 3).ConfigureAwait(false);
+            await Expect("asked for changes-only frames always", Asking(QueryFrames.ChangesAlways), 3).ConfigureAwait(false);
+        }
+        finally
+        {
+            AppContext.SetSwitch(FramesPasses.FullQueryFramesSwitch, false);
+        }
+    }
+
     // A frame state follows one encoder's frames, so a second listener on it would fail at its first frame. Listen
-    // refuses it up front instead, and a Listen that registers nothing leaves the state free for the next one. The
-    // only test here that goes through PeerlessListener and Firestore itself, since Listen needs a real query: the
-    // network is disabled first, so nothing is contacted (and the emulator address keeps even a stray attempt away
-    // from production).
+    // refuses it up front instead, and a Listen that registers nothing leaves the state free for the next one. It
+    // goes through PeerlessListener and Firestore itself, since Listen needs a real query.
     private static async Task UsedFrameStateIsRefused()
     {
-        var options = new FirebaseOptions.Builder()
-            .SetProjectId("demo-peerless-receiver")
-            .SetApplicationId("1:000000000000:android:0000000000000000")
-            .SetApiKey("demo-key-not-used")
-            .Build();
-        var app = FirebaseApp.InitializeApp(Application.Context, options, "receiver");
-        var db = FirebaseFirestore.GetInstance(app);
-        db.UseEmulator("10.0.2.2", 8181);
-        // Firestore's first use in the process opens its local store, which can take a while on a cold emulator.
-        await db.DisableNetwork().AsTask().WaitAsync(TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+        FirebaseFirestore db = await OfflineFirestore().ConfigureAwait(false);
         using var query = db.Collection("items");
         var state = new QueryFrameState();
         IDisposable Listen(Query target, QueryFrames frames) => PeerlessListener.Listen(
@@ -764,9 +1003,39 @@ internal static class ReceiverTests
         }
     }
 
+    // Firestore for the tests that need a real query, with its network disabled so nothing is contacted (and the
+    // emulator address keeps even a stray attempt away from production). Its cache is in memory: the writes these
+    // tests make are never accepted, and must not be waiting on disk at the next launch.
+    private static async Task<FirebaseFirestore> OfflineFirestore()
+    {
+        if (offlineFirestore is null)
+        {
+            var options = new FirebaseOptions.Builder()
+                .SetProjectId("demo-peerless-receiver")
+                .SetApplicationId("1:000000000000:android:0000000000000000")
+                .SetApiKey("demo-key-not-used")
+                .Build();
+            var app = FirebaseApp.InitializeApp(Application.Context, options, "receiver");
+            var db = FirebaseFirestore.GetInstance(app);
+            db.UseEmulator("10.0.2.2", 8181);
+            db.FirestoreSettings = new FirebaseFirestoreSettings.Builder(db.FirestoreSettings)
+                .SetLocalCacheSettings(MemoryCacheSettings.NewBuilder().Build())
+                .Build();
+            // Firestore's first use in the process opens its local store, which can take a while on a cold emulator.
+            await db.DisableNetwork().AsTask().WaitAsync(TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+            offlineFirestore = db;
+        }
+
+        return offlineFirestore;
+    }
+
     // The full frame query-changes.bin applies to: query-nested.bin as frame 0 of a changes-mode listener, which is
     // the fixture followed by a sequence section (id 3, 4 bytes) holding 0. See fixtures/wire/README.md.
     private static byte[] ReadChangesBase() => [.. ReadFixture("query-nested.bin"), 0x03, 0x04, 0, 0, 0, 0, 0, 0, 0];
+
+    private static string Counted(QueryFrameState state) =>
+        $"{state.FullFrames} full, {state.ChangesFrames} changes, {state.NotRaisedFrames} not raised; {state.Added} added, "
+        + $"{state.Removed} removed, {state.Moved} moved, {state.Replaced} replaced, {state.Rewrapped} rewrapped";
 
     private static Java.Nio.ByteBuffer DirectBuffer(byte[] content, int capacity)
     {
@@ -778,8 +1047,15 @@ internal static class ReceiverTests
     private static Java.Lang.Object NewJavaFrame(byte[] frame) =>
         new(JNIEnv.NewArray(frame), JniHandleOwnership.TransferLocalRef);
 
+    // A document listener's decoder: every frame of one is a snapshot the app is shown.
+    private static FirestoreSnapshot DecodeDocument(ReadOnlySpan<byte> frame, out bool raised)
+    {
+        raised = true;
+        return SnapshotDecoder.DecodeDocument(frame);
+    }
+
     private static FrameReceiver NewReceiver(Action<Exception> onError) => new(
-        static bytes => SnapshotDecoder.DecodeDocument(bytes),
+        DecodeDocument,
         _ => throw new TestFailure("unexpected snapshot"),
         onError,
         observer: null);
@@ -865,6 +1141,10 @@ internal static class ReceiverTests
         public void Completed()
         {
         }
+
+        public void Skipped()
+        {
+        }
     }
 
     private sealed class RecordingObserver : IFrameObserver
@@ -873,8 +1153,12 @@ internal static class ReceiverTests
 
         public int Completions { get; private set; }
 
+        public int Skips { get; private set; }
+
         public void Arrived(in FrameArrival arrival) => Arrivals.Add(arrival);
 
         public void Completed() => Completions++;
+
+        public void Skipped() => Skips++;
     }
 }

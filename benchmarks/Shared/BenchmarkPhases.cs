@@ -15,6 +15,12 @@ internal interface IBenchmarkSample
 
     /// <summary><see cref="Stopwatch.GetTimestamp"/> when the snapshot was fully converted.</summary>
     long DoneTimestamp { get; }
+
+    /// <summary>
+    /// Set when no callback ran: Peerless applied a frame the app is not shown to the result it keeps. Such a sample
+    /// is never a snapshot the phases wait for; it is recorded under the kind <c>not-raised</c>.
+    /// </summary>
+    bool NotRaised { get; }
 }
 
 /// <summary>A run's own correctness check failed: the run stops and is recorded as failed, never as a result.</summary>
@@ -346,7 +352,8 @@ internal static class BenchmarkPhases
     }
 
     // Skips snapshots that are not yet the whole collection (for example a partial one from cache, or a missing
-    // document), but records them as "partial" under the phase and size they came from.
+    // document), but records them as "partial" under the phase and size they came from. A frame the app was not
+    // shown is skipped too, and recorded as "not-raised".
     private static async Task<TSample> NextAsync<TSample>(
         IBenchmarkPlatform<TSample> platform, string phase, int size, ChannelReader<TSample> samples, int expectedDocuments)
         where TSample : IBenchmarkSample
@@ -357,6 +364,14 @@ internal static class BenchmarkPhases
             TSample sample = await samples.ReadAsync(timeout.Token).ConfigureAwait(false);
             if (sample.Error is not null)
                 throw new InvalidOperationException($"Listener failed: {sample.Error}");
+            if (sample.NotRaised)
+            {
+                // No callback ran, so it is nobody's snapshot. These phases write from outside the measured
+                // instance, where the shim has no such frame to send; one that comes all the same has its own row.
+                platform.Record(phase, size, -1, "not-raised", sample, writeToDoneMilliseconds: null);
+                continue;
+            }
+
             if (sample.Documents == expectedDocuments)
                 return sample;
             platform.Record(phase, size, -1, "partial", sample, writeToDoneMilliseconds: null);

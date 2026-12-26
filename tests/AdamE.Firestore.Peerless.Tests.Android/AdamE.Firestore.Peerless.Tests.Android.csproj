@@ -27,6 +27,7 @@
     <EmbeddedResource Include="../../fixtures/wire/document-scalars.bin" LogicalName="document-scalars.bin" />
     <EmbeddedResource Include="../../fixtures/wire/query-nested.bin" LogicalName="query-nested.bin" />
     <EmbeddedResource Include="../../fixtures/wire/query-changes.bin" LogicalName="query-changes.bin" />
+    <EmbeddedResource Include="../../fixtures/wire/query-changes-not-raised.bin" LogicalName="query-changes-not-raised.bin" />
   </ItemGroup>
 
   <ItemGroup>
