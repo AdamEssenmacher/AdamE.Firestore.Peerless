@@ -17,6 +17,7 @@ internal sealed partial class BenchmarkRunner
 
     private IDisposable SubscribeLoad(string collection, bool limited, bool metadata, Action<Sample, object?> receive)
     {
+        checksItself = true;
         using var target = Listening.Collection(collection);
         using var subset = limited ? target.Limit(5) : null;
         Query query = subset ?? target;

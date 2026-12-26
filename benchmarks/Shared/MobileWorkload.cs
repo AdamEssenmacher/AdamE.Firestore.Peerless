@@ -206,8 +206,7 @@ internal sealed partial class BenchmarkRunner
                     throw new BenchmarkCheckException(error);
                 long version = latest switch
                 {
-                    FirestoreQuerySnapshot { Documents.Count: > 0 } snapshot =>
-                        snapshot.Documents[0].Fields["version"].AsInteger(),
+                    FirestoreQuerySnapshot { Documents.Count: > 0 } snapshot => Version(snapshot),
                     IReadOnlyList<PlainDocument> { Count: > 0 } docs => (long)docs[0].Fields["version"]!,
                     _ when metric.FromCache => 0,
                     _ => throw new BenchmarkCheckException("Missing workload document."),
@@ -219,6 +218,22 @@ internal sealed partial class BenchmarkRunner
             {
                 events.Writer.TryComplete(failure);
             }
+        }
+
+        // Every write is of the first document, so the others stay as they were seeded. A changes-only frame leaves
+        // them to the result .NET keeps, through all the updates of a run: hence the look at each of them.
+        private static long Version(FirestoreQuerySnapshot snapshot)
+        {
+            for (int index = 0; index < snapshot.Documents.Count; index++)
+            {
+                FirestoreDocument document = snapshot.Documents[index];
+                if (document.Id != BenchmarkPlan.DocumentId(index) ||
+                    (index > 0 && document.Fields["version"].AsInteger() != 1))
+                    throw new BenchmarkCheckException(
+                        $"Document {index} of a workload result is {document.Path} at version {document.Fields["version"]}.");
+            }
+
+            return snapshot.Documents[0].Fields["version"].AsInteger();
         }
 
         public async Task Initial(int version)

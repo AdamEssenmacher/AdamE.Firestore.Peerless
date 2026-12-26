@@ -148,8 +148,9 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
     // shim's back-off counts from the listener's first snapshot, so it may already be under way at the initial one.
     private bool partialFirst;
 
-    // The listener now being measured is a pattern phase's, which checks each of its callbacks itself.
-    private bool patternListening;
+    // Set while the listener is a pattern phase's or a workload's. Those check each of their callbacks themselves:
+    // the pattern phases against the shim's whole rule, a workload in WorkloadListener.Capture.
+    private bool checksItself;
 
     // What the harness's own work has taken of the callback thread, for the pattern phases' steps.
     private readonly HarnessWork harness = new();
@@ -1081,7 +1082,7 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
     {
         framesDue = options.Mode == ListenMode.PeerlessChanges;
         partialFirst = false;
-        patternListening = false;
+        checksItself = false;
         (IDisposable registration, ChannelReader<Sample> samples, Func<object?> latest, _) =
             Listen(Listening.GetCollection(collection), collection);
         return (registration, samples, latest);
@@ -1091,7 +1092,7 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
         string collection, string documentId)
     {
         framesDue = false;
-        patternListening = false;
+        checksItself = false;
         return Listen(Listening.GetCollection(collection).GetDocument(documentId));
     }
 
@@ -1108,7 +1109,7 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
         framesDue = false;
         partialFirst = false;
         tally = null;
-        patternListening = true;
+        checksItself = true;
         PatternListener<Sample>? pattern = null;
         // Both in one turn of the main queue, the watching listener first: Firestore then calls them in that order
         // for each snapshot, on that queue.
@@ -1300,8 +1301,7 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
     public void Record(string phase, int size, int sequence, string kind, Sample sample, double? writeToDoneMilliseconds)
     {
         results?.Sample(phase, size, sequence, kind, sample, writeToDoneMilliseconds);
-        // A pattern phase checks each of its callbacks itself, against the shim's whole rule.
-        if (patternListening)
+        if (checksItself)
             return;
         if (sample.Frames is { } counts)
             CountFrames(phase, size, sequence, kind, counts, sample.Rebuilt);

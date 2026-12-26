@@ -95,7 +95,8 @@ The normal runner validates the emulator, launch ID, verification and NativeAOT 
   networking, observes the unchanged cached result and reconnects for server confirmation. Both callbacks must
   retain the original size and version. Compare the cache and confirm costs to the initial result, especially the
   frame byte column. Ordinary bindings have no encoded frame. This measures network transitions, not local write acknowledgments.
-- Every ordinary update increments the version on the first document, preserving other payload fields. Write start
+- Every ordinary update increments the version on the first document, preserving other payload fields. Every
+  Peerless callback also checks that the other documents are all there, in order and as they were seeded. Write start
   and completed conversion use the same process stopwatch. The callback captures its own version before another
   frame can replace it. In the samples CSV, `seq` is that version, starting at 1. Both the main and the overlapping
   limited query must converge on the last version. A replacement must observe current data before the next write.
