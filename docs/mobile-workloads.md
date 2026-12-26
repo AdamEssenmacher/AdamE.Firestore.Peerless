@@ -141,14 +141,17 @@ count and latency for each 50-write block together.
 
 ## Exploratory measurements
 
-The published results linked from this section to the end of the guide, and the Pixel diagnosis above, were measured
-with full frames, before changes-only frames became the default for query listeners. Their callback costs, query sizes
-and backlogs do not describe the default.
+Except for the December 26 soaks, the published results linked from this section to the end of the guide, and the
+Pixel diagnosis above, were measured with full frames, before changes-only frames became the default for query
+listeners. Their callback costs, query sizes and backlogs do not describe the default.
 
 See the [virtual matrix results](../results/mobile-workloads/20261219-virtual/README.md) for the full Peerless summaries,
 diagnostics from the incomplete ordinary binding controls and guidance on choosing an initial query size.
 
 ## Physical device results
+
+The [December 26 soaks](../results/mobile-workloads/20261226-phones/README.md) ran both phones for an hour with
+changes-only frames, the default for query listeners, and compares them with the earlier soaks.
 
 See the [physical matrices and hour-long soaks](../results/mobile-workloads/20261223-phones/README.md)
 for measured callback costs, query sizing, latency and resource trends. The Pixel accumulated a

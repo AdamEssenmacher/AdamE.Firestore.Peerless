@@ -2,11 +2,11 @@
 
 ## Physical qualification for #75 and #76
 
-[December 18 device results](../results/device-qualification/20261218/README.md) include stress
-checkpoints and lifecycle traces from the Pixel 9 Pro XL and iPhone SE. The
-[December 23 checks](../results/device-qualification/20261223/README.md) exercise OS suspension.
-Both were run with full frames, before changes-only frames became the default for query listeners.
-They are no evidence for that default.
+[December 26 device results](../results/device-qualification/20261226/README.md) include stress
+checkpoints and OS suspension from the Pixel 9 Pro XL and iPhone SE with changes-only frames, the
+default for query listeners. The [December 18](../results/device-qualification/20261218/README.md) and
+[December 23](../results/device-qualification/20261223/README.md) checks were run with full frames,
+before that became the default.
 
 Use a clean checkout with .NET 11 and the appropriate mobile workloads. Run on one explicitly selected
 test device at a time. The read-only preflight checks device identity and readiness, signing inputs on
