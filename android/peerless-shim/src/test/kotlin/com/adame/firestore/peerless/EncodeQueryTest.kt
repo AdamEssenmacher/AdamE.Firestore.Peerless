@@ -342,14 +342,14 @@ class EncodeQueryTest {
     // now lacks the documents the SDK replaced, the next snapshot the app is shown goes in full.
     @Test
     fun theAcknowledgementOfALargeBatchSendsNothingAndTheNextSnapshotIsFull() {
-        val most = PeerlessListeners.Encoder.MAX_NOT_RAISED_CHANGES
+        val most = PeerlessListeners.Encoder.MIN_NOT_RAISED_CAP
         assertEquals(32, most)
         fun acknowledged(written: Int): Listener {
             val listener = Listener(PeerlessListeners.FRAMES_CHANGES_ALWAYS)
-            listener.server(*Array(100) { doc("d$it", it.toLong()) })
-            listener.local(*Array(written) { doc("d$it", it.toLong(), "written here", pending = true) })
+            listener.server(*many(100))
+            listener.local(*many(written, "written here", pending = true))
             assertEquals(written, listener.lastChanges.size)
-            listener.server(*Array(written) { doc("d$it", it.toLong(), "written here") })
+            listener.server(*many(written, "written here"))
             return listener
         }
 
@@ -362,7 +362,9 @@ class EncodeQueryTest {
         val large = acknowledged(most + 1)
         assertEquals("FC-", large.trace)
         assertFalse(large.encoder.baseValid)
-        assertEquals(listOf(true, true), large.asked.takeLast(2))
+        // The write's own list said how long the acknowledgement's would be, so that one was never built: the SDK's
+        // list without metadata changes, which is empty, settled it.
+        assertEquals(listOf("", "md", "d"), large.lists)
         large.server(doc("d99", 99, "changed"))
         assertEquals("FC-F", large.trace)
         assertEquals(false, large.asked.last())
@@ -370,6 +372,245 @@ class EncodeQueryTest {
         large.server(doc("d98", 98, "changed"))
         assertEquals("FC-FC", large.trace)
         assertEquals(listOf(0, 1, 2, 3), large.sequences)
+    }
+
+    // An app that isn't shown metadata changes and writes the same documents of a thousand in one batch after another.
+    // Up to a quarter of the result each acknowledgement is sent, so every write finds a base. Past it none is, and
+    // none has its list built either; each write after the first is then a full frame. Whether the write's list is
+    // large (more than half of the result) makes no difference to that, and nor does the back-off it starts.
+    @Test
+    fun repeatedBatchesAskForNoListThatWillNotBeSent() {
+        val rounds = 5
+        for (frames in listOf(PeerlessListeners.FRAMES_CHANGES, PeerlessListeners.FRAMES_CHANGES_ALWAYS)) {
+            for (written in listOf(1, 32, 33, 250, 251, 500, 501, 1000)) {
+                val label = "frames $frames, $written of 1,000"
+                val listener = Listener(frames)
+                listener.server(*many(1000))
+                repeat(rounds) {
+                    listener.local(*many(written, "round $it", pending = true))
+                    listener.server(*many(written, "round $it"))
+                }
+                if (written <= 250) {
+                    assertEquals(label, "F" + "Cc".repeat(rounds), listener.trace)
+                    // The write: the frame's list, and the one that says the app is shown it. The acknowledgement:
+                    // the same two, of which the second is empty.
+                    assertEquals(label, listOf("") + List(2 * rounds) { "md" }, listener.lists)
+                } else {
+                    assertEquals(label, "FC-" + "F-".repeat(rounds - 1), listener.trace)
+                    // Without a base, a write needs only the list that says the app is shown it.
+                    assertEquals(label, listOf("", "md") + List(2 * rounds - 1) { "d" }, listener.lists)
+                }
+                // A large list starts a back-off of one snapshot: the second write, sent in full because the first
+                // one's acknowledgement gave the base up. The acknowledgements after that one do the same without the
+                // back-off having a part in it, and leave it as it is.
+                val large = written > 500 && frames == PeerlessListeners.FRAMES_CHANGES
+                assertEquals(label, if (large) 0 to 1 else 0 to 0, listener.backOff)
+
+                // What comes next from outside: built on the last acknowledgement, or in full for want of a base.
+                listener.server(doc("d999", 999, "outside"))
+                assertEquals(label, if (written <= 250) 'C' else 'F', listener.trace.last())
+                assertEquals(label, if (written <= 250) "m" else "", listener.lists.last())
+                listener.server(doc("d998", 998, "outside"))
+                assertEquals(label, 'C', listener.trace.last())
+                assertEquals(label, "m", listener.lists.last())
+                assertEquals(label, 0 to 0, listener.backOff)
+                assertEquals(label, List(listener.kinds.size) { it }, listener.sequences)
+            }
+        }
+    }
+
+    // An app that asked for metadata changes is shown the acknowledgements, so each is a frame made from the list it
+    // needs, however long, and the other list is never asked for.
+    @Test
+    fun repeatedBatchesOfAnAppThatAskedForMetadataChangesAskForTheFramesListAlone() {
+        for (written in listOf(1, 33, 251, 500)) {
+            val listener = Listener(PeerlessListeners.FRAMES_CHANGES, metadata = true)
+            listener.server(*many(1000))
+            repeat(4) {
+                listener.local(*many(written, "round $it", pending = true))
+                listener.server(*many(written, "round $it"))
+            }
+            assertEquals("$written of 1,000", "F" + "CC".repeat(4), listener.trace)
+            assertEquals("$written of 1,000", listOf("") + List(8) { "m" }, listener.lists)
+        }
+        // More than half: the back-off, which a shown acknowledgement takes part in like any snapshot.
+        val large = Listener(PeerlessListeners.FRAMES_CHANGES, metadata = true)
+        large.server(*many(1000))
+        repeat(5) {
+            large.local(*many(501, "round $it", pending = true))
+            large.server(*many(501, "round $it"))
+        }
+        assertEquals("F" + "CF" + "CF" + "FC" + "FF" + "FF", large.trace)
+        assertEquals(listOf("", "m", "", "m", "", "", "m", "", "", "", ""), large.lists)
+        assertEquals(0 to 4, large.backOff)
+    }
+
+    // The quarter is of the result the acknowledgement is for, not of the one before the write: forty documents
+    // created make a result of 160 or of 159.
+    @Test
+    fun theLimitOnAnUnseenListIsAQuarterOfTheNewResult() {
+        for ((before, sent) in listOf(120 to true, 119 to false)) {
+            val listener = Listener(PeerlessListeners.FRAMES_CHANGES)
+            listener.server(*many(before))
+            listener.local(*Array(40) { doc("e$it", 1000L + it, pending = true) })
+            assertEquals(List(40) { ADDED }, listener.lastChanges.map { it.type })
+            listener.server(*Array(40) { doc("e$it", 1000L + it) })
+            assertEquals("$before and 40 more", if (sent) "FCc" else "FC-", listener.trace)
+            // Documents added are shown without asking further.
+            assertEquals("$before and 40 more", listOf("", "m", if (sent) "md" else "d"), listener.lists)
+        }
+    }
+
+    // What says that a list would be too long is the list of the snapshot just before, if that had pending writes, and
+    // nothing older. (A result of 200: fifty documents are sent unseen, fifty-one are not.)
+    @Test
+    fun onlyTheSnapshotJustBeforeSaysThatAnUnseenListWouldBeTooLong() {
+        fun listening() = Listener(PeerlessListeners.FRAMES_CHANGES_ALWAYS).apply { server(*many(200)) }
+
+        // A long list of a snapshot with nothing pending says nothing about the write after it, or about that
+        // write's acknowledgement.
+        val settled = listening()
+        settled.server(*many(100, "outside"))
+        settled.local(doc("d0", 0, "here", pending = true))
+        settled.server(doc("d0", 0, "here"))
+        assertEquals("FCCc", settled.trace)
+        assertEquals(listOf("", "m", "md", "md"), settled.lists)
+
+        // A long write followed by a short one, both pending. The short one is asked about first, for all the encoder
+        // knows it is the acknowledgement; the app is shown it, so the frame's list is needed after all. That list was
+        // short, so the acknowledgement of both has its list built, and it is too long to send.
+        val followed = listening()
+        followed.local(*many(100, "here", pending = true))
+        followed.local(doc("d150", 150, "here", pending = true))
+        followed.server(*many(100, "here"), doc("d150", 150, "here"))
+        assertEquals("FCC-", followed.trace)
+        assertEquals(listOf("", "md", "dm", "md"), followed.lists)
+        assertFalse(followed.encoder.baseValid)
+
+        // The acknowledgement in two halves. The first gives the base up, so nothing is left to spare the second.
+        val halves = listening()
+        halves.local(*many(100, "here", pending = true))
+        halves.server(*many(60, "here"))
+        assertTrue(halves.lastSnapshot.metadata.hasPendingWrites())
+        halves.server(*many(100, "here"))
+        assertFalse(halves.lastSnapshot.metadata.hasPendingWrites())
+        halves.server(doc("d150", 150, "outside"))
+        assertEquals("FC--F", halves.trace)
+        assertEquals(listOf("", "md", "d", "d", ""), halves.lists)
+
+        // The frame's list is the one that counts when both were built: here 61 documents, of which the app is told of
+        // one. So the rest of the acknowledgement is taken for a long one, though its forty would have been sent.
+        val both = listening()
+        both.local(*many(100, "here", pending = true))
+        both.server(*many(60, "here"), doc("d150", 150, "outside"))
+        assertEquals(61, both.lastChanges.size)
+        both.server(*many(100, "here"))
+        assertEquals("FCC-", both.trace)
+        assertEquals(listOf("", "md", "dm", "d"), both.lists)
+
+        // Going offline while a long write is pending: nothing was replaced, which only the frame's list would have
+        // said, so the base goes with it.
+        val offline = listening()
+        offline.local(*many(100, "here", pending = true))
+        offline.offline()
+        assertEquals("FC-", offline.trace)
+        assertEquals(listOf("", "md", "d"), offline.lists)
+        assertFalse(offline.encoder.baseValid)
+    }
+
+    // The same when the snapshot with the pending writes had no list, or only one, built for it.
+    @Test
+    fun aWriteWithoutAFramesListSaysWhatItCanOfItsAcknowledgement() {
+        // The listener's first snapshot, and one sent in full for its size alone: no list at all, so the
+        // acknowledgement has its list built, and it is too long to send.
+        val first = Listener(PeerlessListeners.FRAMES_CHANGES_ALWAYS)
+        first.local(*many(200, pending = true))
+        first.server(*many(200))
+        assertEquals("F-", first.trace)
+        assertEquals(listOf("", "md"), first.lists)
+        val grown = Listener(PeerlessListeners.FRAMES_CHANGES_ALWAYS)
+        grown.server(*many(10))
+        grown.local(*Array(90) { doc("e$it", 1000L + it, pending = true) })
+        grown.server(*Array(90) { doc("e$it", 1000L + it) })
+        assertEquals("FF-", grown.trace)
+        assertEquals(listOf("", "", "md"), grown.lists)
+
+        // No base: the list that says the app is shown the write is the only one, and it is as long.
+        val bare = Listener(PeerlessListeners.FRAMES_CHANGES_ALWAYS)
+        bare.server(*many(200))
+        assertTrue(bare.encoder.takeBase())
+        bare.local(*many(100, "here", pending = true))
+        bare.server(*many(100, "here"))
+        assertEquals("FF-", bare.trace)
+        assertEquals(listOf("", "d", "d"), bare.lists)
+
+        // The SDK can't build the frame's list: the other one counts. It can't build that one: nothing does.
+        val listless = Listener(PeerlessListeners.FRAMES_CHANGES_ALWAYS)
+        listless.server(*many(200))
+        listless.failChanges = IllegalStateException("no list")
+        listless.local(*many(100, "here", pending = true))
+        listless.failChanges = null
+        listless.server(*many(100, "here"))
+        assertEquals("FF-", listless.trace)
+        assertEquals(listOf("", "md", "d"), listless.lists)
+        val unknown = Listener(PeerlessListeners.FRAMES_CHANGES_ALWAYS)
+        unknown.server(*many(200))
+        assertTrue(unknown.encoder.takeBase())
+        unknown.failProbe = IllegalStateException("no list")
+        unknown.local(*many(100, "here", pending = true))
+        unknown.failProbe = null
+        unknown.server(*many(100, "here"))
+        assertEquals("FF-", unknown.trace)
+        assertEquals(listOf("", "d", "md"), unknown.lists)
+    }
+
+    // The snapshot after a long write need not be its acknowledgement alone. When the app is shown it, the frame's
+    // list is asked for as it would have been, and everything that follows from that list is the same.
+    @Test
+    fun aSnapshotTheAppIsShownAfterAll() {
+        fun written(): Listener {
+            val listener = Listener(PeerlessListeners.FRAMES_CHANGES)
+            listener.server(*many(200))
+            listener.local(*many(100, "here", pending = true))
+            assertEquals("FC", listener.trace)
+            assertEquals(0 to 0, listener.backOff)
+            return listener
+        }
+        // The acknowledgement together with a change from outside: 101 of 200 documents in one changes-only frame the
+        // app is shown, and a large list.
+        val mixed = written()
+        mixed.server(*many(100, "here"), doc("d150", 150, "outside"))
+        assertEquals("FCC", mixed.trace)
+        assertEquals("dm", mixed.lists.last())
+        assertEquals(101, mixed.lastChanges.size)
+        assertEquals(1 to 1, mixed.backOff)
+
+        // The SDK can't say whether the app is shown the acknowledgement, so it is, from the frame's list.
+        val unsure = written()
+        unsure.failProbe = IllegalStateException("no list")
+        unsure.unjudged = true
+        unsure.server(*many(100, "here"))
+        assertEquals("FCC", unsure.trace)
+        assertEquals("dm", unsure.lists.last())
+
+        // And can't build that one either: in full, without being asked for the first list again.
+        val neither = written()
+        neither.failProbe = OutOfMemoryError("no list")
+        neither.failChanges = OutOfMemoryError("no list")
+        neither.unjudged = true
+        neither.server(*many(100, "here"))
+        assertEquals("FCF", neither.trace)
+        assertEquals("dm", neither.lists.last())
+
+        // While backing off neither list is asked for but the one that says whether the app is shown the snapshot.
+        val backingOff = Listener(PeerlessListeners.FRAMES_CHANGES)
+        backingOff.server(*many(200))
+        backingOff.local(*many(150, "here", pending = true))
+        assertEquals(1 to 1, backingOff.backOff)
+        backingOff.server(*many(150, "here"), doc("d180", 180, "outside"))
+        assertEquals("FCF", backingOff.trace)
+        assertEquals("d", backingOff.lists.last())
+        assertEquals(0 to 1, backingOff.backOff)
     }
 
     // Without a base there is no list to make a frame from, so only the question of whether the app is shown the
@@ -615,76 +856,119 @@ class EncodeQueryTest {
         assertEquals(List(10) { it }, listener.sequences)
     }
 
+    // A result that was large and has become small gives its buffers up, though nothing but its first small frame is a
+    // full one: that one shows the result is small, and the changes-only frames after it are counted with it.
+    @Test
+    fun aResultThatHasBecomeSmallGivesItsBuffersUp() {
+        val listener = Listener(PeerlessListeners.FRAMES_CHANGES, direct = true)
+        listener.server(*many(400, "x".repeat(8_000)))
+        val large = listener.sink.buffers.last()
+        assertTrue(large.capacity() > 2 * PeerlessListeners.Encoder.SHRINK_ABOVE)
+        // While it stays large it keeps them, however many small frames there are.
+        repeat(20) { listener.server(doc("d0", 0, "small $it")) }
+        assertSame(large, listener.sink.buffers.last())
+
+        listener.server(*Array(360) { gone("d${40 + it}") })
+        assertEquals("F" + "C".repeat(20) + "F", listener.trace)
+        repeat(6) { listener.server(doc("d0", 0, "after $it")) }
+        assertSame("the small full frame and six after it", large, listener.sink.buffers.last())
+        listener.server(doc("d0", 0, "the eighth"))
+        assertEquals("F" + "C".repeat(20) + "F" + "C".repeat(7), listener.trace)
+        // Cut to fit the largest of the eight, which is the full frame of the forty documents left.
+        assertEquals(512 * 1024, listener.sink.buffers.last().capacity())
+        assertEquals(512 * 1024, listener.encoder.writer.capacity())
+        listener.server(doc("d0", 0, "from the new buffer"))
+        assertEquals('C', listener.trace.last())
+    }
+
     // A long run of everything at once, against the SDK itself: outside changes and removals, local writes of new
     // values and of the values already there, their acknowledgements, the connection going and coming back. The
     // listener checks every callback: a frame the app is shown exactly when the SDK raises the snapshot to a
     // listener registered the way the app asked, and after every frame the result .NET holds equal to the SDK's.
+    // Once over a small result, a few documents at a time, and once over a larger one with batches long enough that
+    // the SDK is asked first whether the app is shown the snapshot after them.
     @Test
     fun aLongRunOfWritesAcknowledgementsAndOutsideChangesNeverDiffersFromTheSdk() {
-        for (frames in listOf(PeerlessListeners.FRAMES_CHANGES, PeerlessListeners.FRAMES_CHANGES_ALWAYS)) {
-            for (metadata in listOf(false, true)) {
-                for (seed in 1L..4L) {
-                    val random = Random(seed)
-                    val listener = Listener(frames, metadata = metadata)
-                    // What each document last held, and which have a write pending.
-                    val ranks = mutableMapOf<String, Long>()
-                    val texts = mutableMapOf<String, String>()
-                    val pending = mutableSetOf<String>()
-                    fun anyId() = "d${random.nextInt(14)}"
-                    fun write(id: String, fresh: Boolean, local: Boolean): MutableDocument {
-                        if (fresh || id !in ranks) {
-                            ranks[id] = random.nextInt(8).toLong()
-                            texts[id] = "t${random.nextInt(3)}"
+        class Run(val ids: Int, val start: Int, val most: Int, val steps: Int)
+        for (run in listOf(Run(ids = 14, start = 6, most = 3, steps = 400), Run(ids = 150, start = 120, most = 90, steps = 200))) {
+            for (frames in listOf(PeerlessListeners.FRAMES_CHANGES, PeerlessListeners.FRAMES_CHANGES_ALWAYS)) {
+                for (metadata in listOf(false, true)) {
+                    var spared = 0
+                    var notSpared = 0
+                    for (seed in 1L..4L) {
+                        val random = Random(seed)
+                        val listener = Listener(frames, metadata = metadata)
+                        // What each document last held, and which have a write pending.
+                        val ranks = mutableMapOf<String, Long>()
+                        val texts = mutableMapOf<String, String>()
+                        val pending = mutableSetOf<String>()
+                        fun anyId() = "d${random.nextInt(run.ids)}"
+                        fun several() =
+                            1 + random.nextInt(if (run.most > 3 && random.nextInt(2) == 0) run.most else 3)
+                        fun write(id: String, fresh: Boolean, local: Boolean): MutableDocument {
+                            if (fresh || id !in ranks) {
+                                ranks[id] = random.nextInt(8).toLong()
+                                texts[id] = "t${random.nextInt(3)}"
+                            }
+                            if (local) pending.add(id) else pending.remove(id)
+                            return doc(id, ranks.getValue(id), texts.getValue(id), pending = local)
                         }
-                        if (local) pending.add(id) else pending.remove(id)
-                        return doc(id, ranks.getValue(id), texts.getValue(id), pending = local)
-                    }
-                    listener.cache(*Array(6) { write("d$it", fresh = true, local = false) })
-                    var steps = 0
-                    repeat(400) {
-                        val documents = mutableListOf<MutableDocument>()
-                        var current: Boolean? = true
-                        when (random.nextInt(10)) {
-                            // From outside: some documents change, and now and then one leaves.
-                            0, 1, 2 -> repeat(1 + random.nextInt(3)) {
-                                val id = anyId()
-                                if (random.nextInt(5) == 0) {
-                                    ranks.remove(id)
-                                    pending.remove(id)
-                                    documents.add(gone(id))
-                                } else {
-                                    documents.add(write(id, fresh = true, local = false))
+                        listener.cache(*Array(run.start) { write("d$it", fresh = true, local = false) })
+                        var steps = 0
+                        repeat(run.steps) {
+                            val documents = mutableListOf<MutableDocument>()
+                            var current: Boolean? = true
+                            when (random.nextInt(10)) {
+                                // From outside: some documents change, and now and then one leaves.
+                                0, 1, 2 -> repeat(1 + random.nextInt(3)) {
+                                    val id = anyId()
+                                    if (random.nextInt(5) == 0) {
+                                        ranks.remove(id)
+                                        pending.remove(id)
+                                        documents.add(gone(id))
+                                    } else {
+                                        documents.add(write(id, fresh = true, local = false))
+                                    }
                                 }
-                            }
-                            // Written here: new values, or the values already there.
-                            3, 4 -> {
-                                current = null
-                                repeat(1 + random.nextInt(3)) {
-                                    documents.add(write(anyId(), random.nextBoolean(), local = true))
+                                // Written here: new values, or the values already there.
+                                3, 4 -> {
+                                    current = null
+                                    repeat(several()) {
+                                        documents.add(write(anyId(), random.nextBoolean(), local = true))
+                                    }
                                 }
-                            }
-                            // The server's echo of some or all of the pending writes.
-                            5, 6, 7 -> {
-                                for (id in pending.toList()) {
-                                    if (random.nextInt(3) != 0) documents.add(write(id, fresh = false, local = false))
+                                // The server's echo of some or all of the pending writes.
+                                5, 6, 7 -> {
+                                    for (id in pending.toList()) {
+                                        if (random.nextInt(3) != 0) documents.add(write(id, fresh = false, local = false))
+                                    }
                                 }
+                                // The connection goes; the next word from the server brings the result back.
+                                8 -> {
+                                    if (listener.tryOffline()) steps++
+                                    return@repeat
+                                }
+                                else -> Unit // the target is current again, with nothing new
                             }
-                            // The connection goes; the next word from the server brings the result back.
-                            8 -> {
-                                if (listener.tryOffline()) steps++
-                                return@repeat
-                            }
-                            else -> Unit // the target is current again, with nothing new
+                            // One key once: the last document given for it is the one the view gets.
+                            val distinct = documents.associateBy { it.key }.values.toList()
+                            if (listener.tryApply(distinct, current)) steps++
                         }
-                        // One key once: the last document given for it is the one the view gets.
-                        val distinct = documents.associateBy { it.key }.values.toList()
-                        if (listener.tryApply(distinct, current)) steps++
+                        val label = "${run.ids} ids, frames $frames, metadata $metadata, seed $seed: ${listener.trace}"
+                        assertTrue(label, steps > run.steps / 2)
+                        assertEquals(label, metadata, 'c' !in listener.trace && '-' !in listener.trace)
+                        assertTrue(label, 'C' in listener.trace)
+                        assertEquals(label, List(listener.kinds.size) { it }, listener.sequences)
+                        spared += listener.listsSpared
+                        notSpared += listener.listsNotSpared
                     }
-                    val label = "frames $frames, metadata $metadata, seed $seed: ${listener.trace}"
-                    assertTrue(label, steps > 200)
-                    assertEquals(label, metadata, 'c' !in listener.trace && '-' !in listener.trace)
-                    assertTrue(label, 'C' in listener.trace)
-                    assertEquals(label, List(listener.kinds.size) { it }, listener.sequences)
+                    // The larger result must have had both: an acknowledgement whose list was never built, and a
+                    // snapshot after a long write that the app was shown. The smaller one can have neither, and nor
+                    // can an app that is shown every snapshot.
+                    val label = "${run.ids} ids, frames $frames, metadata $metadata: spared $spared, not spared $notSpared"
+                    val long = run.most > 3 && !metadata
+                    assertEquals(label, long, spared > 0)
+                    assertEquals(label, long, notSpared > 0)
                 }
             }
         }
@@ -718,7 +1002,7 @@ class EncodeQueryTest {
     }
 
     // What a listener whose result keeps changing wholesale sends: the list is asked for, then not for 1 snapshot,
-    // asked for, then not for 2, and so on through 16, where it stays. Every snapshot here could have been a changes
+    // asked for, then not for 2, and then not for 4, where it stays. Every snapshot here could have been a changes
     // frame, and the ones whose list was asked for are.
     @Test
     fun aStreamOfLargeSnapshotsAsksForTheListLessAndLess() {
@@ -726,7 +1010,7 @@ class EncodeQueryTest {
         listener.server(doc("a", 1), doc("b", 2), doc("c", 3), doc("d", 4))
         val expected = mutableListOf(false) // the first snapshot has no base, so there is nothing to ask about
         val states = mutableListOf(0 to 0)
-        for (quiet in listOf(1, 2, 4, 8, 16, 16, 16)) {
+        for (quiet in listOf(1, 2, 4, 4, 4, 4, 4)) {
             expected.add(true)
             states.add(quiet to quiet)
             repeat(quiet) {
@@ -734,7 +1018,7 @@ class EncodeQueryTest {
                 states.add(quiet - 1 - it to quiet)
             }
         }
-        assertEquals(1 + 7 + 63, expected.size)
+        assertEquals(1 + 7 + 23, expected.size)
         for (index in 1 until expected.size) {
             listener.server(doc("a", 1, "v$index"), doc("b", 2, "v$index"), doc("c", 3, "v$index"), doc("d", 4, "v$index"))
             assertEquals("quiet and backoff after snapshot $index", states[index], listener.backOff)
@@ -793,7 +1077,7 @@ class EncodeQueryTest {
         assertEquals(CHANGES, listener.kinds.last())
         assertEquals(0 to 0, listener.backOff)
 
-        // The next large list starts again from one, not from eight.
+        // The next large list starts again from one, not from four.
         all("7")
         assertEquals(1 to 1, listener.backOff)
         assertEquals(CHANGES, listener.kinds.last())
@@ -1569,10 +1853,10 @@ class EncodeQueryTest {
         }
         assertEquals("CCCCCCCCCCCCCCCCCCCC", run(250))
         assertEquals(0 to 0, listener.backOff)
-        assertEquals("CFCFFCFFFFCFFFFFFFFC", run(750))
-        assertEquals(16 to 16, listener.backOff)
-        assertEquals("FFFFFFFFFFFFFFFFCFFF", run(1000))
-        assertEquals(13 to 16, listener.backOff)
+        assertEquals("CFCFFCFFFFCFFFFCFFFF", run(750))
+        assertEquals(0 to 4, listener.backOff)
+        assertEquals("CFFFFCFFFFCFFFFCFFFF", run(1000))
+        assertEquals(0 to 4, listener.backOff)
     }
 
     // The encoder's own count of the result has to follow a changes frame that shrinks or grows it. If it didn't,
@@ -1986,6 +2270,10 @@ class EncodeQueryTest {
 
     private var version = 0L
 
+    // The first documents of a result, d0 with rank 0 and so on.
+    private fun many(count: Int, text: String = "v", pending: Boolean = false) =
+        Array(count) { doc("d$it", it.toLong(), text, pending) }
+
     // The fields go through the SDK's own conversion of what an app writes, as a set() would. A score, when given,
     // is a double the query doesn't order by.
     private fun doc(
@@ -2079,8 +2367,7 @@ class EncodeQueryTest {
 
         /** The same for the list without them, which only says whether the app is shown the snapshot. */
         var failProbe: Throwable? = null
-        private var askedWith = 0
-        private var askedWithout = 0
+        private val listsAsked = StringBuilder()
         private var given: List<DocumentChange>? = null
 
         val encoder = object : PeerlessListeners.Encoder(
@@ -2093,13 +2380,13 @@ class EncodeQueryTest {
             }
 
             override fun changesWithMetadata(snapshot: QuerySnapshot): List<DocumentChange> {
-                askedWith++
+                listsAsked.append('m')
                 failChanges?.let { throw it }
                 return super.changesWithMetadata(snapshot).also { given = it }
             }
 
             override fun changesWithoutMetadata(snapshot: QuerySnapshot): List<DocumentChange> {
-                askedWithout++
+                listsAsked.append('d')
                 failProbe?.let { throw it }
                 return super.changesWithoutMetadata(snapshot)
             }
@@ -2113,8 +2400,24 @@ class EncodeQueryTest {
          * which is the list a changes-only frame is made from, and whether it asked for the one without, which only
          * says whether the app is shown the snapshot.
          */
-        val asked = mutableListOf<Boolean>()
-        val probed = mutableListOf<Boolean>()
+        val asked get() = lists.map { 'm' in it }
+        val probed get() = lists.map { 'd' in it }
+
+        /**
+         * The same with their order: for each callback a letter for each list asked for, m for the one with metadata
+         * changes and d (documents only) for the one without, or nothing. Neither is ever asked for twice.
+         */
+        val lists = mutableListOf<String>()
+
+        /**
+         * How often the encoder could have asked for the frame's list and asked for the one without metadata changes
+         * first, for fear of a long list that would not be sent: how often that spared it the frame's list, and how
+         * often the app was shown the snapshot after all.
+         */
+        var listsSpared = 0
+            private set
+        var listsNotSpared = 0
+            private set
 
         /**
          * What each callback did: F sent a full frame, C a changes-only frame the app is shown, c one it isn't
@@ -2278,12 +2581,16 @@ class EncodeQueryTest {
             val framesBefore = sink.frames.size
             val errorsBefore = sink.errors.size
             val callsBefore = sink.calls
-            val withBefore = askedWith
-            val withoutBefore = askedWithout
+            // Nothing in the way of asking for the frame's list: a base, sizes that don't say full, no back-off.
+            val asking = frames != PeerlessListeners.FRAMES_FULL && encoder.baseValid && encoder.quiet == 0
+                && !PeerlessListeners.Encoder.sizesSayFull(encoder.baseCount, snapshot.size())
+            listsAsked.setLength(0)
             given = null
             encoder.onQueryEvent(snapshot, null)
-            asked.add(askedWith > withBefore)
-            probed.add(askedWithout > withoutBefore)
+            lists.add(listsAsked.toString())
+            assertTrue("a list asked for twice: ${lists.last()}", lists.last() in listOf("", "m", "d", "md", "dm"))
+            if (asking && lists.last() == "d") listsSpared++
+            if (asking && lists.last() == "dm") listsNotSpared++
             lastSnapshot = snapshot
             val fromCache = snapshot.metadata.isFromCache
             val pending = snapshot.metadata.hasPendingWrites()
@@ -2366,7 +2673,7 @@ class EncodeQueryTest {
             assertTrue("bytes after the last change", reader.atEnd())
             // Only the changes that make a decoder shift its list are limited.
             assertTrue(changes.count { it.oldIndex != it.newIndex } <= FrameWriter.MAX_STRUCTURAL_CHANGES)
-            if (notRaised) assertTrue(changes.size <= PeerlessListeners.Encoder.MAX_NOT_RAISED_CHANGES)
+            if (notRaised) assertTrue(changes.size <= maxOf(32, newCount / 4))
 
             // The documents the frame carries, in change order: the SDK's for that change, each with its own
             // pending writes and the snapshot's isFromCache.

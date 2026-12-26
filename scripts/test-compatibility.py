@@ -21,7 +21,8 @@ SHA256 = "9b6498b7f62714d67f48f59b3818883cd682dbcd46b9f59511de81c97bb5166c"
 #   default         nothing is set, as in an app: changes-only frames, where a snapshot after the first is built from
 #                   the one before it and the documents that changed. The cases only those need run too.
 #   full            the app sets the AdamE.Firestore.Peerless.FullQueryFrames switch, and no changes-only frame may
-#                   be decoded.
+#                   be decoded. Of the cases beside the shared ones, Android runs its seeded run of mixed writes
+#                   and iOS all of them.
 #   changes-always  the app sets the tests' override: a changes-only frame wherever the shim would consider one, with
 #                   no back-off.
 # Each pass has its own emulator and fixture, so none sees another's documents.

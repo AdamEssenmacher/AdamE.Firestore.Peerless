@@ -29,7 +29,10 @@ internal sealed partial class MetadataTests
     // One launch's cases, as its pass needs them (scripts/test-android-managed.sh requires each by name).
     //
     // In the full pass the public query overloads must send full frames only, because the app's switch says so. The
-    // cases run as they are, and the last one fails if a changes-only frame was decoded anywhere in the process.
+    // cases run as they are, and so does the seeded run of mixed writes, which is what compares a listener without
+    // metadata changes with the binding there: over the device's own writes and their acknowledgements, batches, a
+    // limit and the network going off. The last case fails if a changes-only frame was decoded anywhere in the
+    // process.
     //
     // In the other two passes the same cases run over changes-only frames. A case that passed without decoding one
     // would have proved nothing about them, so each that listens to a query must have, and the count is logged. The
@@ -57,6 +60,8 @@ internal sealed partial class MetadataTests
         if (pass == FramesPass.Full)
         {
             all.AddRange(cases);
+            if (!restart)
+                all.Add(MixedWritesCase(tests));
             all.Add(new("full-frames-only", () =>
             {
                 long frames = QueryFrameState.TotalChangesFrames;
@@ -98,7 +103,8 @@ internal sealed partial class MetadataTests
             all.Add(new("changes-write-then-outside", () => tests.Value.WriteThenOutside(), TimeoutSeconds: 90));
             all.Add(new("changes-local-write", () => tests.Value.LocalWrite(include: false), TimeoutSeconds: 90));
             all.Add(new("changes-local-write-metadata", () => tests.Value.LocalWrite(include: true), TimeoutSeconds: 90));
-            all.Add(new("changes-equal-data-write", () => tests.Value.EqualDataWrite(), TimeoutSeconds: 90));
+            all.Add(new("changes-equal-data-write", () => tests.Value.EqualDataWrite(include: false), TimeoutSeconds: 90));
+            all.Add(new("changes-equal-data-write-metadata", () => tests.Value.EqualDataWrite(include: true), TimeoutSeconds: 90));
             all.Add(new("changes-server-timestamp", () => tests.Value.ServerTimestamp(include: false), TimeoutSeconds: 90));
             all.Add(new("changes-server-timestamp-metadata", () => tests.Value.ServerTimestamp(include: true), TimeoutSeconds: 90));
             all.Add(new("changes-batch-write", () => tests.Value.BatchWrite(include: false), TimeoutSeconds: 90));
@@ -107,7 +113,7 @@ internal sealed partial class MetadataTests
             all.Add(new("changes-offline-pending-metadata", () => tests.Value.OfflinePending(include: true), TimeoutSeconds: 90));
             all.Add(new("changes-limit-deletes", () => tests.Value.LimitDeletes(include: false), TimeoutSeconds: 90));
             all.Add(new("changes-limit-deletes-metadata", () => tests.Value.LimitDeletes(include: true), TimeoutSeconds: 90));
-            all.Add(new("changes-mixed-writes", () => tests.Value.SeededMixedWrites(), TimeoutSeconds: 180));
+            all.Add(MixedWritesCase(tests));
             all.Add(new("not-raised-frames-used", () =>
             {
                 long frames = QueryFrameState.TotalNotRaisedFrames - notRaisedBefore;
@@ -119,6 +125,10 @@ internal sealed partial class MetadataTests
 
         return all;
     }
+
+    // The one case here that every pass runs.
+    private static TestCase MixedWritesCase(Lazy<MetadataTests> tests) =>
+        new("changes-mixed-writes", () => tests.Value.SeededMixedWrites(), TimeoutSeconds: 180);
 
     // A listener that leaves metadata changes out is not shown a snapshot in which a document's pending state or the
     // result's source is all that changed, but the documents Peerless keeps from one changes-only frame to the next
@@ -517,86 +527,106 @@ internal sealed partial class MetadataTests
     // nothing else: a listener without metadata changes is shown neither the write nor its acknowledgement, and an
     // encoder registered that way would never be handed the new document, so .NET would go on showing the old value.
     // The value an app sees in the next snapshot it is shown must be the one Firestore has by then: the server's
-    // once the write is acknowledged (the emulator stores one NaN for all of them), the written one before that.
-    private async Task EqualDataWrite()
+    // once the write is acknowledged (the emulator stores one NaN for all of them), the written one before that. A
+    // listener with metadata changes is shown each step, and each must have the value of that step.
+    private async Task EqualDataWrite(bool include)
     {
-        const string root = "changes/equal";
+        string root = $"changes/{(include ? "equal-metadata" : "equal")}";
         const long written = 0x7FF8_0000_0000_0A11;
         const long writtenOffline = 0x7FF8_0000_0000_0B22;
-        string[] paths = Paths(root, "a", "b", "c");
+        // Four documents, so that the two writes the server accepts at the end are not more than half of the result,
+        // which would start a back-off if they arrived together.
+        string[] paths = Paths(root, "a", "b", "c", "d");
         await PublishFieldsOutside($"{root}/a", """{"rank":{"integerValue":"10"},"n":{"doubleValue":"NaN"}}""");
         await PublishOutside($"{root}/b", 20);
         await PublishOutside($"{root}/c", 30);
+        await PublishOutside($"{root}/d", 40);
         Query ordered = db.Collection($"{Collection}/{root}").OrderBy("rank");
         static long Bits(FirestoreDocument document) => BitConverter.DoubleToInt64Bits(document.Fields["n"].AsDouble());
         Task Write(long bits) => At(root, "a").Update("n", Java.Lang.Double.ValueOf(BitConverter.Int64BitsToDouble(bits))).AsTask();
 
-        using Listeners all = await Start(ordered, "equal", include: false, paths, 10, 20, 30);
+        using Listeners all = await Start(ordered, root, include, paths, 10, 20, 30, 40);
         (Watcher watcher, QueryFrameState state, SnapshotPair pair) = (all.Watcher, all.State, all.Pair);
         var frames = new Frames(Full: 1);
         long shown = Bits(all.First[0]);
         Check.That(double.IsNaN(all.First[0].Fields["n"].AsDouble()) && shown != written && shown != writtenOffline,
             $"start: a's n should be a NaN other than the ones to be written: 0x{shown:X16}");
 
+        // A step in which nothing changed to Firestore but pending states or where the result is from, which the
+        // watcher has seen. A listener with metadata changes is shown it, in the frame `step` counts. One without is
+        // shown nothing, and `unseen` is what Peerless is sent. Returns a as the app was shown it, or else as Peerless
+        // keeps it.
+        async Task<FirestoreDocument> MetadataOnly(string phase, FirestoreSnapshotMetadata metadata, Frames step, Frames unseen)
+        {
+            if (include)
+            {
+                FirestoreDocument[] seen = await pair.Expect(phase, metadata, paths);
+                frames += step;
+                CheckFrames(phase, state, frames);
+                return seen[0];
+            }
+
+            await Barrier();
+            pair.AssertQuiet(phase);
+            frames += unseen;
+            CheckFrames(phase, state, frames);
+            return state.Documents![0];
+        }
+
         // 1. The write. The watcher, whose frames are the SDK's documents in full, shows the SDK has the NaN that
-        // was written; the listeners are shown nothing; the result Peerless keeps has it.
+        // was written, and so must what Peerless keeps, shown or not.
         Task write = Write(written);
-        List<FirestoreQuerySnapshot> pending = await watcher.Until("equal write", Pending, 10, 20, 30);
+        List<FirestoreQuerySnapshot> pending = await watcher.Until("equal write", Pending, 10, 20, 30, 40);
         Check.That(Bits(pending[^1].Documents[0]) == written,
             $"equal write: the SDK's document has the NaN 0x{Bits(pending[^1].Documents[0]):X16}, not the one written, so this case shows nothing");
-        await Barrier();
-        pair.AssertQuiet("equal write");
-        frames += new Frames(Changes: 1, Replaced: 1, NotRaised: 1);
-        CheckFrames("equal write", state, frames);
-        Check.That(Bits(state.Documents![0]) == written && state.Documents[0].Metadata == Pending,
-            $"equal write: the result Peerless keeps has the NaN 0x{Bits(state.Documents[0]):X16} with {state.Documents[0].Metadata}");
+        FirestoreDocument kept = await MetadataOnly("equal write", Pending,
+            new Frames(Changes: 1, Replaced: 1), unseen: new Frames(Changes: 1, Replaced: 1, NotRaised: 1));
+        Check.That(Bits(kept) == written && kept.Metadata == Pending,
+            $"equal write: Peerless has the NaN 0x{Bits(kept):X16} with {kept.Metadata}");
 
-        // 2. Its acknowledgement, which is the server's document: again shown to neither, and again kept.
+        // 2. Its acknowledgement, which is the server's document.
         await write.WaitAsync(TimeSpan.FromSeconds(15));
-        List<FirestoreQuerySnapshot> accepted = await watcher.Until("acknowledged", Server, 10, 20, 30);
+        List<FirestoreQuerySnapshot> accepted = await watcher.Until("acknowledged", Server, 10, 20, 30, 40);
         long acknowledged = Bits(accepted[^1].Documents[0]);
         TestRunner.Write($"acknowledged: the server's document has the NaN 0x{acknowledged:X16}");
-        await Barrier();
-        pair.AssertQuiet("acknowledged");
-        frames += new Frames(Changes: 1, Replaced: 1, NotRaised: 1);
-        CheckFrames("acknowledged", state, frames);
-        FirestoreDocument kept = state.Documents![0];
+        kept = await MetadataOnly("acknowledged", Server,
+            new Frames(Changes: 1, Replaced: 1), unseen: new Frames(Changes: 1, Replaced: 1, NotRaised: 1));
         Check.That(Bits(kept) == acknowledged && kept.Metadata == Server,
-            $"acknowledged: the result Peerless keeps has the NaN 0x{Bits(kept):X16} with {kept.Metadata}");
+            $"acknowledged: Peerless has the NaN 0x{Bits(kept):X16} with {kept.Metadata}");
 
-        // 3. The first snapshot the listeners are shown since: a's value must be the acknowledged one, as the
-        // binding's is (the two snapshots are compared whole), in the document nobody was shown. Peerless last had
-        // the written one, so a document it failed to replace would show here.
+        // 3. A change from outside, which both kinds of listener are shown: a's value must be the acknowledged one,
+        // as the binding's is (the two snapshots are compared whole), in the document the acknowledgement brought.
+        // Peerless had the written one before that, so a document it failed to replace would show here.
         await PublishOutside($"{root}/b", 21);
-        await watcher.Until("outside b", Server, 10, 21, 30);
+        await watcher.Until("outside b", Server, 10, 21, 30, 40);
         FirestoreDocument[] after = await pair.Expect("outside b", Server, paths);
         frames += new Frames(Changes: 1, Replaced: 1);
         CheckFrames("outside b", state, frames);
         Check.That(Bits(after[0]) == acknowledged && ReferenceEquals(after[0], kept),
             $"outside b: a's n is the NaN 0x{Bits(after[0]):X16}, and the acknowledged one is 0x{acknowledged:X16}");
 
-        // 4. The same with the network off, where the write stays pending: the next snapshot the listeners are shown
-        // comes before any acknowledgement, and a's value in it must be the one that was written, which no snapshot
-        // has shown them. Going offline is shown to neither and sends Peerless nothing; the write is a frame that
-        // isn't raised, the first since the result came from the cache, so it turns b and c into from-cache
-        // documents as well.
+        // 4. The same with the network off, where the write stays pending: the next snapshot both are shown comes
+        // before any acknowledgement, and a's value in it must be the one that was written. Going offline is a frame
+        // with no changes for the listener that is shown it, which turns all four documents into from-cache ones.
+        // For the other it is nothing, and the write, a frame that isn't raised, is the first since the result came
+        // from the cache, so it turns the other three into from-cache documents as well.
         Task offline, other;
         await DisableNetwork();
         try
         {
-            await watcher.Until("offline", Cache, 10, 21, 30);
+            await watcher.Until("offline", Cache, 10, 21, 30, 40);
+            await MetadataOnly("offline", Cache, new Frames(Changes: 1, Rewrapped: 4), unseen: default);
             offline = Write(writtenOffline);
-            pending = await watcher.Until("offline equal write", CachePending, 10, 21, 30);
+            pending = await watcher.Until("offline equal write", CachePending, 10, 21, 30, 40);
             Check.That(Bits(pending[^1].Documents[0]) == writtenOffline,
                 $"offline equal write: the SDK's document has the NaN 0x{Bits(pending[^1].Documents[0]):X16}");
-            await Barrier();
-            pair.AssertQuiet("offline equal write");
-            frames += new Frames(Changes: 1, Replaced: 1, Rewrapped: 2, NotRaised: 1);
-            CheckFrames("offline equal write", state, frames);
-            kept = state.Documents![0];
+            kept = await MetadataOnly("offline equal write", CachePending,
+                new Frames(Changes: 1, Replaced: 1), unseen: new Frames(Changes: 1, Replaced: 1, Rewrapped: 3, NotRaised: 1));
+            Check.That(Bits(kept) == writtenOffline && kept.Metadata == CachePending,
+                $"offline equal write: Peerless has the NaN 0x{Bits(kept):X16} with {kept.Metadata}");
 
             other = UpdateRank(At(root, "c"), 31);
-            await watcher.Until("offline write", CachePending, 10, 21, 31);
+            await watcher.Until("offline write", CachePending, 10, 21, 31, 40);
             FirestoreDocument[] unsettled = await pair.Expect("offline write", CachePending, paths);
             frames += new Frames(Changes: 1, Replaced: 1);
             CheckFrames("offline write", state, frames);
@@ -612,7 +642,7 @@ internal sealed partial class MetadataTests
         // 5. Both writes are accepted. How the SDK gets there is its own affair, and the listeners must agree on
         // whatever they were shown of it. Then the result Peerless keeps has the server's value again.
         await Task.WhenAll(offline, other).WaitAsync(TimeSpan.FromSeconds(15));
-        accepted = await watcher.Until("online", Server, 10, 21, 31);
+        accepted = await watcher.Until("online", Server, 10, 21, 31, 40);
         acknowledged = Bits(accepted[^1].Documents[0]);
         await pair.Drain("online", Barrier);
         kept = state.Documents![0];
@@ -620,15 +650,15 @@ internal sealed partial class MetadataTests
             $"online: the result Peerless keeps has the NaN 0x{Bits(kept):X16} with {kept.Metadata}, after {state.FullFrames} full frames");
 
         await PublishOutside($"{root}/b", 22);
-        await watcher.Until("outside b again", Server, 10, 22, 31);
+        await watcher.Until("outside b again", Server, 10, 22, 31, 40);
         after = await pair.Expect("outside b again", Server, paths);
         Check.That(Bits(after[0]) == acknowledged && after[0].Metadata == Server,
             $"outside b again: a's n is the NaN 0x{Bits(after[0]):X16}, and the acknowledged one is 0x{acknowledged:X16}");
 
         await Settle();
         pair.AssertQuiet("end");
-        Check.That(state.NotRaisedFrames >= 3, $"{state.NotRaisedFrames} frames were not raised");
-        TestRunner.Write($"CHANGES_FRAMES changes-equal-data-write={state.ChangesFrames} full={state.FullFrames} not-raised={state.NotRaisedFrames}");
+        Check.That(include ? state.NotRaisedFrames == 0 : state.NotRaisedFrames >= 3, $"{state.NotRaisedFrames} frames were not raised");
+        TestRunner.Write($"CHANGES_FRAMES changes-equal-data-write{(include ? "-metadata" : "")}={state.ChangesFrames} full={state.FullFrames} not-raised={state.NotRaisedFrames}");
     }
 
     // A server timestamp that has not been set yet reaches an app as a null, so writing one over a null changes
@@ -768,38 +798,37 @@ internal sealed partial class MetadataTests
     }
 
     // Batches of the device's own, and commits from outside, that change many documents at once. A long change list
-    // is where the shim's rules are: the acknowledgement of more than 32 documents is too much to send to an app that
-    // isn't shown it, so nothing is sent and the next snapshot goes in full; and with the back-off, a list that
-    // changed more than half of the result makes the next snapshot a full frame, whatever it holds. Every frame
-    // count here follows from those rules (PeerlessListeners.Encoder), and every snapshot must equal the binding's.
+    // is where the shim's rules are. The acknowledgement of more than 32 documents, and of more than a quarter of the
+    // result, is too much to send to an app that isn't shown it, so nothing is sent and the next snapshot goes in
+    // full. And with the back-off, a list that changed more than half of the result makes the next snapshot a full
+    // frame, whatever it holds. Every frame count here follows from those rules (PeerlessListeners.Encoder), and every
+    // snapshot must equal the binding's.
     private async Task BatchWrite(bool include)
     {
         string root = $"changes/{(include ? "batch-metadata" : "batch")}";
-        const int size = 50;
-        string[] ids = [.. Enumerable.Range(0, size).Select(index => $"d{index:00}")];
-        string[] added = [.. Enumerable.Range(0, 40).Select(index => $"e{index:00}")];
-        int[] ranks = [.. Enumerable.Range(0, size).Select(index => 100 + (10 * index))];
+        const int size = 140;
+        const int quarter = 35;
+        const int most = 100;
+        string[] ids = [.. Enumerable.Range(0, size).Select(index => $"d{index:000}")];
+        string[] added = [.. Enumerable.Range(0, 50).Select(index => $"e{index:000}")];
+        int[] ranks = [.. Enumerable.Range(0, size).Select(index => 100 * (index + 1))];
         await CommitOutside(ids.Select((id, index) => ($"{root}/{id}", (int?)ranks[index])));
         string[] paths = Paths(root, ids);
         string[] grown = Paths(root, [.. ids, .. added]);
         long[] Ranks(bool withAdded = false) =>
-            [.. ranks.Select(rank => (long)rank), .. withAdded ? added.Select((_, index) => 1000L + (10 * index)) : []];
+            [.. ranks.Select(rank => (long)rank), .. withAdded ? added.Select((_, index) => 20_000L + index) : []];
         Query ordered = db.Collection($"{Collection}/{root}").OrderBy("rank");
 
         using Listeners all = await Start(ordered, root, include, paths, Ranks());
         (Watcher watcher, QueryFrameState state, SnapshotPair pair) = (all.Watcher, all.State, all.Pair);
         var frames = new Frames(Full: 1);
 
-        // The first `count` documents each get `by` more, which keeps the order, through one batch on the device.
-        Task Update(int count, int by)
+        // The first `count` documents each get one more, which keeps the order, through one batch on the device.
+        Task Update(int count)
         {
             using WriteBatch batch = db.Batch();
             for (int index = 0; index < count; index++)
-            {
-                ranks[index] += by;
-                batch.Update(At(root, ids[index]), "rank", Java.Lang.Long.ValueOf(ranks[index]));
-            }
-
+                batch.Update(At(root, ids[index]), "rank", Java.Lang.Long.ValueOf(++ranks[index]));
             return batch.Commit().AsTask();
         }
 
@@ -839,79 +868,108 @@ internal sealed partial class MetadataTests
             return await Shown(phase, Server, step);
         }
 
-        // 1. 20 of 50: a changes-only frame of 20, and an acknowledgement short enough to send unseen.
-        Task write = Update(20, 1);
-        await Shown("batch of 20", Pending, new Frames(Changes: 1, Replaced: 20));
-        await Acknowledged("batch of 20 acknowledged", write,
-            new Frames(Changes: 1, Replaced: 20), unseen: new Frames(Changes: 1, Replaced: 20, NotRaised: 1));
+        // What the listener that was sent nothing for an acknowledgement gets next is a full frame, because it no
+        // longer has what a changes-only frame would build on. The other listener gets the changes.
+        Frames AfterUnsent(Frames changes) => include ? changes : new Frames(Full: 1);
 
-        // 2. 40 of 50: still one changes-only frame, but a large list, which starts the back-off. Its acknowledgement
-        // is a full frame for a listener that is shown it while the shim backs off, and nothing at all for one that
-        // isn't: 40 documents are more than is sent unseen.
-        write = Update(40, 1);
-        await Shown("batch of 40", Pending, new Frames(Changes: 1, Replaced: 40));
-        await Acknowledged("batch of 40 acknowledged", write,
-            BacksOff ? new Frames(Full: 1) : new Frames(Changes: 1, Replaced: 40), unseen: default);
+        // 1. A quarter of the result, twice: a changes-only frame of 35 each time, and acknowledgements short enough
+        // to send unseen.
+        for (int round = 1; round <= 2; round++)
+        {
+            Task write = Update(quarter);
+            await Shown($"quarter {round}", Pending, new Frames(Changes: 1, Replaced: quarter));
+            await Acknowledged($"quarter {round} acknowledged", write,
+                new Frames(Changes: 1, Replaced: quarter), unseen: new Frames(Changes: 1, Replaced: quarter, NotRaised: 1));
+        }
 
-        // 3. One document from outside. The listener that was sent nothing for the acknowledgement no longer has
-        // what a changes-only frame would build on, so this is a full frame, and every document in it is settled.
-        FirestoreDocument[] one = await Outside("outside one", include ? new Frames(Changes: 1, Replaced: 1) : new Frames(Full: 1), 0);
+        // 2. One document more, three times: the listener that isn't shown the acknowledgements is sent nothing for
+        // them, so each batch after the first is a full frame for it.
+        for (int round = 1; round <= 3; round++)
+        {
+            var changes = new Frames(Changes: 1, Replaced: quarter + 1);
+            Task write = Update(quarter + 1);
+            await Shown($"over a quarter {round}", Pending, round == 1 ? changes : AfterUnsent(changes));
+            await Acknowledged($"over a quarter {round} acknowledged", write, changes, unseen: default);
+        }
+
+        // 3. One document from outside: every document in it is settled, those of the unsent acknowledgement too.
+        var single = new Frames(Changes: 1, Replaced: 1);
+        FirestoreDocument[] one = await Outside("outside one", AfterUnsent(single), 0);
         Check.That(one.All(document => document.Metadata == Server), "outside one: every document should be settled");
 
         // 4. And one more: changes-only frames are back, and what didn't change is the last snapshot's document.
-        FirestoreDocument[] next = await Outside("outside another", new Frames(Changes: 1, Replaced: 1), 1);
-        Check.That(ReferenceEquals(next[0], one[0]) && ReferenceEquals(next[49], one[49]) && !ReferenceEquals(next[1], one[1]),
-            "outside another: only d01 should be a new document");
+        FirestoreDocument[] next = await Outside("outside another", single, 1);
+        Check.That(ReferenceEquals(next[0], one[0]) && ReferenceEquals(next[^1], one[^1]) && !ReferenceEquals(next[1], one[1]),
+            "outside another: only d001 should be a new document");
 
-        // 5. A batch that creates 40 documents: one changes-only frame that adds them. Their acknowledgement, again,
-        // is too long to send unseen.
+        // 5. 100 of 140: still one changes-only frame, but a large list, which starts the back-off. Its acknowledgement
+        // is a full frame for a listener that is shown it while the shim backs off, and nothing for one that isn't.
+        // After it, one document from outside, and another.
+        Task large = Update(most);
+        await Shown("batch of 100", Pending, new Frames(Changes: 1, Replaced: most));
+        await Acknowledged("batch of 100 acknowledged", large,
+            BacksOff ? new Frames(Full: 1) : new Frames(Changes: 1, Replaced: most), unseen: default);
+        await Outside("outside after the batch", AfterUnsent(single), 0);
+        await Outside("outside once more", single, 1);
+
+        // 6. A batch that creates 50 documents: one changes-only frame that adds them. Their acknowledgement is over a
+        // quarter of the 190 there are now, and again is too long to send unseen.
         Task create;
         using (WriteBatch batch = db.Batch())
         {
             for (int index = 0; index < added.Length; index++)
             {
                 using var fields = new Java.Util.HashMap();
-                fields.Put(new Java.Lang.String("rank"), Java.Lang.Long.ValueOf(1000 + (10 * index)));
+                fields.Put(new Java.Lang.String("rank"), Java.Lang.Long.ValueOf(20_000 + index));
                 batch.Set(At(root, added[index]), fields);
             }
 
             create = batch.Commit().AsTask();
         }
 
-        await Shown("batch creates 40", Pending, new Frames(Changes: 1, Added: 40), withAdded: true);
-        await Acknowledged("creation acknowledged", create, new Frames(Changes: 1, Replaced: 40), unseen: default, withAdded: true);
+        await Shown("batch creates 50", Pending, new Frames(Changes: 1, Added: added.Length), withAdded: true);
+        await Acknowledged("creation acknowledged", create, new Frames(Changes: 1, Replaced: added.Length), unseen: default, withAdded: true);
 
-        // 6. One commit from outside deletes the 40 again. The emulator's answer to a delete is the query's new
+        // 7. One commit from outside deletes the 50 again. The emulator's answer to a delete is the query's new
         // result, which says nothing of what is gone, so the SDK finds out about each missing document for itself,
         // one snapshot after another, from the cache: how many is its own affair, and the two listeners must have
         // been shown the same ones. The listener that was left without a base gets the first of them in full.
         await CommitOutside(added.Select(id => ($"{root}/{id}", (int?)null)));
-        await watcher.Until("outside deletes 40", Server, Ranks());
-        List<FirestoreSnapshot> removed = await pair.Drain("outside deletes 40", Barrier);
+        await watcher.Until("outside deletes 50", Server, Ranks());
+        List<FirestoreSnapshot> removed = await pair.Drain("outside deletes 50", Barrier);
         Check.That(removed.Count > 0 && ((FirestoreQuerySnapshot)removed[^1]).Documents.Select(document => document.Path).SequenceEqual(paths),
-            $"outside deletes 40: after {removed.Count} snapshots the listeners have not been shown the 50 documents that are left");
+            $"outside deletes 50: after {removed.Count} snapshots the listeners have not been shown the 140 documents that are left");
         frames += new Frames(Full: include ? 0 : 1);
-        Check.That(state.FullFrames == frames.Full && state.Removed + (include ? 0 : 1) >= 40,
-            $"outside deletes 40: the frame state counted {Count(state)}");
+        Check.That(state.FullFrames == frames.Full && state.Removed + (include ? 0 : 1) >= added.Length,
+            $"outside deletes 50: the frame state counted {Count(state)}");
         frames = Count(state);
 
         // A listener without metadata changes may have been left with the result as it came from the cache, and is
         // not told when the server confirms it. One document from outside brings both to the server's result.
-        ranks[49] += 3;
-        await PublishOutside($"{root}/{ids[49]}", ranks[49]);
+        ranks[^1] += 3;
+        await PublishOutside($"{root}/{ids[^1]}", ranks[^1]);
         await watcher.Until("after the deletes", Server, Ranks());
         FirestoreDocument[] confirmed = await pair.Expect("after the deletes", Server, paths);
         Check.That(confirmed.All(document => document.Metadata == Server) && state.FullFrames == frames.Full,
             $"after the deletes: every document should be settled and from the server, with no full frame: {Count(state)}");
         frames = Count(state);
 
-        // 7. One commit from outside changes 40 of 50: a large list again.
-        await Outside("outside changes 40", new Frames(Changes: 1, Replaced: 40), [.. Enumerable.Range(0, 40)]);
+        // 8. One commit from outside changes 100 of 140: a large list again.
+        await Outside("outside changes 100", new Frames(Changes: 1, Replaced: most), [.. Enumerable.Range(0, most)]);
 
-        // 8. So with the back-off the next snapshot goes in full without the shim asking what changed, one document
+        // 9. So with the back-off the next snapshot goes in full without the shim asking what changed, one document
         // though it is, and the one after is a changes-only frame again.
-        await Outside("after the large list", BacksOff ? new Frames(Full: 1) : new Frames(Changes: 1, Replaced: 1), 49);
-        await Outside("after the back-off", new Frames(Changes: 1, Replaced: 1), 48);
+        await Outside("after the large list", BacksOff ? new Frames(Full: 1) : single, size - 1);
+        await Outside("after the back-off", single, size - 2);
+
+        // 10. The back-off grows while large lists keep coming, to four snapshots and no further: of sixteen commits
+        // that each change 100 documents, the shim asks about the first, third, sixth, eleventh and sixteenth.
+        for (int commit = 1; commit <= 16; commit++)
+        {
+            bool inFull = BacksOff && commit is not (1 or 3 or 6 or 11 or 16);
+            await Outside($"large commit {commit}", inFull ? new Frames(Full: 1) : new Frames(Changes: 1, Replaced: most),
+                [.. Enumerable.Range(0, most)]);
+        }
 
         await Settle();
         pair.AssertQuiet("end");
@@ -1096,7 +1154,8 @@ internal sealed partial class MetadataTests
     // one document or several, creations, deletes and writes that change nothing, with the network going off and on,
     // against a limited query, so documents enter and leave the result as well. Two pairs of listeners are on the
     // query, one registered with metadata changes and one without, and after every step each pair must have been
-    // shown the same snapshots, callback for callback.
+    // shown the same snapshots, callback for callback. In the full pass too, where there are no frame states to count
+    // anything: a full-frames listener keeps nothing.
     private async Task SeededMixedWrites()
     {
         const string root = "changes/mixed";
@@ -1113,8 +1172,8 @@ internal sealed partial class MetadataTests
         var watcher = new Watcher("mixed");
         using IDisposable watching = Watch(lowest, watcher);
         await watcher.Until("seeded", Server, Expected());
-        var plain = new QueryFrameState();
-        var informed = new QueryFrameState();
+        QueryFrameState? plain = Mode == QueryFrames.Full ? null : new();
+        QueryFrameState? informed = Mode == QueryFrames.Full ? null : new();
         using SnapshotPair without = Compare(lowest, include: false, plain);
         using SnapshotPair with = Compare(lowest, include: true, informed);
         await without.Expect("start", Server, ExpectedPaths());
@@ -1217,15 +1276,22 @@ internal sealed partial class MetadataTests
         without.AssertQuiet("end");
         with.AssertQuiet("end");
         TestRunner.Write($"MIXED shown: {shownWithout} snapshots without metadata changes, {shownWith} with");
-        TestRunner.Write($"MIXED frames without metadata changes: {Count(plain)}");
-        TestRunner.Write($"MIXED frames with metadata changes: {Count(informed)}");
         // The run must have had in it what it is for: snapshots that only a listener with metadata changes is shown,
         // of which Peerless applied some without raising them, and changes-only frames for both.
         Check.That(shownWith > shownWithout, $"The listeners with metadata changes were shown {shownWith} snapshots and those without {shownWithout}.");
+        if (plain is null || informed is null)
+            return;
+
+        TestRunner.Write($"MIXED frames without metadata changes: {Count(plain)}");
+        TestRunner.Write($"MIXED frames with metadata changes: {Count(informed)}");
         Check.That(plain.NotRaisedFrames > 0 && informed.NotRaisedFrames == 0,
             $"{plain.NotRaisedFrames} frames were not raised without metadata changes, and {informed.NotRaisedFrames} with");
         Check.That(plain.ChangesFrames > 0 && informed.ChangesFrames > 0,
             $"{plain.ChangesFrames} changes-only frames without metadata changes, and {informed.ChangesFrames} with");
+        // With the back-off, full frames after the first, or the run never reached it. This seed's plan has steps that
+        // change more than half of the result at once; another seed's may have none, so change this with the seed.
+        Check.That(!BacksOff || (plain.FullFrames > 1 && informed.FullFrames > 1),
+            $"The run never backed off: {plain.FullFrames} full frames without metadata changes, and {informed.FullFrames} with");
         TestRunner.Write($"CHANGES_FRAMES changes-mixed-writes={plain.ChangesFrames + informed.ChangesFrames} full={plain.FullFrames + informed.FullFrames} not-raised={plain.NotRaisedFrames}");
     }
 
@@ -1264,8 +1330,9 @@ internal sealed partial class MetadataTests
         }
     }
 
-    // The binding first, then Peerless with the pass's frames and the caller's state, back to back on one query.
-    private static SnapshotPair Compare(Query target, bool include, QueryFrameState state)
+    // The binding first, then Peerless with the pass's frames and the caller's state (none over full frames, which
+    // refuse one), back to back on one query.
+    private static SnapshotPair Compare(Query target, bool include, QueryFrameState? state)
     {
         var pair = new SnapshotPair(View.Ordered, TestRunner.Write);
         try

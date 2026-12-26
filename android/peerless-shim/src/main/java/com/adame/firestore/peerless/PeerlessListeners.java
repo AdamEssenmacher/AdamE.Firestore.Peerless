@@ -58,9 +58,9 @@ public final class PeerlessListeners {
      *
      * <p>After a snapshot whose change list was large (for documents changed in place: more than half of the result
      * changed; see {@code Encoder.large}), the next few that could have been changes-only frames are sent in full
-     * without asking Firestore what changed: one at first, then twice as many each time it happens again, up to 16.
-     * Those are sent in full whatever they hold, a change of one document too. The first snapshot it does ask about
-     * whose list isn't large ends that.
+     * without asking Firestore what changed: one at first, then two, then four each time it happens again. Those are
+     * sent in full whatever they hold, a change of one document too. The first snapshot it does ask about whose list
+     * isn't large ends that.
      */
     public static final int FRAMES_CHANGES = 1;
 
@@ -186,15 +186,18 @@ public final class PeerlessListeners {
     // Package-private for its unit tests.
     static class Encoder {
         // Buffers above this size are shrunk once frames have been much smaller for a while, so one huge snapshot
-        // doesn't pin its memory (the writer's array plus the direct buffer) for the rest of the listener's life.
+        // doesn't pin its memory (the writer's array plus the direct buffer) for the rest of the listener's life. In a
+        // changes mode it takes a small full frame to start with, because only that says the result has become small:
+        // see deliver.
         static final int SHRINK_ABOVE = 1024 * 1024;
         static final int SHRINK_AFTER_FRAMES = 8;
-        // The most snapshots in a row sent in full without asking the SDK what changed.
-        static final int MAX_BACKOFF = 16;
-        // The most changes a frame may list for a snapshot the app isn't shown. Such a frame is work the app never
-        // sees the result of, so it is worth sending only while it is small (a single write's acknowledgement). For
-        // a longer list nothing is sent, and the next snapshot the app is shown is sent in full.
-        static final int MAX_NOT_RAISED_CHANGES = 32;
+        // The most snapshots in a row sent in full without asking the SDK what changed. While a result keeps changing
+        // wholesale a larger maximum saves a little; once that stops, each snapshot still to be sent in full is a
+        // whole result for what may be one document. By the measured price of each kind of frame, this maximum costs
+        // the least over runs of 1 to 60 wholesale changes followed by 24 single-document ones.
+        static final int MAX_BACKOFF = 4;
+        // The longest change list that notRaisedCap allows whatever the size of the result.
+        static final int MIN_NOT_RAISED_CAP = 32;
         // A back-off earned over a result of at most this many documents is forgotten when the result more than
         // doubles. Over so few, nearly every change is a large one, and each full frame costs next to nothing; it
         // must not make a result that has since grown pay for full frames.
@@ -227,6 +230,10 @@ public final class PeerlessListeners {
         private boolean seenFirst;
         private boolean prevPending;
         private boolean prevFromCache;
+        // How many changes the list built for that snapshot had, if the snapshot had pending writes: the list with
+        // metadata changes when that was built, else the one without when that was, else 0. 0 too when it had none.
+        // It says about how long the list of the next snapshot is if that is the acknowledgement: see encodeQuery.
+        private int prevPendingChanges;
         // FRAMES_CHANGES only. The SDK's change list costs about as much per change as encoding and decoding the
         // document, so when most of a result keeps changing, asking for it is the cost to avoid, and that has to be
         // decided before its size is known. quiet is how many snapshots that could have been changes-only frames are
@@ -346,9 +353,11 @@ public final class PeerlessListeners {
             boolean first = !seenFirst;
             boolean wasPending = prevPending;
             boolean wasFromCache = prevFromCache;
+            int written = prevPendingChanges;
             seenFirst = true;
             prevPending = pending;
             prevFromCache = fromCache;
+            prevPendingChanges = 0;
             encodedQuiet = quiet;
             encodedBackoff = backoff;
 
@@ -366,8 +375,27 @@ public final class PeerlessListeners {
                 encodedBackoff = 0;
             }
             boolean backingOff = possible && quiet > 0;
+            boolean asking = possible && !backingOff;
+
+            // The acknowledgement of a large batch changes as many documents as the batch did, in their pending state
+            // alone. When that is more than is sent for a snapshot the app isn't shown, the list a frame would be
+            // made from would be built only to be thrown away. So after such a write the SDK is asked first for the
+            // list without metadata changes, which for an acknowledgement is empty and costs next to nothing.
+            // (written is above zero only after a snapshot with pending writes, and shown is false after one only for
+            // an app that didn't ask for metadata changes.)
+            if (asking && !shown && written > notRaisedCap(size)) {
+                int told = countWithoutMetadata(snapshot);
+                if (pending)
+                    prevPendingChanges = Math.max(told, 0);
+                // Not shown: nothing is sent and the base is given up, as it would be with the other list in hand.
+                // This isn't the back-off's doing, so the back-off and what it lost are left as they were.
+                if (told == 0)
+                    return false;
+                shown = true;
+            }
+
             List<DocumentChange> changes = null;
-            if (possible && !backingOff) {
+            if (asking) {
                 try {
                     changes = changesWithMetadata(snapshot);
                 } catch (RuntimeException | AssertionError | OutOfMemoryError ignored) {
@@ -381,18 +409,28 @@ public final class PeerlessListeners {
                 // there is one, holds the documents of the snapshot before, so a result of another size has gained
                 // or lost a document, which is always shown; that spares the list of a result that was sent in full
                 // precisely because it changed so much. Otherwise the SDK is asked for the list it would have given
-                // the app's own listener, which costs nothing for the changes that list leaves out.
-                if (!shown && !(usable && size != baseCount) && !changedWithoutMetadata(snapshot)) {
-                    // With nothing pending on either side no document was replaced: only isFromCache changed, which
-                    // the next frame's metadata brings, and the base is as good as it was. Otherwise documents were
-                    // replaced that .NET has now not been given, so the next snapshot the app is shown goes in full.
-                    // When that is the back-off's doing (asked for, the list would have been sent, or have shown
-                    // that there was nothing to send), that full frame is to count as a quiet one.
-                    if (settled)
-                        baseValid = usable;
-                    else if (backingOff)
-                        baseLostToBackOff = true;
-                    return false;
+                // the app's own listener. That costs next to nothing for the changes the list leaves out, and for the
+                // ones it has as much as any list, though all that is wanted of it is whether it is empty. So an app
+                // without metadata changes that keeps writing more than notRaisedCap allows of one result pays, for
+                // each write, for this list and then for a full frame, because the acknowledgement before it gave the
+                // base up: more than a listener that sends full frames throughout. The SDK has no cheaper answer.
+                if (!shown && !(usable && size != baseCount)) {
+                    int told = countWithoutMetadata(snapshot);
+                    if (pending)
+                        prevPendingChanges = Math.max(told, 0);
+                    if (told == 0) {
+                        // With nothing pending on either side no document was replaced: only isFromCache changed,
+                        // which the next frame's metadata brings, and the base is as good as it was. Otherwise
+                        // documents were replaced that .NET has now not been given, so the next snapshot the app is
+                        // shown goes in full. When that is the back-off's doing (the list wasn't asked for, which
+                        // could have been sent or have shown that there was nothing to send), that full frame is to
+                        // count as a quiet one.
+                        if (settled)
+                            baseValid = usable;
+                        else if (backingOff)
+                            baseLostToBackOff = true;
+                        return false;
+                    }
                 }
                 // Sent in full without the list having been looked at, which is the point of backing off: see quiet.
                 // (baseLostToBackOff is only ever set with quiet above zero, and nothing changes quiet before the
@@ -412,6 +450,8 @@ public final class PeerlessListeners {
             // lists removals, then additions, then modifications, with indexes into the list as it stands), but an
             // app may run another version.
             int count = changes.size();
+            if (pending)
+                prevPendingChanges = count;
             int capacity = Math.max(baseCount, size);
             int length = baseCount;
             int removed = 0;
@@ -468,8 +508,8 @@ public final class PeerlessListeners {
                 // A list that contradicts its snapshot is believed in none of that. The question is settled as it is
                 // without a list: by the sizes, and then by the SDK's own answer.
                 boolean raised = consistent
-                        ? structural > 0 || (count > 0 && (settled || changedWithoutMetadata(snapshot)))
-                        : size != baseCount || changedWithoutMetadata(snapshot);
+                        ? structural > 0 || (count > 0 && (settled || countWithoutMetadata(snapshot) != 0))
+                        : size != baseCount || countWithoutMetadata(snapshot) != 0;
                 if (!raised) {
                     if (count == 0) {
                         // No document was replaced: only isFromCache changed. See the same case above. (An empty
@@ -477,7 +517,9 @@ public final class PeerlessListeners {
                         baseValid = usable;
                         return false;
                     }
-                    if (count > MAX_NOT_RAISED_CHANGES || !consistent)
+                    // Too long to be worth sending (which is only found out here when the snapshot before gave no
+                    // warning of it), or not to be trusted: nothing is sent and the base is given up.
+                    if (count > notRaisedCap(size) || !consistent)
                         return false;
                     // The documents replaced, for .NET to put in the result it keeps without telling the app.
                     writer.writeQueryChanges(snapshot, changes, carried, sent, baseCount, true);
@@ -513,22 +555,33 @@ public final class PeerlessListeners {
         }
 
         // The list a listener registered without metadata changes gets. The SDK passes over a change of pending
-        // state alone before doing any work for it, so asking is nearly free when the list comes out empty.
+        // state alone before doing any work for it, so asking is nearly free when the list comes out empty. When it
+        // doesn't, it costs as much per change as the other list.
         List<DocumentChange> changesWithoutMetadata(QuerySnapshot snapshot) {
             return snapshot.getDocumentChanges(MetadataChanges.EXCLUDE);
         }
 
-        // Whether the SDK would raise this snapshot to a listener registered without metadata changes, once that
-        // listener has had its first: whether the change list such a listener gets has anything in it. If the SDK
-        // can't say (it asserts its own invariants while building this list too, and may run out of memory for
-        // it), the app is shown the snapshot: its content is right either way, and a snapshot too many is better
-        // than a change the app never hears of.
-        private boolean changedWithoutMetadata(QuerySnapshot snapshot) {
+        // How many changes a listener registered without metadata changes would be given with this snapshot. The SDK
+        // raises the snapshot to such a listener, once it has had its first, unless that is 0. If the SDK can't say
+        // (it asserts its own invariants while building this list too, and may run out of memory for it) the answer
+        // is -1, and the app is shown the snapshot: its content is right either way, and a snapshot too many is
+        // better than a change the app never hears of.
+        private int countWithoutMetadata(QuerySnapshot snapshot) {
             try {
-                return !changesWithoutMetadata(snapshot).isEmpty();
+                return changesWithoutMetadata(snapshot).size();
             } catch (RuntimeException | AssertionError | OutOfMemoryError ignored) {
-                return true;
+                return -1;
             }
+        }
+
+        // The most changes a frame may list for a snapshot the app isn't shown, over a result of this many documents.
+        // The app never sees such a frame; what it buys is a base for the next snapshot. With it, a batch written here
+        // and its acknowledgement cost three change lists (two for the write, one for the acknowledgement) and two
+        // frames that carry the batch. Without it they cost one list and a full frame. A list costs about as much per
+        // change as encoding and decoding the document, so past a quarter of the result giving the base up is the
+        // cheaper of the two. Plain int, so tests can call it.
+        static int notRaisedCap(int size) {
+            return Math.max(MIN_NOT_RAISED_CAP, size / 4);
         }
 
         // Whether the sizes of the base and of the new result alone say the snapshot is sent in full, before the
@@ -559,7 +612,7 @@ public final class PeerlessListeners {
                     || (structural > FrameWriter.MAX_STRUCTURAL_CHANGES && 4L * structural > size);
         }
 
-        // How many snapshots to send in full without asking after one more large list: 1, 2, 4, 8, 16, 16, ...
+        // How many snapshots to send in full without asking after one more large list: 1, 2, 4, 4, ...
         static int nextBackoff(int backoff) {
             return backoff == 0 ? 1 : Math.min(2 * backoff, MAX_BACKOFF);
         }
@@ -576,10 +629,6 @@ public final class PeerlessListeners {
             long encodeCpuNanos = timed ? Debug.threadCpuTimeNanos() - cpuAtStart : 0;
             int length = writer.length();
             // Read before the frame is sent: a callback .NET runs for it may bring the next snapshot through here.
-            // A changes-only frame is usually far smaller than its result's full frame, so its size says nothing
-            // about whether the buffers a full frame needs have gone idle; it neither counts toward shrinking them
-            // nor restarts the count. The rare one that carries most of a result is as big as the full frame, and is
-            // left out of the count like the rest.
             boolean changes = encodedChanges;
             if (delivery == DELIVERY_BYTE_ARRAY) {
                 byte[] copy;
@@ -590,8 +639,7 @@ public final class PeerlessListeners {
                     return;
                 }
                 send(copy, length, start, cpuAtStart, encodeNanos, encodeCpuNanos);
-                if (!changes)
-                    shrinkIfIdle(length);
+                countTowardShrinking(changes, length);
                 return;
             }
 
@@ -609,7 +657,17 @@ public final class PeerlessListeners {
             buffer.clear();
             buffer.put(writer.buffer(), 0, length);
             send(null, length, start, cpuAtStart, encodeNanos, encodeCpuNanos);
-            if (!changes)
+            countTowardShrinking(changes, length);
+        }
+
+        // A changes-only frame is usually far smaller than its result's full frame, so its size alone doesn't say that
+        // the buffers a full frame needs have gone idle: it starts no run of small frames. A small full frame does say
+        // so, because it is the whole result, and the changes-only frames after it carry the run on (as many small ones
+        // as it takes, or one that needs the buffers and ends it). So a result that has become small gives its buffers
+        // up once one full frame has shown it to be. One that shrinks by changes-only frames alone keeps them until a
+        // full frame is sent.
+        private void countTowardShrinking(boolean changes, int length) {
+            if (!changes || smallFrames > 0)
                 shrinkIfIdle(length);
         }
 

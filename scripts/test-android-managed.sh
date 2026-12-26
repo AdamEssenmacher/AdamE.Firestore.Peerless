@@ -15,7 +15,8 @@
 #   default         nothing is set, so query listeners are what an app gets: changes-only frames. The
 #                   cases only those need run too.
 #   full            the app sets the AdamE.Firestore.Peerless.FullQueryFrames switch, as an app would
-#                   to have full frames only, and no changes-only frame may be decoded.
+#                   to have full frames only, and no changes-only frame may be decoded. The seeded run of
+#                   mixed writes (changes-mixed-writes) runs too.
 #   changes-always  the app sets the tests' override: a changes-only frame wherever the shim would
 #                   consider one, with no back-off.
 # The receiver tests run once, with nothing set, and ask for each kind of frames themselves.
@@ -47,8 +48,9 @@ fi
 fixture=unused
 frames=default
 if [[ "$compat" == true ]]; then
-  # Five cases allow 290 seconds, plus the two checks of the pass itself, startup and logging.
-  timeout_seconds=330
+  # Five cases allow 290 seconds and the seeded run of mixed writes 180, plus the two checks of the pass itself,
+  # startup and logging.
+  timeout_seconds=510
   fixture="${PEERLESS_COMPAT_FIXTURE:-}"
   if [[ ! "$fixture" =~ ^[0-9a-f]{32}$ ]]; then
     echo "Use scripts/test-compatibility.py to provision the emulator and its isolated access rules." >&2
@@ -59,9 +61,9 @@ if [[ "$compat" == true ]]; then
     echo "PEERLESS_COMPAT_FRAMES must be default, full or changes-always." >&2
     exit 2
   fi
-  # Over changes-only frames the launch also runs the cases only those need: fifteen that allow 90 seconds each and
-  # one that allows 180, with two more count checks. A green launch takes a fraction of that.
-  if [[ "$frames" != full ]]; then timeout_seconds=1900; fi
+  # Over changes-only frames the launch also runs the cases only those need: sixteen that allow 90 seconds each, with
+  # two more count checks. A green launch takes a fraction of that.
+  if [[ "$frames" != full ]]; then timeout_seconds=1990; fi
 fi
 
 if [[ $# -ge 1 ]]; then
@@ -161,12 +163,13 @@ if [[ "$compat" == true ]]; then
   if [[ "$frames" == full ]]; then
     # Without full-frames-only the switch could be ignored and the pass still be green.
     required+=(full-frames-only)
+    if [[ "$restart" != true ]]; then required+=(changes-mixed-writes); fi
   else
     # Without changes-frames-used the pass could be green without one changes-only frame decoded.
     required+=(changes-frames-used)
     if [[ "$restart" != true ]]; then
       required+=(changes-exclude-retention changes-ordered-limit changes-ordered-limit-metadata changes-write-then-outside
-        changes-local-write changes-local-write-metadata changes-equal-data-write
+        changes-local-write changes-local-write-metadata changes-equal-data-write changes-equal-data-write-metadata
         changes-server-timestamp changes-server-timestamp-metadata changes-batch-write changes-batch-write-metadata
         changes-offline-pending changes-offline-pending-metadata changes-limit-deletes changes-limit-deletes-metadata
         changes-mixed-writes not-raised-frames-used)

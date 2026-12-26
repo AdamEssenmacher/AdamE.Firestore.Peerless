@@ -37,9 +37,9 @@ internal enum QueryFrames
     /// which snapshots the app is shown: for one it isn't, the shim sends nothing, or a frame marked "not raised"
     /// that .NET applies without calling the app. After a snapshot whose change list was large (for documents changed
     /// in place: more than half of the result changed), the shim sends the next few that could have been
-    /// changes-only frames in full without asking Firestore what changed: one at first, then twice as many each time
-    /// it happens again, up to 16. Those are sent in full whatever they hold, a change of one document too. The first
-    /// snapshot it does ask about whose list isn't large ends that.
+    /// changes-only frames in full without asking Firestore what changed: one at first, then two, then four each time
+    /// it happens again. Those are sent in full whatever they hold, a change of one document too. The first snapshot
+    /// it does ask about whose list isn't large ends that.
     /// </summary>
     Changes = PeerlessListeners.FramesChanges,
 
@@ -68,13 +68,18 @@ internal enum QueryFrames
 /// <see cref="FirestoreDocument"/> object as in the previous snapshot. Don't take a different object as proof of a
 /// change, though: when the snapshot's <c>IsFromCache</c> changes every document is a new object, and the shim
 /// sends a snapshot in full, as new objects, when that is cheaper or safer (after most of the result changed, for
-/// example).
+/// example). Until it is disposed or fails, such a listener keeps the documents of its last result alive, whether or
+/// not the app still holds that snapshot.
 /// </para>
 /// <para>
 /// To be handed every document Firestore replaces, such a listener is registered with Firestore with metadata
 /// changes whatever <c>includeMetadataChanges</c> says. <c>onSnapshot</c> is still called for exactly the snapshots
 /// Firestore raises to a listener registered the way the app asked. One effect shows outside Peerless: Firestore's
-/// snapshots-in-sync event also fires for metadata-only updates of a query that has a Peerless listener.
+/// snapshots-in-sync event also fires for metadata-only updates of a query that has a Peerless listener. Each
+/// metadata-only update of the query (a write's acknowledgement, a change of <c>IsFromCache</c>) also costs one
+/// native callback on the main thread, even when <c>onSnapshot</c> is not called for it; when few enough documents
+/// were replaced (up to 32, or a quarter of the result if that is more), .NET usually decodes a frame that carries
+/// them as well.
 /// </para>
 /// <para>
 /// If .NET can't apply a changes-only frame to the previous snapshot, the listener stops and <c>onError</c> receives
@@ -87,6 +92,11 @@ internal enum QueryFrames
 /// app asked for, as before changes-only frames existed. The switch is read each time a query listener is
 /// registered, so listeners that already exist keep what they have. Document listeners always encode and decode the
 /// full document.
+/// </para>
+/// <para>
+/// Repeated batch writes that each change a large part of a big result (more than a quarter of it) cost more with
+/// changes-only frames than with full frames when the listener does not include metadata changes, and this switch is
+/// the remedy.
 /// </para>
 /// <para>
 /// <b>Stopping.</b> Dispose the returned object to stop listening. It is safe from any thread. Once

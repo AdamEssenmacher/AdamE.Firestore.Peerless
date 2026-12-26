@@ -284,7 +284,6 @@ class EncoderTest {
     @Test
     fun aSnapshotDeliveredFromInsideTheSinkBuildsOnTheFrameBeingDelivered() {
         sendFull(3_000_000)
-        repeat(7) { sendFull(500) }
         val large = changes.sink.buffers.last()
         var usableInside: Boolean? = null
         var sentInside = -1
@@ -298,7 +297,6 @@ class EncoderTest {
             changes.noteEncoded(6, true)
             changes.deliver(0, 0)
         }
-        // The eighth small full frame in a row, so it is the one that shrinks the buffers.
         changes.writer.reset()
         changes.writer.writeString("o".repeat(500))
         val outer = changes.writer.toByteArray()
@@ -306,41 +304,56 @@ class EncoderTest {
         changes.deliver(0, 0)
 
         assertEquals("the frame being delivered is a base", true, usableInside)
-        assertEquals("its sequence is taken", 9, sentInside)
+        assertEquals("its sequence is taken", 2, sentInside)
         assertEquals(5, baseInside)
-        assertEquals(10, changes.sent)
+        assertEquals(3, changes.sent)
         assertEquals("the base is the frame sent last", 6, changes.baseCount)
         assertTrue(changes.takeBase())
-        assertEquals(10, changes.sink.frames.size)
-        assertArrayEquals(outer, changes.sink.frames[8])
-        assertEquals(302, changes.sink.frames[9].size)
-        // The outer frame was full and small, whatever the frame inside it was.
+        assertEquals(3, changes.sink.frames.size)
+        assertArrayEquals(outer, changes.sink.frames[1])
+        assertEquals(302, changes.sink.frames[2].size)
+        // The outer frame was full and small, whatever the frame inside it was, so it started a run of small frames,
+        // which seven changes frames finish. The one inside it was counted before there was a run, so not at all.
+        repeat(6) { sendChanges(500) }
+        assertSame(large, changes.sink.buffers.last())
+        sendChanges(500)
         assertNotSame(large, changes.sink.buffers.last())
         assertEquals(64 * 1024, changes.sink.buffers.last().capacity())
         assertEquals(64 * 1024, changes.writer.capacity())
     }
 
-    // The other way round: a changes frame doesn't start counting toward the shrink because a full frame went
-    // through while it was being delivered.
+    // The other way round: each of the two is counted once, the changes frame because a run is going on by the time it
+    // is counted.
     @Test
     fun aFullFrameDeliveredFromInsideAChangesFramesSinkIsCountedOnce() {
         sendFull(3_000_000)
-        repeat(6) { sendFull(500) }
+        repeat(5) { sendFull(500) }
         changes.sink.duringNextFrame = {
             assertTrue(changes.takeBase())
             changes.writer.reset()
             changes.writer.writeString("n".repeat(500))
             changes.noteEncoded(3, false)
-            changes.deliver(0, 0) // the seventh small full frame
+            changes.deliver(0, 0) // the sixth small frame
         }
         changes.writer.reset()
         changes.writer.writeString("o".repeat(300))
         changes.noteEncoded(3, true)
-        changes.deliver(0, 0)
-        assertEquals(9, changes.sent)
-        assertEquals("seven small full frames don't shrink the buffers", 1, changes.sink.buffers.size)
+        changes.deliver(0, 0) // the seventh
+        assertEquals(8, changes.sent)
+        assertEquals("seven small frames don't shrink the buffers", 1, changes.sink.buffers.size)
         sendFull(500)
         assertEquals("the eighth does", 2, changes.sink.buffers.size)
+
+        // Nor does a small changes frame start a run because a full frame, here a large one, went through inside it.
+        sendFull(3_000_000)
+        val large = changes.sink.buffers.last()
+        changes.sink.duringNextFrame = { sendFull(3_000_000) }
+        changes.writer.reset()
+        changes.writer.writeString("o".repeat(300))
+        changes.noteEncoded(3, true)
+        changes.deliver(0, 0)
+        repeat(20) { sendChanges(300) }
+        assertSame(large, changes.sink.buffers.last())
     }
 
     // A change list was costly enough to stop asking for a while when its entries and the documents it carries
@@ -488,22 +501,34 @@ class EncoderTest {
         }
     }
 
-    // After one more large list: 1, 2, 4, 8, 16, and 16 from then on.
+    // The longest list sent for a snapshot the app isn't shown: a quarter of the result, and never fewer than 32.
     @Test
-    fun theBackOffDoublesFromOneAndStopsAtSixteen() {
-        assertEquals(16, PeerlessListeners.Encoder.MAX_BACKOFF)
+    fun theLimitOnAnUnseenListIsAQuarterOfTheResultOrThirtyTwo() {
+        assertEquals(32, PeerlessListeners.Encoder.MIN_NOT_RAISED_CAP)
+        val rows = listOf(
+            0 to 32, 1 to 32, 32 to 32, 128 to 32, 131 to 32, 132 to 33, 135 to 33, 136 to 34, 999 to 249, 1000 to 250,
+            1003 to 250, 1004 to 251, 10_000 to 2_500, Int.MAX_VALUE to Int.MAX_VALUE / 4,
+        )
+        for ((size, cap) in rows)
+            assertEquals("a result of $size", cap, PeerlessListeners.Encoder.notRaisedCap(size))
+    }
+
+    // After one more large list: 1, 2, 4, and 4 from then on.
+    @Test
+    fun theBackOffDoublesFromOneAndStopsAtFour() {
+        assertEquals(4, PeerlessListeners.Encoder.MAX_BACKOFF)
         var backoff = 0
         val steps = List(8) { PeerlessListeners.Encoder.nextBackoff(backoff).also { backoff = it } }
-        assertEquals(listOf(1, 2, 4, 8, 16, 16, 16, 16), steps)
+        assertEquals(listOf(1, 2, 4, 4, 4, 4, 4, 4), steps)
         // Whatever it is given, it never answers more than the cap, and never less than one.
         for (given in 0..2 * PeerlessListeners.Encoder.MAX_BACKOFF) {
             val next = PeerlessListeners.Encoder.nextBackoff(given)
             assertTrue("after $given: $next", next in 1..PeerlessListeners.Encoder.MAX_BACKOFF)
         }
-        assertEquals(16, PeerlessListeners.Encoder.nextBackoff(9))
+        assertEquals(4, PeerlessListeners.Encoder.nextBackoff(3))
     }
 
-    // A changes frame is usually much smaller than its result's full frame, so a run of small ones doesn't show that
+    // A changes frame is usually much smaller than its result's full frame, so small ones on their own don't show that
     // full frames have become small: the buffers stay sized for the full frame the listener may next need.
     @Test
     fun smallChangesFramesDoNotShrinkTheBuffers() {
@@ -533,23 +558,54 @@ class EncoderTest {
         assertEquals(2, changes.sink.buffers.size)
     }
 
-    // Changes frames are left out of the count altogether: they neither add to a run of small full frames nor end it.
+    // A small full frame shows that the whole result has become small, and the changes frames after it are counted on
+    // from there, on their own or among more full frames. Those before it show nothing and aren't counted.
     @Test
-    fun changesFramesBetweenSmallFullFramesNeitherCountNorRestartTheCount() {
+    fun changesFramesCarryOnARunThatASmallFullFrameStarted() {
         sendFull(3_000_000)
-        repeat(4) { sendFull(500) }
         repeat(20) { sendChanges(500) }
+        sendFull(200_000)
+        repeat(6) { sendChanges(500) }
+        assertEquals("seven small frames don't shrink the buffers", 1, changes.sink.buffers.size)
+        sendChanges(500)
+        assertEquals("the eighth does", 2, changes.sink.buffers.size)
+        // To fit the largest of the eight, which was the full one.
+        assertEquals(256 * 1024, changes.sink.buffers.last().capacity())
+        assertEquals(256 * 1024, changes.writer.capacity())
+        sendChanges(500) // from the replacement
+
+        sendFull(3_000_000)
+        val large = changes.sink.buffers.last()
         repeat(3) { sendFull(500) }
+        repeat(2) { sendChanges(500) }
+        repeat(2) { sendFull(500) }
+        assertSame(large, changes.sink.buffers.last())
+        sendChanges(500)
+        assertNotSame(large, changes.sink.buffers.last())
+        assertEquals(64 * 1024, changes.writer.capacity())
+    }
+
+    // A changes frame that needs a quarter of the buffer or more is no small frame. It ends the run, and only another
+    // small full frame starts one.
+    @Test
+    fun aChangesFrameThatNeedsTheBuffersEndsTheRun() {
+        sendFull(3_000_000)
+        val capacity = changes.writer.capacity()
+        repeat(7) { sendFull(500) }
+        sendChanges(capacity / 4)
+        repeat(20) { sendChanges(500) }
+        assertEquals(1, changes.sink.buffers.size)
+        assertEquals(capacity, changes.writer.capacity())
+        sendFull(500)
+        repeat(6) { sendChanges(500) }
         assertEquals(1, changes.sink.buffers.size)
         sendChanges(500)
-        assertEquals(1, changes.sink.buffers.size)
-        sendFull(500) // the eighth small full frame
         assertEquals(2, changes.sink.buffers.size)
         assertEquals(64 * 1024, changes.writer.capacity())
     }
 
     @Test
-    fun byteArrayDeliverySkipsTheShrinkForChangesFramesToo() {
+    fun byteArrayDeliveryCountsChangesFramesTheSameWay() {
         val arrays = ArraySink()
         val encoder = PeerlessListeners.Encoder(
             arrays, PeerlessListeners.DELIVERY_BYTE_ARRAY, false, PeerlessListeners.FRAMES_CHANGES, false,
@@ -566,9 +622,16 @@ class EncoderTest {
         val capacity = encoder.writer.capacity()
         repeat(2 * PeerlessListeners.Encoder.SHRINK_AFTER_FRAMES) { deliver(500, true) }
         assertEquals(capacity, encoder.writer.capacity())
-        repeat(PeerlessListeners.Encoder.SHRINK_AFTER_FRAMES) { deliver(500, false) }
+        deliver(500, false)
+        repeat(PeerlessListeners.Encoder.SHRINK_AFTER_FRAMES - 2) { deliver(500, true) }
+        assertEquals(capacity, encoder.writer.capacity())
+        deliver(500, true)
         assertEquals(64 * 1024, encoder.writer.capacity())
         assertEquals(1 + 3 * PeerlessListeners.Encoder.SHRINK_AFTER_FRAMES, encoder.sent)
+        // And full frames on their own.
+        deliver(3_000_000, false)
+        repeat(PeerlessListeners.Encoder.SHRINK_AFTER_FRAMES) { deliver(500, false) }
+        assertEquals(64 * 1024, encoder.writer.capacity())
     }
 
     @Test
@@ -585,16 +648,17 @@ class EncoderTest {
         }
         deliver(3_000_000, false)
         val capacity = encoder.writer.capacity()
-        repeat(PeerlessListeners.Encoder.SHRINK_AFTER_FRAMES - 1) { deliver(500, false) }
-        assertEquals(capacity, encoder.writer.capacity())
-        // The eighth small full frame, with a changes frame going through while .NET handles it.
+        // A small full frame, with a changes frame going through while .NET handles it: the full one starts a run.
         arrays.duringNextFrame = {
             assertTrue(encoder.takeBase())
             deliver(300, true)
         }
         deliver(500, false)
-        assertEquals(10, arrays.frames.size)
-        assertEquals(10, encoder.sent)
+        assertEquals(3, arrays.frames.size)
+        assertEquals(3, encoder.sent)
+        repeat(PeerlessListeners.Encoder.SHRINK_AFTER_FRAMES - 2) { deliver(500, true) }
+        assertEquals(capacity, encoder.writer.capacity())
+        deliver(500, true)
         assertEquals(64 * 1024, encoder.writer.capacity())
     }
 
