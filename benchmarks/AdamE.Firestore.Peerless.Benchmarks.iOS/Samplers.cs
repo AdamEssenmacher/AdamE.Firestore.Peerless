@@ -134,6 +134,9 @@ internal sealed class PeeredSampler
     /// <summary>For the check only: after measuring, compares <see cref="Changes"/> with a full conversion.</summary>
     public bool CompareInFull { get; init; }
 
+    /// <summary>Set to have what a callback does after its last probe counted as the harness's work.</summary>
+    public HarnessWork? Harness { get; init; }
+
     // How many changes Changes had applied by the end of the previous callback.
     private int appliedBefore;
 
@@ -217,6 +220,7 @@ internal sealed class PeeredSampler
             after,
             peak,
             failure) with { Converted = documents, ChangesApplied = applied });
+        Harness?.Add(after.ThreadCpuNanos, Probes.ThreadCpuNanos());
     }
 }
 
@@ -245,6 +249,9 @@ internal sealed class PeerlessSampler : IFrameObserver
     /// sampler only reads its counters, after the callback's last probe.
     /// </summary>
     public QueryFrameState? Frames { get; init; }
+
+    /// <summary>Set to have what a callback does after its last probe counted as the harness's work.</summary>
+    public HarnessWork? Harness { get; init; }
 
     /// <summary>Frames that reached .NET, shown to the app or not. Written on the callback thread only.</summary>
     public long FramesArrived { get; private set; }
@@ -290,6 +297,7 @@ internal sealed class PeerlessSampler : IFrameObserver
         SkippedCallbacks++;
         if (WorkloadSink is null)
             Publish(Measured(after, done, doneCpu, snapshot: null, notRaised: true));
+        Harness?.Add(doneCpu, Probes.ThreadCpuNanos());
     }
 
     public void Completed()
@@ -302,6 +310,7 @@ internal sealed class PeerlessSampler : IFrameObserver
         FirestoreSnapshot? snapshot = pending;
         Latest = snapshot ?? Latest;
         Publish(Measured(after, done, doneCpu, snapshot, notRaised: false));
+        Harness?.Add(doneCpu, Probes.ThreadCpuNanos());
     }
 
     private Sample Measured(ProbeReading after, long done, long doneCpu, FirestoreSnapshot? snapshot, bool notRaised)
@@ -363,9 +372,10 @@ internal sealed class PeerlessSampler : IFrameObserver
 /// <summary>
 /// The pattern phases' second listener (<see cref="IPatternPlatform{TSample}.ListenToPatternAsync"/>): registered
 /// with metadata changes through the ordinary binding, it hears every snapshot of the query's view and reads only
-/// its size and metadata. Both peers are released before it returns, so it leaves none behind.
+/// its size and metadata. Both peers are released before it returns, so it leaves none behind. What it does is the
+/// harness's work.
 /// </summary>
-internal sealed class ViewWatcher
+internal sealed class ViewWatcher(HarnessWork harness)
 {
     private readonly Channel<ViewEvent> events = Channel.CreateUnbounded<ViewEvent>();
 
@@ -373,6 +383,7 @@ internal sealed class ViewWatcher
 
     public void OnQuery(QuerySnapshot? snapshot, NSError? error)
     {
+        long entered = Probes.ThreadCpuNanos();
         try
         {
             if (snapshot is null)
@@ -389,6 +400,10 @@ internal sealed class ViewWatcher
         catch (Exception exception)
         {
             _ = events.Writer.TryWrite(new ViewEvent(0, false, false, exception.ToString()));
+        }
+        finally
+        {
+            harness.Add(entered, Probes.ThreadCpuNanos());
         }
     }
 }

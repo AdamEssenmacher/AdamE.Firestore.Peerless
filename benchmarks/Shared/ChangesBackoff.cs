@@ -45,18 +45,18 @@ internal enum FrameDue
 /// <param name="Removed">How many of them are removals.</param>
 /// <param name="Structural">How many of them are removals, additions or moves: everything not replaced where it is.</param>
 /// <param name="ChangedWithoutMetadata">
-/// Whether the change list without metadata changes has an entry: whether the SDK would raise the snapshot to a
+/// The entries of the change list without metadata changes. When it has one, the SDK would raise the snapshot to a
 /// listener registered without metadata changes that has had its first.
 /// </param>
 internal readonly record struct ViewSnapshot(
-    int Size, bool Pending, bool FromCache, int Changes, int Removed, int Structural, bool ChangedWithoutMetadata)
+    int Size, bool Pending, bool FromCache, int Changes, int Removed, int Structural, int ChangedWithoutMetadata)
 {
     /// <summary>A listener's first snapshot: every document is new to it.</summary>
     public static ViewSnapshot First(int size, bool fromCache = false) =>
-        new(size, Pending: false, fromCache, Changes: size, Removed: 0, Structural: size, ChangedWithoutMetadata: size > 0);
+        new(size, Pending: false, fromCache, Changes: size, Removed: 0, Structural: size, ChangedWithoutMetadata: size);
 
     /// <summary>Whether the SDK raises it to a listener registered the way the app asked.</summary>
-    public bool Raised(bool appMetadata, bool first) => appMetadata || first || ChangedWithoutMetadata;
+    public bool Raised(bool appMetadata, bool first) => appMetadata || first || ChangedWithoutMetadata > 0;
 }
 
 /// <summary>
@@ -91,11 +91,22 @@ internal readonly record struct ViewSnapshot(
 /// <para>
 /// Snapshots the app is not shown. With nothing pending before or after, only isFromCache changed: nothing is sent and
 /// the result .NET keeps is still good. Otherwise documents were replaced. When the list was asked for and has at most
-/// <see cref="MaxNotRaisedChanges"/> entries, they are sent in a frame the app is not shown. When it is longer, or was
-/// not asked for because the shim is backing off, nothing is sent and .NET's result is behind, so the next snapshot
-/// the app is shown goes in full. If that was the back-off's doing, that full frame uses up one of its snapshots, as
-/// if it had been sent while backing off: so a back-off runs out over an app's own writes and their acknowledgements
-/// too. None of these snapshots starts, lengthens or ends a back-off.
+/// <see cref="MaxNotRaisedChanges(int)"/> entries (32, or a quarter of the result when that is more), they are sent in a
+/// frame the app is not shown. When it is longer, or was not asked for because the shim is backing off, nothing is
+/// sent and .NET's result is behind, so the next snapshot the app is shown goes in full. If that was the back-off's
+/// doing, that full frame uses up one of its snapshots, as if it had been sent while backing off: so a back-off runs
+/// out over an app's own writes and their acknowledgements too. None of these snapshots starts, lengthens or ends a
+/// back-off.
+/// </para>
+/// <para>
+/// An acknowledgement whose list is not worth building. The shim remembers how many entries the last list it built for
+/// a snapshot with pending writes had: the list with metadata changes if it asked for that one, else the list without
+/// them if it asked for that, else none. When the snapshot before had pending writes and more entries than a frame the
+/// app is not shown may have for the new result's size, and the app did not ask for metadata changes, the shim asks for
+/// the list without metadata changes before the other. If that is empty the app is not shown the snapshot: nothing is
+/// sent, the result .NET keeps is given up, and the other list is not asked for, so it can't start a back-off either.
+/// If it has an entry the snapshot is shown and everything goes on as it would have. This is no back-off: the mode
+/// that never backs off does it too.
 /// </para>
 /// <para>
 /// This assumes lists that agree with their snapshot, which Firestore's are, and callbacks on the main thread, which
@@ -112,10 +123,12 @@ internal readonly record struct ViewSnapshot(
 internal sealed class ChangesBackoff(bool appMetadata = false, bool always = false, int maxBackoff = ChangesBackoff.MaxBackoff)
 {
     /// <summary>The most snapshots in a row the shims send in full without asking.</summary>
-    public const int MaxBackoff = 16;
+    public const int MaxBackoff = 4;
 
-    /// <summary>The longest list sent in a frame the app is not shown.</summary>
-    public const int MaxNotRaisedChanges = 32;
+    /// <summary>
+    /// The longest list sent in a frame the app is not shown, over a result small enough that a quarter of it is less.
+    /// </summary>
+    public const int MinNotRaisedCap = 32;
 
     /// <summary>The largest result whose more than doubling makes the shim forget its back-off.</summary>
     public const int SmallBase = 32;
@@ -136,6 +149,10 @@ internal sealed class ChangesBackoff(bool appMetadata = false, bool always = fal
     private bool prevPending;
     private bool prevFromCache;
 
+    // How many entries the list built for the last snapshot had, when that snapshot had pending writes. 0 when it had
+    // none, or when no list was built for it.
+    private int pendingListed;
+
     // Set when a snapshot the app was not shown cost the result to build on because of the back-off.
     private bool baseLostToBackOff;
 
@@ -155,7 +172,7 @@ internal sealed class ChangesBackoff(bool appMetadata = false, bool always = fal
     /// </summary>
     public FrameDue Next(int changes, int removed, int size) =>
         Next(new ViewSnapshot(size, Pending: false, prevFromCache, changes, removed, Structural: removed,
-            ChangedWithoutMetadata: changes > 0));
+            ChangedWithoutMetadata: changes));
 
     /// <summary>The listener's next snapshot: says what the shim must do with it.</summary>
     public FrameDue Next(in ViewSnapshot snapshot)
@@ -165,9 +182,11 @@ internal sealed class ChangesBackoff(bool appMetadata = false, bool always = fal
         bool first = !seenFirst;
         bool wasPending = prevPending;
         bool wasFromCache = prevFromCache;
+        int listedBefore = pendingListed;
         seenFirst = true;
         prevPending = snapshot.Pending;
         prevFromCache = snapshot.FromCache;
+        pendingListed = 0;
         int size = snapshot.Size;
         int quietAfter = Quiet;
         int backoffAfter = Backoff;
@@ -184,15 +203,20 @@ internal sealed class ChangesBackoff(bool appMetadata = false, bool always = fal
         bool backingOff = possible && Quiet > 0;
         if (!possible || backingOff)
         {
-            // The list is not asked for. A result of another size than the one built on has gained or lost a
-            // document, which the app is always shown.
-            if (!shown && !(usable && size != baseCount) && !snapshot.ChangedWithoutMetadata)
+            // The list with metadata changes is not asked for. A result of another size than the one built on has
+            // gained or lost a document, which the app is always shown; otherwise the list without them decides.
+            if (!shown && !(usable && size != baseCount))
             {
-                if (settled)
-                    baseValid = usable;
-                else if (backingOff)
-                    baseLostToBackOff = true;
-                return FrameDue.Nothing;
+                if (snapshot.Pending)
+                    pendingListed = snapshot.ChangedWithoutMetadata;
+                if (snapshot.ChangedWithoutMetadata == 0)
+                {
+                    if (settled)
+                        baseValid = usable;
+                    else if (backingOff)
+                        baseLostToBackOff = true;
+                    return FrameDue.Nothing;
+                }
             }
 
             bool quietOne = backingOff || baseLostToBackOff;
@@ -202,10 +226,22 @@ internal sealed class ChangesBackoff(bool appMetadata = false, bool always = fal
             return quietOne ? FrameDue.FullNotAsked : FrameDue.Full;
         }
 
+        if (!appMetadata && wasPending && listedBefore > MaxNotRaisedChanges(size))
+        {
+            // As long a list as the one before would be thrown away if the app is not shown the snapshot, so that is
+            // settled first, by the list without metadata changes.
+            if (snapshot.ChangedWithoutMetadata == 0)
+                return FrameDue.Nothing;
+            shown = true;
+        }
+
         int count = snapshot.Changes;
+        if (snapshot.Pending)
+            pendingListed = count;
         if (!shown)
         {
-            bool raised = snapshot.Structural > 0 || (count > 0 && (settled || snapshot.ChangedWithoutMetadata));
+            bool raised = snapshot.Structural > 0
+                || (count > 0 && (settled || snapshot.ChangedWithoutMetadata > 0));
             if (!raised)
             {
                 if (count == 0)
@@ -214,7 +250,7 @@ internal sealed class ChangesBackoff(bool appMetadata = false, bool always = fal
                     return FrameDue.Nothing;
                 }
 
-                if (count > MaxNotRaisedChanges)
+                if (count > MaxNotRaisedChanges(size))
                     return FrameDue.Nothing;
                 Sent(size, quietAfter, backoffAfter);
                 return FrameDue.NotRaised;
@@ -230,6 +266,9 @@ internal sealed class ChangesBackoff(bool appMetadata = false, bool always = fal
         Sent(size, quietAfter, backoffAfter);
         return snapshot.Structural <= MaxStructuralChanges ? FrameDue.ChangesOnly : FrameDue.FullTooLong;
     }
+
+    /// <summary>The longest list sent in a frame the app is not shown, for a new result of <paramref name="size"/>.</summary>
+    public static int MaxNotRaisedChanges(int size) => Math.Max(MinNotRaisedCap, size / 4);
 
     /// <summary>Whether the sizes of the result built on and of the new one alone say the snapshot is sent in full.</summary>
     public static bool SizesSayFull(int baseCount, int size) =>

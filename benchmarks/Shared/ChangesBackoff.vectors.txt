@@ -6,292 +6,450 @@
 # case <name>
 # options <plain|metadata> [always] [max=<n>]
 #     plain: the app did not ask for metadata changes; always: the mode that never backs off; max: the most
-#     snapshots in a row sent in full without asking (the shims' is 16)
-# <size> <p|-> <c|-> <changes> <removed> <structural> <y|n> = <due> <quiet> <backoff>
+#     snapshots in a row sent in full without asking (the shims' is 4)
+# <size> <p|-> <c|-> <changes> <removed> <structural> <changed> = <due> <quiet> <backoff>
 #     one snapshot of the view, in order: the result's size; p when it has pending writes; c when it is from the
 #     cache; the change list with metadata changes (entries, removals among them, entries that are not a document
-#     replaced where it is); y when the change list without metadata changes has an entry. Then what the rule does
-#     with it (changes, not-raised, full-backing-off, full-too-long, full, nothing) and where that leaves the
-#     back-off: snapshots still to send in full without asking, and how many the last large list asked for.
+#     replaced where it is); the entries of the change list without metadata changes. Then what the rule does with
+#     it (changes, not-raised, full-backing-off, full-too-long, full, nothing) and where that leaves the back-off:
+#     snapshots still to send in full without asking, and how many the last large list asked for.
 
 case a new listener, then one document at a time
 options plain
-1000 - - 1000 0 1000 y = full 0 0
-1000 - - 1 0 0 y = changes 0 0
-1000 - - 1 0 0 y = changes 0 0
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 - - 1 0 0 1 = changes 0 0
+1000 - - 1 0 0 1 = changes 0 0
 
 case exactly half of a result is not a large list, one more is
 options plain
-1000 - - 1000 0 1000 y = full 0 0
-1000 - - 500 0 0 y = changes 0 0
-1000 - - 501 0 0 y = changes 1 1
-1000 - - 1 0 0 y = full-backing-off 0 1
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 - - 500 0 0 500 = changes 0 0
+1000 - - 501 0 0 501 = changes 1 1
+1000 - - 1 0 0 1 = full-backing-off 0 1
 
-case wholesale changes from cold are asked about at 1, 3, 6, 11 and 20
+case wholesale changes from cold are asked about at 1, 3, 6, 11 and 16
 options plain
-1000 - - 1000 0 1000 y = full 0 0
-1000 - - 1000 0 0 y = changes 1 1
-1000 - - 1000 0 0 y = full-backing-off 0 1
-1000 - - 1000 0 0 y = changes 2 2
-1000 - - 1000 0 0 y = full-backing-off 1 2
-1000 - - 1000 0 0 y = full-backing-off 0 2
-1000 - - 1000 0 0 y = changes 4 4
-1000 - - 1000 0 0 y = full-backing-off 3 4
-1000 - - 1000 0 0 y = full-backing-off 2 4
-1000 - - 1000 0 0 y = full-backing-off 1 4
-1000 - - 1000 0 0 y = full-backing-off 0 4
-1000 - - 1000 0 0 y = changes 8 8
-1000 - - 1000 0 0 y = full-backing-off 7 8
-1000 - - 1000 0 0 y = full-backing-off 6 8
-1000 - - 1000 0 0 y = full-backing-off 5 8
-1000 - - 1000 0 0 y = full-backing-off 4 8
-1000 - - 1000 0 0 y = full-backing-off 3 8
-1000 - - 1000 0 0 y = full-backing-off 2 8
-1000 - - 1000 0 0 y = full-backing-off 1 8
-1000 - - 1000 0 0 y = full-backing-off 0 8
-1000 - - 1000 0 0 y = changes 16 16
-1000 - - 1 0 0 y = full-backing-off 15 16
-1000 - - 1 0 0 y = full-backing-off 14 16
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 - - 1000 0 0 1000 = changes 1 1
+1000 - - 1000 0 0 1000 = full-backing-off 0 1
+1000 - - 1000 0 0 1000 = changes 2 2
+1000 - - 1000 0 0 1000 = full-backing-off 1 2
+1000 - - 1000 0 0 1000 = full-backing-off 0 2
+1000 - - 1000 0 0 1000 = changes 4 4
+1000 - - 1000 0 0 1000 = full-backing-off 3 4
+1000 - - 1000 0 0 1000 = full-backing-off 2 4
+1000 - - 1000 0 0 1000 = full-backing-off 1 4
+1000 - - 1000 0 0 1000 = full-backing-off 0 4
+1000 - - 1000 0 0 1000 = changes 4 4
+1000 - - 1000 0 0 1000 = full-backing-off 3 4
+1000 - - 1000 0 0 1000 = full-backing-off 2 4
+1000 - - 1000 0 0 1000 = full-backing-off 1 4
+1000 - - 1000 0 0 1000 = full-backing-off 0 4
+1000 - - 1000 0 0 1000 = changes 4 4
+1000 - - 1 0 0 1 = full-backing-off 3 4
+1000 - - 1 0 0 1 = full-backing-off 2 4
 
-case the back-off stops doubling at 16
+case the back-off stops doubling at 4, and small changes sit it out
 options plain
-1000 - - 1000 0 1000 y = full 0 0
-1000 - - 1000 0 0 y = changes 1 1
-1000 - - 1 0 0 y = full-backing-off 0 1
-1000 - - 1000 0 0 y = changes 2 2
-1000 - - 1 0 0 y = full-backing-off 1 2
-1000 - - 1 0 0 y = full-backing-off 0 2
-1000 - - 1000 0 0 y = changes 4 4
-1000 - - 1 0 0 y = full-backing-off 3 4
-1000 - - 1 0 0 y = full-backing-off 2 4
-1000 - - 1 0 0 y = full-backing-off 1 4
-1000 - - 1 0 0 y = full-backing-off 0 4
-1000 - - 1000 0 0 y = changes 8 8
-1000 - - 1 0 0 y = full-backing-off 7 8
-1000 - - 1 0 0 y = full-backing-off 6 8
-1000 - - 1 0 0 y = full-backing-off 5 8
-1000 - - 1 0 0 y = full-backing-off 4 8
-1000 - - 1 0 0 y = full-backing-off 3 8
-1000 - - 1 0 0 y = full-backing-off 2 8
-1000 - - 1 0 0 y = full-backing-off 1 8
-1000 - - 1 0 0 y = full-backing-off 0 8
-1000 - - 1000 0 0 y = changes 16 16
-1000 - - 1 0 0 y = full-backing-off 15 16
-1000 - - 1 0 0 y = full-backing-off 14 16
-1000 - - 1 0 0 y = full-backing-off 13 16
-1000 - - 1 0 0 y = full-backing-off 12 16
-1000 - - 1 0 0 y = full-backing-off 11 16
-1000 - - 1 0 0 y = full-backing-off 10 16
-1000 - - 1 0 0 y = full-backing-off 9 16
-1000 - - 1 0 0 y = full-backing-off 8 16
-1000 - - 1 0 0 y = full-backing-off 7 16
-1000 - - 1 0 0 y = full-backing-off 6 16
-1000 - - 1 0 0 y = full-backing-off 5 16
-1000 - - 1 0 0 y = full-backing-off 4 16
-1000 - - 1 0 0 y = full-backing-off 3 16
-1000 - - 1 0 0 y = full-backing-off 2 16
-1000 - - 1 0 0 y = full-backing-off 1 16
-1000 - - 1 0 0 y = full-backing-off 0 16
-1000 - - 1000 0 0 y = changes 16 16
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 - - 1000 0 0 1000 = changes 1 1
+1000 - - 1 0 0 1 = full-backing-off 0 1
+1000 - - 1000 0 0 1000 = changes 2 2
+1000 - - 1 0 0 1 = full-backing-off 1 2
+1000 - - 1 0 0 1 = full-backing-off 0 2
+1000 - - 1000 0 0 1000 = changes 4 4
+1000 - - 1 0 0 1 = full-backing-off 3 4
+1000 - - 1 0 0 1 = full-backing-off 2 4
+1000 - - 1 0 0 1 = full-backing-off 1 4
+1000 - - 1 0 0 1 = full-backing-off 0 4
+1000 - - 1000 0 0 1000 = changes 4 4
+1000 - - 1 0 0 1 = full-backing-off 3 4
+1000 - - 1 0 0 1 = full-backing-off 2 4
+1000 - - 1 0 0 1 = full-backing-off 1 4
+1000 - - 1 0 0 1 = full-backing-off 0 4
+1000 - - 1 0 0 1 = changes 0 0
 
-case a maximum of 4 asks about wholesale changes at 1, 3, 6, 11 and 16
-options plain max=4
-1000 - - 1000 0 1000 y = full 0 0
-1000 - - 1000 0 0 y = changes 1 1
-1000 - - 1000 0 0 y = full-backing-off 0 1
-1000 - - 1000 0 0 y = changes 2 2
-1000 - - 1000 0 0 y = full-backing-off 1 2
-1000 - - 1000 0 0 y = full-backing-off 0 2
-1000 - - 1000 0 0 y = changes 4 4
-1000 - - 1000 0 0 y = full-backing-off 3 4
-1000 - - 1000 0 0 y = full-backing-off 2 4
-1000 - - 1000 0 0 y = full-backing-off 1 4
-1000 - - 1000 0 0 y = full-backing-off 0 4
-1000 - - 1000 0 0 y = changes 4 4
-1000 - - 1000 0 0 y = full-backing-off 3 4
-1000 - - 1000 0 0 y = full-backing-off 2 4
-1000 - - 1000 0 0 y = full-backing-off 1 4
-1000 - - 1000 0 0 y = full-backing-off 0 4
-1000 - - 1000 0 0 y = changes 4 4
+case a maximum of 2 asks about wholesale changes at 1, 3, 6 and 9
+options plain max=2
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 - - 1000 0 0 1000 = changes 1 1
+1000 - - 1000 0 0 1000 = full-backing-off 0 1
+1000 - - 1000 0 0 1000 = changes 2 2
+1000 - - 1000 0 0 1000 = full-backing-off 1 2
+1000 - - 1000 0 0 1000 = full-backing-off 0 2
+1000 - - 1000 0 0 1000 = changes 2 2
+1000 - - 1000 0 0 1000 = full-backing-off 1 2
+1000 - - 1000 0 0 1000 = full-backing-off 0 2
+1000 - - 1000 0 0 1000 = changes 2 2
+
+case a maximum of 8 asks about wholesale changes at 1, 3, 6, 11, 20 and 29
+options plain max=8
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 - - 1000 0 0 1000 = changes 1 1
+1000 - - 1000 0 0 1000 = full-backing-off 0 1
+1000 - - 1000 0 0 1000 = changes 2 2
+1000 - - 1000 0 0 1000 = full-backing-off 1 2
+1000 - - 1000 0 0 1000 = full-backing-off 0 2
+1000 - - 1000 0 0 1000 = changes 4 4
+1000 - - 1000 0 0 1000 = full-backing-off 3 4
+1000 - - 1000 0 0 1000 = full-backing-off 2 4
+1000 - - 1000 0 0 1000 = full-backing-off 1 4
+1000 - - 1000 0 0 1000 = full-backing-off 0 4
+1000 - - 1000 0 0 1000 = changes 8 8
+1000 - - 1000 0 0 1000 = full-backing-off 7 8
+1000 - - 1000 0 0 1000 = full-backing-off 6 8
+1000 - - 1000 0 0 1000 = full-backing-off 5 8
+1000 - - 1000 0 0 1000 = full-backing-off 4 8
+1000 - - 1000 0 0 1000 = full-backing-off 3 8
+1000 - - 1000 0 0 1000 = full-backing-off 2 8
+1000 - - 1000 0 0 1000 = full-backing-off 1 8
+1000 - - 1000 0 0 1000 = full-backing-off 0 8
+1000 - - 1000 0 0 1000 = changes 8 8
+1000 - - 1000 0 0 1000 = full-backing-off 7 8
+1000 - - 1000 0 0 1000 = full-backing-off 6 8
+1000 - - 1000 0 0 1000 = full-backing-off 5 8
+1000 - - 1000 0 0 1000 = full-backing-off 4 8
+1000 - - 1000 0 0 1000 = full-backing-off 3 8
+1000 - - 1000 0 0 1000 = full-backing-off 2 8
+1000 - - 1000 0 0 1000 = full-backing-off 1 8
+1000 - - 1000 0 0 1000 = full-backing-off 0 8
+1000 - - 1000 0 0 1000 = changes 8 8
+
+case a maximum of 16 asks about wholesale changes at 1, 3, 6, 11 and 20
+options plain max=16
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 - - 1000 0 0 1000 = changes 1 1
+1000 - - 1000 0 0 1000 = full-backing-off 0 1
+1000 - - 1000 0 0 1000 = changes 2 2
+1000 - - 1000 0 0 1000 = full-backing-off 1 2
+1000 - - 1000 0 0 1000 = full-backing-off 0 2
+1000 - - 1000 0 0 1000 = changes 4 4
+1000 - - 1000 0 0 1000 = full-backing-off 3 4
+1000 - - 1000 0 0 1000 = full-backing-off 2 4
+1000 - - 1000 0 0 1000 = full-backing-off 1 4
+1000 - - 1000 0 0 1000 = full-backing-off 0 4
+1000 - - 1000 0 0 1000 = changes 8 8
+1000 - - 1000 0 0 1000 = full-backing-off 7 8
+1000 - - 1000 0 0 1000 = full-backing-off 6 8
+1000 - - 1000 0 0 1000 = full-backing-off 5 8
+1000 - - 1000 0 0 1000 = full-backing-off 4 8
+1000 - - 1000 0 0 1000 = full-backing-off 3 8
+1000 - - 1000 0 0 1000 = full-backing-off 2 8
+1000 - - 1000 0 0 1000 = full-backing-off 1 8
+1000 - - 1000 0 0 1000 = full-backing-off 0 8
+1000 - - 1000 0 0 1000 = changes 16 16
+1000 - - 1000 0 0 1000 = full-backing-off 15 16
 
 case a snapshot sent while backing off ends nothing, the first list that is not large does
 options plain
-1000 - - 1000 0 1000 y = full 0 0
-1000 - - 1000 0 0 y = changes 1 1
-1000 - - 1 0 0 y = full-backing-off 0 1
-1000 - - 1 0 0 y = changes 0 0
-1000 - - 1000 0 0 y = changes 1 1
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 - - 1000 0 0 1000 = changes 1 1
+1000 - - 1 0 0 1 = full-backing-off 0 1
+1000 - - 1 0 0 1 = changes 0 0
+1000 - - 1000 0 0 1000 = changes 1 1
 
 case the mode that never backs off
 options plain always
-1000 - - 1000 0 1000 y = full 0 0
-1000 - - 1000 0 0 y = changes 0 0
-1000 - - 1000 0 0 y = changes 0 0
-400 - - 600 600 600 y = full 0 0
-400 - - 400 0 0 y = changes 0 0
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 - - 1000 0 0 1000 = changes 0 0
+1000 - - 1000 0 0 1000 = changes 0 0
+400 - - 600 600 600 600 = full 0 0
+400 - - 400 0 0 400 = changes 0 0
 
 case sizes that say full leave the back-off alone
 options plain
-1000 - - 1000 0 1000 y = full 0 0
-1000 - - 1000 0 0 y = changes 1 1
-400 - - 600 600 600 y = full 1 1
-900 - - 500 0 500 y = full 1 1
-900 - - 1 0 0 y = full-backing-off 0 1
-900 - - 1 0 0 y = changes 0 0
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 - - 1000 0 0 1000 = changes 1 1
+400 - - 600 600 600 600 = full 1 1
+900 - - 500 0 500 500 = full 1 1
+900 - - 1 0 0 1 = full-backing-off 0 1
+900 - - 1 0 0 1 = changes 0 0
 
 case half the size is asked about, under half is not
 options plain
-1000 - - 1000 0 1000 y = full 0 0
-500 - - 500 500 500 y = changes 0 0
-249 - - 251 251 251 y = full 0 0
-498 - - 249 0 249 y = changes 0 0
-997 - - 499 0 499 y = full 0 0
+1000 - - 1000 0 1000 1000 = full 0 0
+500 - - 500 500 500 500 = changes 0 0
+249 - - 251 251 251 251 = full 0 0
+498 - - 249 0 249 249 = changes 0 0
+997 - - 499 0 499 499 = full 0 0
 
 case removals with other changes can be a large list
 options plain
-1000 - - 1000 0 1000 y = full 0 0
-600 - - 650 400 400 y = changes 1 1
-600 - - 1 0 0 y = full-backing-off 0 1
+1000 - - 1000 0 1000 1000 = full 0 0
+600 - - 650 400 400 650 = changes 1 1
+600 - - 1 0 0 1 = full-backing-off 0 1
 
 case sizes more than 1,024 apart are sent in full without asking
 options plain
-5000 - - 5000 0 5000 y = full 0 0
-3976 - - 1024 1024 1024 y = changes 0 0
-2951 - - 1025 1025 1025 y = full 0 0
+5000 - - 5000 0 5000 5000 = full 0 0
+3976 - - 1024 1024 1024 1024 = changes 0 0
+2951 - - 1025 1025 1025 1025 = full 0 0
 
 case an emptied result and an empty one to build on
 options plain
-3 - - 3 0 3 y = full 0 0
-0 - - 3 3 3 y = full 0 0
-0 - c 0 0 0 n = nothing 0 0
-2 - c 2 0 2 y = full 0 0
+3 - - 3 0 3 3 = full 0 0
+0 - - 3 3 3 3 = full 0 0
+0 - c 0 0 0 0 = nothing 0 0
+2 - c 2 0 2 2 = full 0 0
 
 case a small result that more than doubles forgets its back-off
 options plain
-10 - - 10 0 10 y = full 0 0
-10 - - 10 0 0 y = changes 1 1
-25 - - 15 0 15 y = full 0 0
-25 - - 1 0 0 y = changes 0 0
+10 - - 10 0 10 10 = full 0 0
+10 - - 10 0 0 10 = changes 1 1
+25 - - 15 0 15 15 = full 0 0
+25 - - 1 0 0 1 = changes 0 0
 
 case so does a result that grows from nothing
 options plain
-2 - - 2 0 2 y = full 0 0
-2 - - 2 0 0 y = changes 1 1
-0 - - 2 2 2 y = full 1 1
-3 - - 3 0 3 y = full 0 0
+2 - - 2 0 2 2 = full 0 0
+2 - - 2 0 0 2 = changes 1 1
+0 - - 2 2 2 2 = full 1 1
+3 - - 3 0 3 3 = full 0 0
 
 case a larger result that more than doubles keeps its back-off
 options plain
-100 - - 100 0 100 y = full 0 0
-100 - - 100 0 0 y = changes 1 1
-201 - - 101 0 101 y = full 1 1
-201 - - 1 0 0 y = full-backing-off 0 1
+100 - - 100 0 100 100 = full 0 0
+100 - - 100 0 0 100 = changes 1 1
+201 - - 101 0 101 101 = full 1 1
+201 - - 1 0 0 1 = full-backing-off 0 1
 
 case more structural changes than a frame holds
 options plain
-1000 - - 1000 0 1000 y = full 0 0
-1000 - - 1200 600 1200 y = full-too-long 1 1
-1000 - - 1 0 0 y = full-backing-off 0 1
-1000 - - 2048 1024 2048 y = full-too-long 2 2
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 - - 1200 600 1200 1200 = full-too-long 1 1
+1000 - - 1 0 0 1 = full-backing-off 0 1
+1000 - - 2048 1024 2048 2048 = full-too-long 2 2
 
 case over a large result such a list is not a large one
 options plain
-10000 - - 10000 0 10000 y = full 0 0
-10000 - - 1040 520 1040 y = full-too-long 0 0
-10000 - - 1024 512 1024 y = changes 0 0
+10000 - - 10000 0 10000 10000 = full 0 0
+10000 - - 1040 520 1040 1040 = full-too-long 0 0
+10000 - - 1024 512 1024 1024 = changes 0 0
 
 case over a result under four times its structural changes it is
 options plain
-4000 - - 4000 0 4000 y = full 0 0
-4000 - - 1040 520 1040 y = full-too-long 1 1
+4000 - - 4000 0 4000 4000 = full 0 0
+4000 - - 1040 520 1040 1040 = full-too-long 1 1
 
 case a delete under a limit: one leaves, one enters
 options plain
-1000 - - 1000 0 1000 y = full 0 0
-1000 - - 2 1 2 y = changes 0 0
-1000 - - 100 50 100 y = changes 0 0
-1000 - - 800 400 800 y = changes 1 1
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 - - 2 1 2 2 = changes 0 0
+1000 - - 100 50 100 100 = changes 0 0
+1000 - - 800 400 800 800 = changes 1 1
 
 case the app's own write of one document and its acknowledgement
 options plain
-1000 - - 1000 0 1000 y = full 0 0
-1000 p - 1 0 0 y = changes 0 0
-1000 - - 1 0 0 n = not-raised 0 0
-1000 p - 1 0 0 y = changes 0 0
-1000 - - 1 0 0 y = changes 0 0
-1000 - - 1 0 0 y = changes 0 0
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 p - 1 0 0 1 = changes 0 0
+1000 - - 1 0 0 0 = not-raised 0 0
+1000 p - 1 0 0 1 = changes 0 0
+1000 - - 1 0 0 1 = changes 0 0
+1000 - - 1 0 0 1 = changes 0 0
 
-case an acknowledgement of 32 documents is sent, of 33 is not
+case an acknowledgement of a quarter of the result is sent, of one more is not
 options plain
-1000 - - 1000 0 1000 y = full 0 0
-1000 p - 32 0 0 y = changes 0 0
-1000 - - 32 0 0 n = not-raised 0 0
-1000 p - 33 0 0 y = changes 0 0
-1000 - - 33 0 0 n = nothing 0 0
-1000 p - 33 0 0 y = full 0 0
-1000 - - 33 0 0 n = nothing 0 0
-1000 - - 1 0 0 y = full 0 0
-1000 - - 1 0 0 y = changes 0 0
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 p - 250 0 0 250 = changes 0 0
+1000 - - 250 0 0 0 = not-raised 0 0
+1000 p - 251 0 0 251 = changes 0 0
+1000 - - 251 0 0 0 = nothing 0 0
+1000 p - 251 0 0 251 = full 0 0
+1000 - - 251 0 0 0 = nothing 0 0
+1000 - - 1 0 0 1 = full 0 0
+1000 - - 1 0 0 1 = changes 0 0
+
+case of a small result 32 are sent however much of it that is, 33 are not
+options plain
+100 - - 100 0 100 100 = full 0 0
+100 p - 32 0 0 32 = changes 0 0
+100 - - 32 0 0 0 = not-raised 0 0
+100 p - 33 0 0 33 = changes 0 0
+100 - - 33 0 0 0 = nothing 0 0
+100 - - 1 0 0 1 = full 0 0
+20 - - 80 80 80 80 = full 0 0
+20 p - 20 0 0 20 = changes 1 1
+20 - - 20 0 0 0 = nothing 1 1
+20 p - 1 0 0 1 = full-backing-off 0 1
+20 - - 20 0 0 0 = not-raised 0 1
+
+case a quarter is rounded down
+options plain
+131 - - 131 0 131 131 = full 0 0
+131 p - 32 0 0 32 = changes 0 0
+131 - - 33 0 0 0 = nothing 0 0
+132 - - 1 0 1 1 = full 0 0
+132 p - 1 0 0 1 = changes 0 0
+132 - - 33 0 0 0 = not-raised 0 0
+135 p - 3 0 3 3 = changes 0 0
+135 - - 34 0 0 0 = nothing 0 0
 
 case the back-off runs out over writes and their acknowledgements
 options plain
-1000 - - 1000 0 1000 y = full 0 0
-1000 p - 750 0 0 y = changes 1 1
-1000 - - 750 0 0 n = nothing 1 1
-1000 p - 1 0 0 y = full-backing-off 0 1
-1000 - - 1 0 0 n = not-raised 0 1
-1000 p - 1 0 0 y = changes 0 0
-1000 - - 1 0 0 n = not-raised 0 0
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 p - 750 0 0 750 = changes 1 1
+1000 - - 750 0 0 0 = nothing 1 1
+1000 p - 1 0 0 1 = full-backing-off 0 1
+1000 - - 1 0 0 0 = not-raised 0 1
+1000 p - 1 0 0 1 = changes 0 0
+1000 - - 1 0 0 0 = not-raised 0 0
 
-case large writes without metadata changes: every write in full, every acknowledgement asked about for nothing
+case large writes without metadata changes: every write after the first in full, no acknowledgement sent
 options plain
-1000 - - 1000 0 1000 y = full 0 0
-1000 p - 750 0 0 y = changes 1 1
-1000 - - 750 0 0 n = nothing 1 1
-1000 p - 750 0 0 y = full-backing-off 0 1
-1000 - - 750 0 0 n = nothing 0 1
-1000 p - 750 0 0 y = full 0 1
-1000 - - 750 0 0 n = nothing 0 1
-1000 p - 750 0 0 y = full 0 1
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 p - 750 0 0 750 = changes 1 1
+1000 - - 750 0 0 0 = nothing 1 1
+1000 p - 750 0 0 750 = full-backing-off 0 1
+1000 - - 750 0 0 0 = nothing 0 1
+1000 p - 750 0 0 750 = full 0 1
+1000 - - 750 0 0 0 = nothing 0 1
+1000 p - 750 0 0 750 = full 0 1
+
+case writes over a quarter whose lists are not large: the same without a back-off
+options plain
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 p - 400 0 0 400 = changes 0 0
+1000 - - 400 0 0 0 = nothing 0 0
+1000 p - 400 0 0 400 = full 0 0
+1000 - - 400 0 0 0 = nothing 0 0
+1000 - - 1 0 0 1 = full 0 0
+1000 - - 1 0 0 1 = changes 0 0
+
+case the same in the mode that never backs off
+options plain always
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 p - 750 0 0 750 = changes 0 0
+1000 - - 750 0 0 0 = nothing 0 0
+1000 p - 750 0 0 750 = full 0 0
+1000 - - 750 0 0 0 = nothing 0 0
+1000 - - 1 0 0 1 = full 0 0
+1000 - - 1 0 0 1 = changes 0 0
+
+case after a long write a short acknowledgement costs the result to build on
+options plain
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 p - 400 0 0 400 = changes 0 0
+1000 p - 10 0 0 0 = nothing 0 0
+1000 - - 390 0 0 0 = nothing 0 0
+1000 - - 1 0 0 1 = full 0 0
+1000 - - 1 0 0 1 = changes 0 0
+
+case and so does one that changed only where the result came from, which after a short write is kept
+options plain
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 p - 400 0 0 400 = changes 0 0
+1000 p c 0 0 0 0 = nothing 0 0
+1000 - - 400 0 0 0 = nothing 0 0
+1000 p - 10 0 0 10 = full 0 0
+1000 p c 0 0 0 0 = nothing 0 0
+1000 - - 10 0 0 0 = not-raised 0 0
+
+case after a long write a snapshot whose data changed is shown, and its list is asked about as ever
+options plain
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 p - 400 0 0 400 = changes 0 0
+1000 - - 401 0 0 1 = changes 0 0
+1000 p - 400 0 0 400 = changes 0 0
+1000 - - 600 0 0 200 = changes 1 1
+1000 - - 1 0 0 1 = full-backing-off 0 1
+1000 p - 400 0 0 400 = changes 0 0
+1001 - - 401 0 1 1 = changes 0 0
+
+case a pending snapshot is remembered by the list with metadata changes when that was asked for
+options plain
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 p - 300 0 0 5 = changes 0 0
+1000 - - 5 0 0 0 = nothing 0 0
+1000 - - 1 0 0 1 = full 0 0
+1000 p - 200 0 0 200 = changes 0 0
+1000 - - 5 0 0 0 = not-raised 0 0
+
+case by the list without them when only that was
+options plain
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 - - 1000 0 0 1000 = changes 1 1
+1000 p - 300 0 0 300 = full-backing-off 0 1
+1000 - - 5 0 0 0 = nothing 0 1
+1000 - - 1 0 0 1 = full 0 1
+1000 - - 1 0 0 1 = changes 0 0
+1000 - - 1000 0 0 1000 = changes 1 1
+1000 p - 300 0 0 5 = full-backing-off 0 1
+1000 - - 5 0 0 0 = not-raised 0 1
+1000 - - 1000 0 0 1000 = changes 2 2
+
+case and by nothing when no list was built for it: the first snapshot, sizes that say full, another size backing off
+options plain
+1000 p - 1000 0 1000 1000 = full 0 0
+1000 - - 200 0 0 0 = not-raised 0 0
+400 p - 700 600 600 700 = full 0 0
+400 - - 100 0 0 0 = not-raised 0 0
+400 - - 400 0 0 400 = changes 1 1
+500 p - 300 0 100 300 = full-backing-off 0 1
+500 - - 125 0 0 0 = not-raised 0 1
+
+case one no list was built for forgets the long write before it
+options plain
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 p - 400 0 0 400 = changes 0 0
+400 p - 700 600 600 700 = full 0 0
+400 - - 50 0 0 0 = not-raised 0 0
+
+case only the snapshot before counts
+options plain
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 p - 400 0 0 400 = changes 0 0
+1000 p - 401 0 0 1 = changes 0 0
+1000 p - 2 0 0 1 = changes 0 0
+1000 - - 2 0 0 0 = not-raised 0 0
+1000 p - 400 0 0 400 = changes 0 0
+1000 - - 1 0 0 1 = changes 0 0
+1000 p - 1 0 0 1 = changes 0 0
+1000 - - 400 0 0 0 = nothing 0 0
 
 case writes with metadata changes asked for
 options metadata
-1000 - - 1000 0 1000 y = full 0 0
-1000 p - 50 0 0 y = changes 0 0
-1000 - - 50 0 0 n = changes 0 0
-1000 p - 750 0 0 y = changes 1 1
-1000 - - 750 0 0 n = full-backing-off 0 1
-1000 p - 750 0 0 y = changes 2 2
-1000 - - 750 0 0 n = full-backing-off 1 2
-1000 p - 750 0 0 y = full-backing-off 0 2
-1000 - - 750 0 0 n = changes 4 4
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 p - 50 0 0 50 = changes 0 0
+1000 - - 50 0 0 0 = changes 0 0
+1000 p - 750 0 0 750 = changes 1 1
+1000 - - 750 0 0 0 = full-backing-off 0 1
+1000 p - 750 0 0 750 = changes 2 2
+1000 - - 750 0 0 0 = full-backing-off 1 2
+1000 p - 750 0 0 750 = full-backing-off 0 2
+1000 - - 750 0 0 0 = changes 4 4
+1000 - - 1 0 0 1 = full-backing-off 3 4
+1000 - - 1 0 0 1 = full-backing-off 2 4
+1000 - - 1 0 0 1 = full-backing-off 1 4
+1000 - - 1 0 0 1 = full-backing-off 0 4
+1000 p - 400 0 0 400 = changes 0 0
+1000 - - 400 0 0 0 = changes 0 0
 
 case the network goes and comes back, without metadata changes
 options plain
-1000 - - 1000 0 1000 y = full 0 0
-1000 - c 0 0 0 n = nothing 0 0
-1000 - - 0 0 0 n = nothing 0 0
-1000 - - 1 0 0 y = changes 0 0
-1000 - c 0 0 0 n = nothing 0 0
-1000 - - 1 0 0 y = changes 0 0
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 - c 0 0 0 0 = nothing 0 0
+1000 - - 0 0 0 0 = nothing 0 0
+1000 - - 1 0 0 1 = changes 0 0
+1000 - c 0 0 0 0 = nothing 0 0
+1000 - - 1 0 0 1 = changes 0 0
 
 case the same while backing off
 options plain
-1000 - - 1000 0 1000 y = full 0 0
-1000 - - 1000 0 0 y = changes 1 1
-1000 - c 0 0 0 n = nothing 1 1
-1000 - - 0 0 0 n = nothing 1 1
-1000 - - 1 0 0 y = full-backing-off 0 1
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 - - 1000 0 0 1000 = changes 1 1
+1000 - c 0 0 0 0 = nothing 1 1
+1000 - - 0 0 0 0 = nothing 1 1
+1000 - - 1 0 0 1 = full-backing-off 0 1
 
 case the network goes and comes back, with metadata changes
 options metadata
-1000 - - 1000 0 1000 y = full 0 0
-1000 - c 0 0 0 n = changes 0 0
-1000 - - 0 0 0 n = changes 0 0
-1000 - - 1 0 0 y = changes 0 0
+1000 - - 1000 0 1000 1000 = full 0 0
+1000 - c 0 0 0 0 = changes 0 0
+1000 - - 0 0 0 0 = changes 0 0
+1000 - - 1 0 0 1 = changes 0 0
 
 case a first snapshot from the cache, then the server's
 options plain
-1000 - c 1000 0 1000 y = full 0 0
-1000 - - 0 0 0 n = nothing 0 0
-1000 - - 1 0 0 y = changes 0 0
+1000 - c 1000 0 1000 1000 = full 0 0
+1000 - - 0 0 0 0 = nothing 0 0
+1000 - - 1 0 0 1 = changes 0 0

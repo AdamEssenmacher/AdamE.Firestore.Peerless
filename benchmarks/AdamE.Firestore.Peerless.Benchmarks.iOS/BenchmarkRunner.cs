@@ -151,6 +151,9 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
     // The listener now being measured is a pattern phase's, which checks each of its callbacks itself.
     private bool patternListening;
 
+    // What the harness's own work has taken of the callback thread, for the pattern phases' steps.
+    private readonly HarnessWork harness = new();
+
     // What the listeners of the harnesses that listen as an app does were sent (see FrameTotals).
     private readonly FrameTotals workloadFrames = new();
 
@@ -360,9 +363,9 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
     }
 
     private static (IDisposable Registration, PeeredSampler Sampler) Listen(
-        Func<PeeredSampler, IListenerRegistration> listen, ChangedDocuments? changes = null)
+        Func<PeeredSampler, IListenerRegistration> listen, ChangedDocuments? changes = null, HarnessWork? harness = null)
     {
-        var sampler = new PeeredSampler { Changes = changes };
+        var sampler = new PeeredSampler { Changes = changes, Harness = harness };
         return (new Registration(listen(sampler)), sampler);
     }
 
@@ -379,7 +382,7 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
         {
             (IDisposable registration, PeeredSampler sampler) = Listen(
                 sampler => metadata ? query.AddSnapshotListener(true, sampler.OnQuery) : query.AddSnapshotListener(sampler.OnQuery),
-                options.Mode == ListenMode.PeeredChanges ? new ChangedDocuments() : null);
+                options.Mode == ListenMode.PeeredChanges ? new ChangedDocuments() : null, harness);
             return (new NotedRegistration(registration, () => Results.Note("queryFrames", $"{label}: {PatternFrames.Binding}")),
                 sampler.Samples, () => sampler.Latest, PatternFrames.Binding);
         }
@@ -397,7 +400,7 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
         // while the listener lives (the query's peer) is then the same in both, and their settled peer counts differ
         // only by what the frames do.
         QueryFrameState? state = frames == QueryFrames.Full ? null : new QueryFrameState();
-        var peerless = new PeerlessSampler { Frames = state };
+        var peerless = new PeerlessSampler { Frames = state, Harness = harness };
         IDisposable listener = PeerlessListener.Listen(query, peerless.OnSnapshot, peerless.OnError, peerless,
             includeMetadataChanges: metadata, frames: frames, state: state);
         return (new NotedRegistration(listener, () =>
@@ -1118,7 +1121,7 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
             Query query = Listening.GetCollection(collection);
             if (limit > 0)
                 query = query.OrderedBy("name").LimitedTo(limit);
-            var watcher = new ViewWatcher();
+            var watcher = new ViewWatcher(harness);
             var watched = new Registration(query.AddSnapshotListener(true, watcher.OnQuery));
             try
             {
@@ -1176,19 +1179,16 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
         };
     }
 
-    public Func<Task> PrepareDelete(string collection, IReadOnlyList<string> documentIds) =>
-        Emulator.PrepareDeletes(collection, documentIds);
-
-    public Func<Task> PrepareInsert(string collection, IReadOnlyList<int> indexes) =>
-        Emulator.PrepareSeeds(collection, indexes);
+    public Func<Task> PrepareEnter(string collection, IReadOnlyList<EnteringDocument> documents, long version) =>
+        Emulator.PrepareEntering(collection, documents, version);
 
     public Task SetNetworkAsync(bool enabled) => SetNetwork(enabled);
 
-    public async Task<double> CallbackThreadCpuAsync()
+    public async Task<CallbackThreadCpu> CallbackThreadCpuAsync()
     {
-        long nanos = 0;
-        await Probes.OnMainQueueAsync(() => nanos = Probes.ThreadCpuNanos()).ConfigureAwait(false);
-        return nanos / 1_000_000.0;
+        (long total, long own) = (0, 0);
+        await Probes.OnMainQueueAsync(() => (total, own) = (Probes.ThreadCpuNanos(), harness.Nanos)).ConfigureAwait(false);
+        return new CallbackThreadCpu(total / 1_000_000.0, own / 1_000_000.0);
     }
 
     // Counted in what the listener now holds, so it means the same in every mode: had a commit come as two snapshots,
@@ -1319,6 +1319,8 @@ internal sealed partial class BenchmarkRunner(BenchmarkOptions options, Action<s
         Log(message);
         status(message);
     }
+
+    public void Progress(string message) => Log(message);
 
     private void Log(string message)
     {

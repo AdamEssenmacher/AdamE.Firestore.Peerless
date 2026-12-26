@@ -1,5 +1,5 @@
 """The comparison scripts' sections for the opt-in pattern phases (benchmarks/Shared/PatternPhases.cs): the app's own
-writes, churn then a trickle, the network off and on, and deletes and inserts under a limit.
+writes, churn then a trickle, the network off and on, and new documents that enter under a limit.
 
 scripts/compare-android.py and scripts/compare-ios.py both use it, each with its own column names. A run's rows only
 get here through frames_proof.pattern_proof, which is what says the rows are of the snapshots the run file lists and
@@ -11,15 +11,17 @@ sys.path (after the standard library) before importing this, as for frames_proof
 import re, statistics, sys
 from collections import defaultdict
 
-from frames_proof import (ARRIVAL_NAMES, CHANGES, FULL, FULL_BACKING_OFF, FULL_TOO_LONG, NOTHING, NOT_RAISED,
-                          NO_CALLBACK, PATTERN_PHASES, RULE, ChangesBackoff, pattern_proof)
+from frames_proof import (ARRIVAL_NAMES, CHANGES, FRAME_KINDS, FULL, FULL_BACKING_OFF, FULL_TOO_LONG, MAX_BACKOFF,
+                          MIN_NOT_RAISED_CAP, NOTHING, NOT_RAISED, PATTERN_PHASES, RULE, ChangesBackoff, pattern_proof)
 from settle_points import after_settle
 
 SUFFIX = {phase: f" ({phase})" for phase in PATTERN_PHASES}
-# The back-off maxima the churn section replays a run's snapshots under: the one the shims have, and two below it.
-MAXIMA = (4, 8, 16)
+# The back-off maxima the churn section compares, and the lengths of churn it averages over. One length is no
+# comparison: which snapshots after the churn go in full depends on where in a back-off its last commit falls.
+MAXIMA = (2, 4, 8, 16)
+CHURNS = range(1, 61)
 # The order a pattern's kinds come in, where a name alone would sort an acknowledgement before its write.
-VERBS = {"write": 0, "ack": 1, "churn": 0, "trickle": 1, "offline": 0, "online": 1, "update": 2, "delete": 0, "insert": 1}
+VERBS = {"write": 0, "ack": 1, "churn": 0, "trickle": 1, "offline": 0, "online": 1, "update": 2, "enter": 0}
 
 
 def kind_rank(phase, kind):
@@ -50,8 +52,22 @@ def cell(value, digits=2):
     return "–" if value is None else f"{value:,.{digits}f}"
 
 
-def times(ratio):
-    return "–" if ratio is None else f"{ratio:,.0f}×" if ratio >= 10 else f"{ratio:.2g}×"
+def by_kind(groups, figure):
+    """One cell of a table from a row's groups, each its name and what it is of: the figure, or each kind's."""
+    return ", ".join(figure(of_kind) + (f" ({words})" if words else "") for words, of_kind in groups)
+
+
+def places(events):
+    """Where each snapshot of a churn phase falls in its round, as (round, kind, place, event): the churn commits, then
+    the trickle's updates, each numbered from 1."""
+    counts, placed, round_of = defaultdict(int), [], 0
+    for event in events[1:]:
+        if event["kind"] == "churn" and counts["trickle"] > 0:
+            counts.clear()
+            round_of += 1
+        counts[event["kind"]] += 1
+        placed.append((round_of, event["kind"], counts[event["kind"]], event))
+    return placed
 
 
 class Patterns:
@@ -132,24 +148,44 @@ class Patterns:
                  "the app's listener was called in one step. *wall ms* is the sum over the step's samples, the "
                  "frames the app was not shown included (– when nothing reached the listener, so there is no "
                  "sample). *thread CPU ms* is what the callback thread used over the "
-                 "whole step: the callbacks, the shim's work on a snapshot it sent nothing for (which no sample "
-                 "has), and the callback of the listener that watches the view, which is the ordinary binding's "
-                 "with metadata changes, reads only the snapshot's size and metadata, and is there in every mode.",
+                 "whole step, less the harness's own work on it, which the apps measure and take off (counting what "
+                 "a snapshot held, keeping its sample, and the listener that watches the query's view beside the "
+                 "measured one). What is left is the callbacks, the shim's work on a snapshot it sent nothing for "
+                 "(which no sample has), what the SDK and the binding do on that thread to hand each snapshot to "
+                 "both listeners, and the few turns of the thread the harness takes to read its clock. The last two "
+                 "are there in every mode, so read a step of a fraction of a millisecond against the other modes, "
+                 "not as the listener's own cost."
+                 + (" Steps of peerless-changes that sent different kinds of frame are given apart." if
+                    "peerless-changes" in modes else ""),
                  "",
                  "| docs | step | " + " | ".join(f"{m} steps | {m} callbacks | {m} wall ms | {m} thread CPU ms"
                                                 for m in modes) + " |",
                  "|---:|---|" + "---:|" * (4 * len(modes))]
+
+        def frames_of(step):
+            sent = [name for frame, name in FRAME_KINDS
+                    if any(row.get("frame") == frame for event in step["events"] for row in event["rows"])]
+            return " and ".join(sent)
+
         for phase, size, name in cases:
             cells = []
             for mode in modes:
                 steps = [step for step in self.steps.get((mode, phase, size, name), []) if not step["settled"]]
-                called = [sum(1 for event in step["events"] for row in event["rows"] if row["arrival"] != NOT_RAISED)
-                          for step in steps]
+                sent = defaultdict(list)
+                for step in steps:
+                    sent[frames_of(step)].append(step)
+                groups = sorted(sent.items()) if len(sent) > 1 else [("", steps)]
+                called = lambda of: median([sum(1 for event in step["events"] for row in event["rows"]
+                                                if row["arrival"] != NOT_RAISED) for step in of])
                 # A step in which nothing reached the listener has no samples to sum.
-                wall = [sum(float(row["wall_us"]) for event in step["events"] for row in event["rows"]) for step in steps
-                        if any(event["rows"] for event in step["events"])]
-                cells.append(f"{len(steps)} | {cell(median(called), 0)} | {cell(median(wall, 1000))} | "
-                             f"{cell(median([step['cpu_ms'] for step in steps]))}")
+                wall = lambda of: median([sum(float(row["wall_us"]) for event in step["events"] for row in event["rows"])
+                                          for step in of if any(event["rows"] for event in step["events"])], 1000)
+                cells.append(" | ".join([
+                    by_kind(groups, lambda of: str(len(of))),
+                    cell(called(steps), 0) if len({called(of) for _, of in groups}) == 1 else
+                    by_kind(groups, lambda of: cell(called(of), 0)),
+                    by_kind(groups, lambda of: cell(wall(of))),
+                    by_kind(groups, lambda of: cell(median([step["cpu_ms"] for step in of])))]))
             lines.append(f"| {size}{SUFFIX[phase]} | {name} | " + " | ".join(cells) + " |")
         return lines + [""]
 
@@ -166,12 +202,15 @@ class Patterns:
                  "against its own statement of the shims' rule (`scripts/frames_proof.py`)." + RULE
                  + " A snapshot the app is not shown (the acknowledgement of a write, or a change of where the "
                  "result came from, for a listener that did not ask for metadata changes) is sent as a frame the "
-                 "app is not called for when its list has at most 32 entries; with a longer list nothing is sent "
+                 f"app is not called for when its list has at most a quarter as many entries as the result has "
+                 f"documents (or {MIN_NOT_RAISED_CAP}, when that is more); with a longer list nothing is sent "
                  "and the next snapshot goes in full, and with an empty one nothing is sent and nothing is lost. "
+                 "After a write with a longer list than that, the shim asks only whether the app is shown the next "
+                 "snapshot, and builds its list when it is. "
                  f"*snapshots* counts every one, the ones straight after a settle point too; *frame {self.unit}*, "
                  f"*wall ms* and *encode ms* ({self.native}, and the SDK's change list when the shim asks for it) "
-                 "are medians over them. A snapshot nothing was sent for has no sample: what it cost is in the "
-                 "step's thread CPU above.", "",
+                 "are medians over them. A snapshot nothing was sent for has no sample: what it cost is part of its "
+                 "step's thread CPU above, with the rest that figure holds.", "",
                  f"| docs | snapshot | reached the listener as | snapshots | frame {self.unit} | wall ms | encode ms |",
                  "|---:|---|---|---:|---:|---:|---:|"]
         for phase, size, kind, arrival in sorted(groups, key=lambda g: (PATTERN_PHASES.index(g[0]), g[1],
@@ -185,18 +224,6 @@ class Patterns:
         return lines + [""]
 
     def _churn(self, modes, size):
-        # Where a snapshot falls in a round: the churn commits, then the trickle's updates, each numbered from 1.
-        def places(events):
-            counts, placed = defaultdict(int), []
-            round_of = 0
-            for event in events[1:]:
-                if event["kind"] == "churn" and counts["trickle"] > 0:
-                    counts.clear()
-                    round_of += 1
-                counts[event["kind"]] += 1
-                placed.append((round_of, event["kind"], counts[event["kind"]], event))
-            return placed
-
         by_place = defaultdict(lambda: defaultdict(list))  # (kind, place) -> mode -> events
         for mode in modes:
             for events in self.events.get((mode, "churn", size), []):
@@ -208,9 +235,9 @@ class Patterns:
                  f"`{self.asked['churn'][0]}`. Each row is one place in a round: the wall time of the callback for "
                  "that commit or update, a median over the rounds of all runs of the mode. No settle point comes "
                  "inside a round, so only a round's first commit follows one."
-                 + (" The second column is how the snapshot reached peerless-changes: after the churn the shim is "
-                    "backing off, so the first updates of the trickle are sent in full although one document "
-                    "changed." if changes else ""), "",
+                 + (" The second column is how the snapshot reached peerless-changes: a churn can end while the shim "
+                    "is backing off, and the first updates of the trickle are then sent in full although one "
+                    "document changed." if changes else ""), "",
                  "| snapshot | " + ("reached peerless-changes as | " if changes else "")
                  + " | ".join(f"{m} wall ms" for m in modes) + " |",
                  "|---|" + ("---|" if changes else "") + "---:|" * len(modes)]
@@ -224,57 +251,65 @@ class Patterns:
                 cell(median([number(row, "wall_us") for event in of_place.get(mode, []) for row in event["rows"]], 1000))
                 for mode in modes) + " |")
         lines.append("")
-        if not changes:
-            return lines
+        return lines + (self._maxima(modes, size) if changes else [])
 
-        # What each kind of snapshot cost peerless-changes by how it arrived, as measured; then the same snapshots
-        # under each maximum, by this module's statement of the rule, priced at those means.
-        measured = defaultdict(list)
-        for events in self.events[("peerless-changes", "churn", size)]:
-            for event in events[1:]:
-                measured[(event["kind"], event["arrival"])] += [float(row["wall_us"]) for row in event["rows"]]
-        price = {key: statistics.fmean(values) / 1000 for key, values in measured.items() if values}
-        sequence = self.events[("peerless-changes", "churn", size)][0]
-        rounds = max(place[0] for place in places(sequence)) + 1
-
-        def replay(maximum):
-            rule = ChangesBackoff(max_backoff=maximum)
-            rule.next(*sequence[0]["view"])
-            return [(event["kind"], rule.next(*event["view"])) for event in sequence[1:]]
-
-        lines += ["What the back-off's maximum would make of the same snapshots. The counts in a maximum's row are "
-                  "not measured: they are one run's snapshots, replayed through the rule with that maximum. The "
-                  "costs are estimates: each snapshot is priced at the mean wall time peerless-changes measured, at "
-                  "the maximum the shims have (16), for a snapshot of its kind that arrived that way (– when the "
-                  "runs have no such snapshot to price it by). *asked* "
-                  "snapshots are the ones the shim asks Firestore about and sends as changes-only frames; the "
-                  "others go in full without asking. A lower maximum asks about more of the churn, where a "
-                  "changes-only frame of the whole result costs more than a full one, and sends fewer of the "
-                  "trickle's updates in full. Per round; the last rows are the modes' measured means, for scale.", "",
-                  "| back-off maximum | churn commits asked / in full | trickle updates in full / asked | "
-                  "churn ms | trickle ms | round ms |",
-                  "|---|---:|---:|---:|---:|---:|"]
-        for maximum in MAXIMA:
-            sent = replay(maximum)
-            count = lambda kind, asked: sum(1 for of, how in sent if of == kind and (how == CHANGES) == asked) / rounds
-            cost = {kind: (sum(price[(of, how)] for of, how in sent if of == kind) / rounds
-                           if all((of, how) in price for of, how in sent if of == kind) else None)
-                    for kind in ("churn", "trickle")}
-            whole = None if None in cost.values() else cost["churn"] + cost["trickle"]
-            lines.append(f"| {maximum}{', estimated' if maximum != 16 else ', estimated from its own means'} | "
-                         f"{count('churn', True):g} / {count('churn', False):g} | "
-                         f"{count('trickle', False):g} / {count('trickle', True):g} | "
-                         f"{cell(cost['churn'])} | {cell(cost['trickle'])} | {cell(whole)} |")
+    def _maxima(self, modes, size):
+        """The back-off's maximum: what each of MAXIMA would make of churns of every length in CHURNS, each followed by
+        the runs' trickle, by this module's statement of the rule and at the costs the runs measured."""
+        rounds = {mode: defaultdict(lambda: defaultdict(list)) for mode in modes}  # mode -> round -> kind -> wall ms
+        costs = defaultdict(list)  # how a snapshot reached peerless-changes -> wall ms
         for mode in modes:
-            totals = defaultdict(list)
-            for events in self.events.get((mode, "churn", size), []):
-                per_round = defaultdict(lambda: defaultdict(float))
+            for number_of, events in enumerate(self.events.get((mode, "churn", size), [])):
                 for round_of, kind, _, event in places(events):
-                    per_round[round_of][kind] += sum(float(row["wall_us"]) for row in event["rows"]) / 1000
-                for of_round in per_round.values():
-                    for kind in ("churn", "trickle"):
-                        totals[kind].append(of_round[kind])
-            churn, trickle = mean(totals["churn"]), mean(totals["trickle"])
-            lines.append(f"| {mode}, measured | | | {cell(churn)} | {cell(trickle)} | "
-                         f"{cell(None if churn is None or trickle is None else churn + trickle)} |")
+                    for row in event["rows"]:
+                        wall = float(row["wall_us"]) / 1000
+                        rounds[mode][(number_of, round_of)][kind].append(wall)
+                        if mode == "peerless-changes":
+                            costs["full" if row["frame"] == "full" else kind].append(wall)
+        full, asked, small = mean(costs["full"]), mean(costs["churn"]), mean(costs["trickle"])
+        sequence = self.events[("peerless-changes", "churn", size)][0]
+        churn, trickle = (next(event["view"] for event in sequence if event["kind"] == kind) for kind in ("churn", "trickle"))
+        updates = max(place for _, kind, place, _ in places(sequence) if kind == "trickle")
+
+        lines = [f"What the back-off's maximum makes of it; the shims' is {MAX_BACKOFF}. This table is an estimate, not "
+                 f"a measurement: for churns of every length from {CHURNS[0]} to {CHURNS[-1]} commits, each followed by "
+                 f"the runs' {updates} single-document updates and each from cold, the comparison's own statement of "
+                 "the rule says which snapshots the shim asks Firestore about and which it sends in full without "
+                 "asking. Each is priced at the mean wall time peerless-changes measured above: "
+                 f"{cell(asked)} ms for a commit asked about, {cell(full)} ms for a full frame, which holds the whole "
+                 f"result whatever changed, and {cell(small)} ms for an update asked about. *mean* is over the "
+                 f"{len(CHURNS)} lengths and *worst* is the length that comes out dearest: for one length any of the "
+                 "maxima can come out ahead, by where in a back-off its last commit falls. What the maximum decides "
+                 "is how many updates after the churn can still go in full, which is at most the maximum itself, and "
+                 "how often the shim asks in a long churn, which is once in every maximum + 1 commits. *÷ all in "
+                 "full* is the churn's cost over that of as many full frames.", ""]
+        if None in (full, asked, small):
+            return lines + ["The runs have no snapshot of one of the three kinds, so there is nothing to price them at.", ""]
+        lines += [f"| back-off maximum | the {updates} updates after: in full, mean | in full, worst | ms, mean | ms, worst "
+                  "| the churn: ms, mean | ÷ all in full, mean | ÷ all in full, endless | both: ms, mean |",
+                  "|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+        for maximum in MAXIMA:
+            after, whole = [], []  # of each length: (updates in full, their ms), and the churn's ms
+            for length in CHURNS:
+                rule = ChangesBackoff(max_backoff=maximum)
+                rule.next(*sequence[0]["view"])
+                whole.append(sum(asked if rule.next(*churn) == CHANGES else full for _ in range(length)))
+                sent = [rule.next(*trickle) for _ in range(updates)]
+                in_full = sum(1 for how in sent if how != CHANGES)
+                after.append((in_full, in_full * full + (updates - in_full) * small))
+            in_full, ms = zip(*after)
+            ours = " (the shims')" if maximum == MAX_BACKOFF else ""
+            lines.append(f"| {maximum}{ours} | "
+                         f"{cell(mean(in_full), 1)} | {max(in_full)} | {cell(mean(ms), 1)} | {cell(max(ms), 1)} | "
+                         f"{cell(mean(whole), 1)} | "
+                         f"{cell(mean([cost / (length * full) for length, cost in zip(CHURNS, whole)]))}× | "
+                         f"{cell((asked + maximum * full) / ((maximum + 1) * full))}× | "
+                         f"{cell(mean(whole) + mean(ms), 1)} |")
+        lines += ["", "What the runs' own rounds cost, for scale: means over the rounds.", "",
+                  "| mode | the churn: ms | the updates after: ms | both: ms |", "|---|---:|---:|---:|"]
+        for mode in modes:
+            of_round = [tuple(sum(kinds[kind]) for kind in ("churn", "trickle")) for kinds in rounds[mode].values()]
+            commits, after = (mean([cost[index] for cost in of_round]) for index in (0, 1))
+            lines.append(f"| {mode} | {cell(commits, 1)} | {cell(after, 1)} | "
+                         f"{cell(None if commits is None else commits + after, 1)} |")
         return lines + [""]

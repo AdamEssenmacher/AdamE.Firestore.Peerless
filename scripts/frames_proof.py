@@ -18,11 +18,29 @@ sys.path (after the standard library) before importing this, as for settle_point
 """
 import re, sys
 
-# The shim's back-off, in the words every caption that needs it uses.
-BACKOFF = (" After a snapshot whose change list was large (for documents changed in place: more than half of its "
-           "result changed), the next few are sent in full without asking Firestore what changed, whatever they "
-           "hold: one at first, then twice as many each time it happens again, up to 16. The first snapshot it does "
-           "ask about whose list is not large ends that.")
+# The most snapshots in a row the shims send in full without asking Firestore what changed, and the same for the
+# builds before changes-only frames shipped, which the published comparisons are of.
+MAX_BACKOFF = 4
+MAX_BACKOFF_BEFORE = 16
+
+
+def back_off(ships):
+    """The shim's back-off, in the words every caption that needs it uses. ships: whether the runs are of Peerless as
+    it ships, and not of the builds before."""
+    return (" After a snapshot whose change list was large (for documents changed in place: more than half of its "
+            "result changed), the next few are sent in full without asking Firestore what changed, whatever they "
+            "hold: one at first, then twice as many each time it happens again, up to "
+            f"{MAX_BACKOFF if ships else MAX_BACKOFF_BEFORE}. The first snapshot it does "
+            "ask about whose list is not large ends that.")
+
+
+def asked_from_cold(ships):
+    """Which commits of a run that each change more than half of the result the shim asks about, in the captions'
+    words."""
+    return ("From cold, the shim asks about commits 1, 3, 6, 11 and "
+            + (f"16 of a run in which each changes more than half, and about every {MAX_BACKOFF + 1}th after that"
+               if ships else "20 of a run in which each changes more than half, and about every 17th after that"))
+
 
 # How the app says a peerless-changes bulk callback arrived (BenchmarkRunner.BulkArrived), when it arrived as the
 # shim's rule sends it. Nothing else is read: a full frame names why the rule sent one (a run from before the
@@ -125,13 +143,18 @@ def one_bulk_length(bulk_updates):
 # view. benchmarks/Shared/ChangesBackoff.cs is the apps' statement of it and says the rule in words; this one lets a
 # comparison check a run file's frames without believing the app's own check, and replay a run's snapshots under
 # another back-off maximum. Both are held to benchmarks/Shared/ChangesBackoff.vectors.txt.
-MAX_BACKOFF = 16
-MAX_NOT_RAISED_CHANGES = 32
+# (MAX_BACKOFF is above, with the captions.)
+MIN_NOT_RAISED_CAP = 32
 SMALL_BASE = 32
 MAX_STRUCTURAL_CHANGES = 1024
 # What the rule does with a snapshot, in the vectors' words.
 CHANGES, NOT_RAISED, FULL_BACKING_OFF, FULL_TOO_LONG, FULL, NOTHING = (
     "changes", "not-raised", "full-backing-off", "full-too-long", "full", "nothing")
+
+
+def max_not_raised_changes(size):
+    """The longest list sent in a frame the app is not shown, for a new result of this size."""
+    return max(MIN_NOT_RAISED_CAP, size // 4)
 
 
 def sizes_say_full(base_count, size):
@@ -151,6 +174,8 @@ class ChangesBackoff:
         self.metadata, self.always, self.max_backoff = metadata, always, max_backoff
         self.base_valid, self.base_count = False, 0
         self.seen_first, self.prev_pending, self.prev_from_cache = False, False, False
+        # The entries of the list built for the last snapshot, when it had pending writes; 0 when none was built.
+        self.pending_listed = 0
         self.base_lost_to_back_off = False
         self.quiet = self.backoff = 0
 
@@ -161,10 +186,11 @@ class ChangesBackoff:
 
     def next(self, size, pending, from_cache, changes, removed, structural, changed_without_metadata):
         """The listener's next snapshot: its result's size, whether it has pending writes and is from the cache,
-        its change list with metadata changes (entries, removals, entries not replaced where they are) and whether
-        its change list without metadata changes has an entry. Answers what the shim does with it."""
+        its change list with metadata changes (entries, removals, entries not replaced where they are) and how many
+        entries its change list without metadata changes has. Answers what the shim does with it."""
         usable, self.base_valid = self.base_valid, False
         first, was_pending, was_from_cache = not self.seen_first, self.prev_pending, self.prev_from_cache
+        listed_before, self.pending_listed = self.pending_listed, 0
         self.seen_first, self.prev_pending, self.prev_from_cache = True, pending, from_cache
         quiet, backoff = self.quiet, self.backoff
 
@@ -175,23 +201,34 @@ class ChangesBackoff:
             quiet = backoff = 0
         backing_off = possible and self.quiet > 0
         if not possible or backing_off:
-            if not shown and not (usable and size != self.base_count) and not changed_without_metadata:
-                if settled:
-                    self.base_valid = usable
-                elif backing_off:
-                    self.base_lost_to_back_off = True
-                return NOTHING
+            if not shown and not (usable and size != self.base_count):
+                if pending:
+                    self.pending_listed = changed_without_metadata
+                if changed_without_metadata == 0:
+                    if settled:
+                        self.base_valid = usable
+                    elif backing_off:
+                        self.base_lost_to_back_off = True
+                    return NOTHING
             quiet_one = backing_off or self.base_lost_to_back_off
             if quiet_one:
                 quiet = self.quiet - 1
             self._sent(size, quiet, backoff)
             return FULL_BACKING_OFF if quiet_one else FULL
 
-        if not shown and not (structural > 0 or (changes > 0 and (settled or changed_without_metadata))):
+        # After a write whose list was too long for a frame the app is not shown, whether the app is shown this
+        # snapshot is settled by the list without metadata changes before the other is built.
+        if not self.metadata and was_pending and listed_before > max_not_raised_changes(size):
+            if changed_without_metadata == 0:
+                return NOTHING
+            shown = True
+        if pending:
+            self.pending_listed = changes
+        if not shown and not (structural > 0 or (changes > 0 and (settled or changed_without_metadata > 0))):
             if changes == 0:
                 self.base_valid = usable
                 return NOTHING
-            if changes > MAX_NOT_RAISED_CHANGES:
+            if changes > max_not_raised_changes(size):
                 return NOTHING
             self._sent(size, quiet, backoff)
             return NOT_RAISED
@@ -222,7 +259,7 @@ def rule_vectors(text):
         else:
             size, pending, cache, changes, removed, structural, changed, equals, due, quiet, backoff = line.split()
             got = rule.next(int(size), pending == "p", cache == "c", int(changes), int(removed), int(structural),
-                            changed == "y")
+                            int(changed))
             checked += 1
             if (got, rule.quiet, rule.backoff) != (due, int(quiet), int(backoff)):
                 wrong.append(f"line {number} ({name}): {line}: got {got} {rule.quiet} {rule.backoff}")
@@ -245,8 +282,19 @@ QUERY_FRAMES_LINE = re.compile(
 SHIPS = (" peerless-changes is Peerless as it ships: a query listener gets the frames the public overloads choose, "
          "which the run files show were changes-only frames (their `queryFrames:` lines). A snapshot is sent as only "
          "its changed documents, and .NET applies them to the result it kept.")
-RULE = (BACKOFF + " A snapshot under half the size of the one before it, over twice its size or more than 1,024 "
-        "documents apart from it is sent in full without asking as well, and leaves that count where it was.")
+RULE = (back_off(ships=True) + " A snapshot whose result or whose base is empty, or that is under half the size of "
+        "the one before it, over twice its size or more than 1,024 documents apart from it, is sent in full without "
+        "asking as well, and leaves that count where it was, except that a result of 32 documents or fewer that more "
+        "than doubles forgets it.")
+# The kinds of frame a row can hold (row["frame"]), and the words for them.
+FRAME_KINDS = (("changes", "changes-only"), ("full", "full"))
+
+
+def kinds_apart(rows):
+    """Rows apart by the kind of frame they measured, as (its words, its rows). One entry with no words when they are
+    not of both kinds: a median over the two is the cost of neither."""
+    apart = [(words, [row for row in rows if row.get("frame") == frame]) for frame, words in FRAME_KINDS]
+    return apart if all(of_kind for _, of_kind in apart) else [("", rows)]
 
 
 def query_frames(run, run_text, mode, rows):
@@ -303,8 +351,9 @@ EVENT_HOW = [(r"changes-only frame listing (\d+) changes", CHANGES),
              (r"full frame", FULL), (r"nothing sent", NOTHING), (r"callback", CALLBACK), (r"no callback", NO_CALLBACK)]
 EVENT_LINE = re.compile(
     r"event: ([\w-]+) (\d+) (\d+) ([\w-]+): size (\d+), (pending|settled), (cache|server); "
-    r"list (\d+) \((\d+) removed, (\d+) structural\), (changed|metadata only); (.+?)(?:; (\d+) bytes)?$")
-STEP_LINE = re.compile(r"step: ([\w-]+) (\d+) ([\w-]+) (\d+): events (\d+)-(\d+); callback-thread CPU ([\d.]+) ms$")
+    r"list (\d+) \((\d+) removed, (\d+) structural\), (\d+) without metadata changes; (.+?)(?:; (\d+) bytes)?$")
+STEP_LINE = re.compile(r"step: ([\w-]+) (\d+) ([\w-]+) (\d+): events (\d+)-(\d+); "
+                       r"callback-thread CPU (-?[\d.]+) ms without the harness's ([\d.]+) ms$")
 # In the tables' words.
 ARRIVAL_NAMES = {CHANGES: "changes-only frame", NOT_RAISED: "changes-only frame, not raised",
                  FULL_BACKING_OFF: "full frame, backing off", FULL_TOO_LONG: "full frame, too many changes to list",
@@ -326,8 +375,9 @@ def pattern_proof(run, run_text, mode, rows, frames):
     those snapshots, and, for a listener with changes-only frames, each arrived as this module's statement of the
     shims' rule sends it. The app checks the same against its own statement of the rule and fails the run; this
     does not take its word. Gives each row its event (row["event"]: the kind of the snapshot it is of, which a
-    frame the app was not shown has no other record of) and how it arrived (row["arrival"]). Returns the run's
-    events and steps, in file order, as dictionaries."""
+    frame the app was not shown has no other record of), how it arrived (row["arrival"]) and, for a listener with
+    changes-only frames, which kind of frame that was (row["frame"], as a bulk row's). Returns the run's events and
+    steps, in file order, as dictionaries."""
     outcomes = re.findall(r"^outcome: (.*)$", run_text, re.M)
     if outcomes != ["completed"]:
         sys.exit(f"{run}: a run with pattern rows whose run file does not say 'outcome: completed' "
@@ -345,7 +395,7 @@ def pattern_proof(run, run_text, mode, rows, frames):
                      "has such lines. Leave the run out.")
         event = dict(phase=found.group(1), size=int(found.group(2)), seq=int(found.group(3)), kind=found.group(4),
                      view=(int(found.group(5)), found.group(6) == "pending", found.group(7) == "cache",
-                           int(found.group(8)), int(found.group(9)), int(found.group(10)), found.group(11) == "changed"),
+                           int(found.group(8)), int(found.group(9)), int(found.group(10)), int(found.group(11))),
                      arrival=how[0], listed=int(how[1].group(1)) if how[1].groups() else None,
                      bytes=int(found.group(13)) if found.group(13) else None, rows=[])
         case = by_case.setdefault((event["phase"], event["size"]), [])
@@ -366,7 +416,7 @@ def pattern_proof(run, run_text, mode, rows, frames):
             if rule:
                 due = rule.next(*event["view"])
             else:
-                due = CALLBACK if metadata or event["seq"] == 0 or event["view"][6] else NO_CALLBACK
+                due = CALLBACK if metadata or event["seq"] == 0 or event["view"][6] > 0 else NO_CALLBACK
             if event["arrival"] != due or event["listed"] not in (None, event["view"][3]):
                 sys.exit(f"{run}: snapshot {event['seq']} of {label} ({event['kind']}) reached the listener as "
                          f"'{ARRIVAL_NAMES[event['arrival']]}'"
@@ -394,6 +444,8 @@ def pattern_proof(run, run_text, mode, rows, frames):
                      "are not of the same callbacks. Leave the run out.")
         event["rows"].append(row)
         row["event"], row["arrival"] = event["kind"], event["arrival"]
+        if frames[f"{row['phase']}-{row['size']}"][0] == "changes":
+            row["frame"] = "changes" if event["arrival"] in (CHANGES, NOT_RAISED) else "full"
     missing = [event for event in events if not event["rows"] and event["arrival"] not in (NOTHING, NO_CALLBACK)]
     if missing:
         sys.exit(f"{run}: 'event:' lines with no sample ("

@@ -15,7 +15,7 @@
 #   listeners of a lifecycle, stress or workload run, which get what an app gets in every Peerless mode);
 #   compare-ios.py refuses a run whose listeners used other frames than its mode says. After a snapshot whose change
 #   list was large (for documents changed in place: more than half of its result changed), the shim sends the next few
-#   in full without asking Firestore what changed, whatever they hold: one, then 2, 4, 8 and at most 16 each time it
+#   in full without asking Firestore what changed, whatever they hold: one, then 2 and at most 4 each time it
 #   happens again. The first snapshot it does ask about whose list is not large ends that. Its run file has a
 #   "frames:" line per query size, and the run fails unless every one-document update arrived as a changes-only frame.
 #   A size of 1 makes the shim back off there by its own rule, and so fails the run: its one document is the whole
@@ -27,7 +27,7 @@
 #   as the usual phases do, so compare runs with the same N (compare-ios.py refuses a mix). In peerless-changes the
 #   app follows the rule above through the three cases, on the one listener they share, and the run fails when a
 #   commit the rule sends as a changes-only frame arrives in full, or the other way round: every 250 commit is a
-#   changes-only frame, and the 750 and 1,000 commits are both kinds (with N 20: 5 and 1 changes-only frames, the
+#   changes-only frame, and the 750 and 1,000 commits are both kinds (with N 20: 5 and 4 changes-only frames, the
 #   rest full; the 1,000 case has fewer only because it starts where the 750 case left the back-off). The "bulk:"
 #   line of a callback that failed the run ends "; failed the check", and compare-ios.py does not read it.
 #   compare-ios.py gives each bulk case's mean cost in a section of its own. Without the argument a run does
@@ -36,21 +36,24 @@
 #   come after the usual ones and the bulk phase. The names, separated by commas:
 #     local             the app's own writes: one batch sets a field on 1, then 50, 250 and 750 of 1,000 documents
 #     local-metadata    the same, with the listener asking for metadata changes
-#     churn             20 commits that each change every document, then 24 single-document updates, twice over
+#     churn             18 commits that each change every document, then 24 single-document updates, twice over
 #     network           the network disabled and enabled again, then one update, 5 times over
 #     network-metadata  the same, with the listener asking for metadata changes
-#     limit             deletes and inserts of 1, then 50 documents under "the first 1,000 by name"
+#     limit             1, then 50 new documents in one commit that enter "the first 1,000 by name" and push as
+#                       many out
 #   -patternSize N sets the size of the result (default 1000), -patternChanged 1,50 the cases of
 #   local, local-metadata and limit, -patternRounds N how often each case runs (default 10; 5 for network,
-#   2 for churn), -patternChurn N and -patternTrickle N the churn's commits and updates (default 20
+#   2 for churn), -patternChurn N and -patternTrickle N the churn's commits and updates (default 18
 #   and 24). Their samples have the pattern as phase and the step as kind ("write-50", "ack-50", "churn",
-#   "trickle", "offline", "online", "update", "delete-1", "insert-1"; "not-raised" for a frame the app was not
+#   "trickle", "offline", "online", "update", "enter-1"; "not-raised" for a frame the app was not
 #   shown). The run file has an "event:" line per snapshot of the query, saying what it held and how it reached
-#   the listener, and a "step:" line per step with the CPU time the callback thread used over it. In
+#   the listener, and a "step:" line per step with the CPU time the callback thread used over it, without and apart
+#   from what the benchmark itself did there (counting values, keeping samples). In
 #   peerless-changes the app follows the shim's rule snapshot by snapshot and fails the run when a frame is not
 #   the kind the rule sends. compare-ios.py checks the lines against its own statement of the rule, refuses
 #   to pool runs whose "patterns:" lines differ, and prints the patterns' sections. For the single-document update
-#   at other result sizes, give the usual phases those sizes (-sizes 100,1000,5000,10000).
+#   at other result sizes, give the usual phases those sizes (-sizes 1000,5000,10000): their samples have the allocated
+#   bytes and the collections of each update as well.
 #   Add -fullQueryFrames YES to set the app's AdamE.Firestore.Peerless.FullQueryFrames switch, as an app
 #   that wants full frames does: the lifecycle, stress and workload listeners then get full frames (the run file's
 #   "queryFrames:" line says so), and a peerless-changes run fails, since it could not measure what its name says.

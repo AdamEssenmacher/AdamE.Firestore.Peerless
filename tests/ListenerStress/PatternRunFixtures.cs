@@ -21,10 +21,12 @@ using AdamE.Firestore.Peerless.Benchmarks;
 /// </remarks>
 internal static class PatternRunFixtures
 {
-    // Small enough to read, large enough for every branch: an acknowledgement of 50 documents is too long a list
-    // for a frame the app is not shown (32), and 12 commits of churn take the back-off past 4.
+    // Small enough to read, large enough for every branch. Of 200 documents, an acknowledgement of 50 is the longest
+    // list for a frame the app is not shown (a quarter of the result), and one of 80 is too long. 80 documents that
+    // enter under the limit push as many out, which is a large list and starts a back-off. 12 commits of churn end in
+    // the middle of a back-off of 4, so the trickle begins with full frames.
     private static readonly PatternPlan Plan = PatternPlan.Parse(
-        "local,local-metadata,churn,network,network-metadata,limit", size: 100, changed: "1,50", rounds: 2, churn: 12,
+        "local,local-metadata,churn,network,network-metadata,limit", size: 200, changed: "1,50,80", rounds: 2, churn: 12,
         trickle: 10)!;
 
     public static readonly string[] Modes = ["peered-changes", "peerless-direct", "peerless-changes"];
@@ -70,7 +72,7 @@ internal static class PatternRunFixtures
 
     private sealed record Sample(
         int Documents, long DoneTimestamp, bool NotRaised, FrameCounts? Frames, int? FrameBytes, long[] Versions,
-        bool FromCache, int Converted) : IPatternSample
+        bool FromCache, int Converted, int Listed) : IPatternSample
     {
         public string? Error => null;
     }
@@ -84,7 +86,8 @@ internal static class PatternRunFixtures
             _ => PatternFrames.Changes,
         };
 
-        private readonly Dictionary<string, SortedDictionary<string, long>> store = new(StringComparer.Ordinal);
+        // The collections: document id to the document's name and version.
+        private readonly Dictionary<string, SortedDictionary<string, (string Name, long Version)>> store = new(StringComparer.Ordinal);
         private readonly StringBuilder run = new();
         private readonly StringBuilder samples = new(
             "phase,size,seq,kind,from_cache,documents,values,main_thread,wall_us,thread_cpu_us,alloc_bytes,"
@@ -95,7 +98,9 @@ internal static class PatternRunFixtures
         private Listener? listening;
 
         // What the callback thread has done so far, in made-up milliseconds: so much a snapshot, so much a callback.
+        // And what of that was the harness's own work: the watching listener, and the end of a measured callback.
         private double cpu;
+        private double harness;
 
         public IEnumerable<(string Name, string Text)> Files() =>
         [
@@ -108,10 +113,10 @@ internal static class PatternRunFixtures
 
         public Task SeedBatchAsync(string collection, int start, int count)
         {
-            if (!store.TryGetValue(collection, out SortedDictionary<string, long>? documents))
-                store[collection] = documents = new SortedDictionary<string, long>(StringComparer.Ordinal);
+            if (!store.TryGetValue(collection, out SortedDictionary<string, (string Name, long Version)>? documents))
+                store[collection] = documents = new SortedDictionary<string, (string Name, long Version)>(StringComparer.Ordinal);
             for (int index = start; index < start + count; index++)
-                documents[BenchmarkPlan.DocumentId(index)] = 1;
+                documents[BenchmarkPlan.DocumentId(index)] = ((string)SeedSpec.Document(index)["name"]!, 1);
             return Task.CompletedTask;
         }
 
@@ -156,18 +161,16 @@ internal static class PatternRunFixtures
 
             public string Collection => collection;
 
-            // The query's result: the whole collection, or its first documents by name.
-            public long[] View()
-            {
-                IEnumerable<long> versions = owner.store[collection].Values;
-                return [.. limit > 0 ? versions.Take(limit) : versions];
-            }
+            public bool Limited => limit > 0;
 
-            public string[] Ids()
-            {
-                IEnumerable<string> ids = owner.store[collection].Keys;
-                return [.. limit > 0 ? ids.Take(limit) : ids];
-            }
+            // The query's result: the whole collection by document id, or its first documents by name.
+            private IEnumerable<KeyValuePair<string, (string Name, long Version)>> Result() => limit > 0
+                ? owner.store[collection].OrderBy(document => document.Value.Name, StringComparer.Ordinal).Take(limit)
+                : owner.store[collection];
+
+            public long[] View() => [.. Result().Select(document => document.Value.Version)];
+
+            public string[] Ids() => [.. Result().Select(document => document.Key)];
 
             // One snapshot of the view: the watching listener hears of it, then the measured one, if it is called.
             public void Deliver(in ViewSnapshot snapshot)
@@ -175,6 +178,7 @@ internal static class PatternRunFixtures
                 FromCache = snapshot.FromCache;
                 _ = Events.Writer.TryWrite(new ViewEvent(snapshot.Size, snapshot.Pending, snapshot.FromCache));
                 owner.cpu += 0.125;
+                owner.harness += 0.125;
                 FrameDue? due = shim?.Next(snapshot);
                 bool called = due is { } frame ? frame != FrameDue.Nothing : snapshot.Raised(metadata, first);
                 bool initial = first;
@@ -188,9 +192,11 @@ internal static class PatternRunFixtures
 
                 long[] versions = View();
                 int? bytes = null;
+                // The changes the shim had the SDK list, for a frame made from them.
+                int changesListed = 0;
                 // What the callback converted: every document, or the ones the snapshot listed.
                 int converted = initial ? snapshot.Size : owner.frames == PatternFrames.Binding
-                    ? (snapshot.ChangedWithoutMetadata ? snapshot.Changes - snapshot.Removed : 0)
+                    ? (snapshot.ChangedWithoutMetadata > 0 ? snapshot.Changes - snapshot.Removed : 0)
                     : snapshot.Size;
                 if (due is { } sent)
                 {
@@ -199,6 +205,7 @@ internal static class PatternRunFixtures
                         Counts.Full + (listed ? 0 : 1), Counts.Changes + (listed ? 1 : 0),
                         Counts.Applied + (listed ? snapshot.Changes : 0), Counts.NotRaised + (sent == FrameDue.NotRaised ? 1 : 0));
                     converted = listed ? snapshot.Changes - snapshot.Removed : snapshot.Size;
+                    changesListed = listed ? snapshot.Changes : 0;
                     bytes = 64 + (listed ? 40 * snapshot.Removed : 0) + 700 * converted;
                 }
                 else if (owner.frames == PatternFrames.Full)
@@ -208,11 +215,12 @@ internal static class PatternRunFixtures
                     bytes = 64 + 700 * snapshot.Size;
                 }
 
-                owner.cpu += 0.25 + 0.03125 * converted;
+                owner.cpu += 0.25 + 0.03125 * converted + 0.0078125 * changesListed + 0.0625;
+                owner.harness += 0.0625;
                 Latest = versions;
                 _ = Samples.Writer.TryWrite(new Sample(
                     snapshot.Size, Stopwatch.GetTimestamp(), due == FrameDue.NotRaised, shim is null ? null : Counts, bytes,
-                    versions, snapshot.FromCache, converted));
+                    versions, snapshot.FromCache, converted, changesListed));
             }
         }
 
@@ -227,7 +235,7 @@ internal static class PatternRunFixtures
             Listener listener = Listening(collection);
             int changed = Apply(listener, documentIds, version);
             listener.Deliver(new ViewSnapshot(listener.View().Length, Pending: false, listener.FromCache, changed,
-                Removed: 0, Structural: 0, ChangedWithoutMetadata: changed > 0));
+                Removed: 0, Structural: 0, ChangedWithoutMetadata: changed));
             return Task.CompletedTask;
         };
 
@@ -235,7 +243,7 @@ internal static class PatternRunFixtures
         {
             var inView = new HashSet<string>(listener.Ids(), StringComparer.Ordinal);
             foreach (string documentId in documentIds)
-                store[listener.Collection][documentId] = version;
+                store[listener.Collection][documentId] = store[listener.Collection][documentId] with { Version = version };
             return documentIds.Count(inView.Contains);
         }
 
@@ -252,48 +260,48 @@ internal static class PatternRunFixtures
             Listener listener = Listening(collection);
             int changed = Apply(listener, documentIds, version);
             int size = listener.View().Length;
-            listener.Deliver(new ViewSnapshot(size, Pending: true, listener.FromCache, changed, 0, 0, ChangedWithoutMetadata: true));
-            listener.Deliver(new ViewSnapshot(size, Pending: false, listener.FromCache, changed, 0, 0, ChangedWithoutMetadata: false));
+            listener.Deliver(new ViewSnapshot(size, Pending: true, listener.FromCache, changed, 0, 0, ChangedWithoutMetadata: changed));
+            listener.Deliver(new ViewSnapshot(size, Pending: false, listener.FromCache, changed, 0, 0, ChangedWithoutMetadata: 0));
             return Task.CompletedTask;
         };
 
-        // Documents leave or join the collection: what leaves the result is removed, what the limit lets in is added.
-        private Func<Task> Restructure(string collection, Action<SortedDictionary<string, long>> change) => () =>
+        // New documents that enter a limited query's result, each pushing one out at its end: one snapshot, which is
+        // all the SDKs give for it. A document that is in the collection already, or that sorts past the limit, would
+        // give another (a result a document leaves by itself comes from the cache first, and again once the document
+        // has been looked up), so those are refused here and not made up.
+        public Func<Task> PrepareEnter(string collection, IReadOnlyList<EnteringDocument> documents, long version) => () =>
         {
             Listener listener = Listening(collection);
             string[] before = listener.Ids();
-            change(store[collection]);
+            foreach (EnteringDocument document in documents)
+            {
+                if (!store[collection].TryAdd(BenchmarkPlan.DocumentId(document.Index), (document.Name, version)))
+                    throw new InvalidOperationException($"{collection} already has a document {document.Index}.");
+            }
+
             string[] after = listener.Ids();
             int removed = before.Except(after, StringComparer.Ordinal).Count();
             int added = after.Except(before, StringComparer.Ordinal).Count();
+            if (!listener.Limited || added != documents.Count || removed != documents.Count)
+            {
+                throw new InvalidOperationException(
+                    $"Of {documents.Count} new documents of {collection}, {added} entered the result and {removed} left it.");
+            }
+
             listener.Deliver(new ViewSnapshot(after.Length, Pending: false, listener.FromCache, removed + added, removed,
-                Structural: removed + added, ChangedWithoutMetadata: removed + added > 0));
+                Structural: removed + added, ChangedWithoutMetadata: removed + added));
             return Task.CompletedTask;
         };
-
-        public Func<Task> PrepareDelete(string collection, IReadOnlyList<string> documentIds) =>
-            Restructure(collection, documents =>
-            {
-                foreach (string documentId in documentIds)
-                    documents.Remove(documentId);
-            });
-
-        public Func<Task> PrepareInsert(string collection, IReadOnlyList<int> indexes) =>
-            Restructure(collection, documents =>
-            {
-                foreach (int index in indexes)
-                    documents[BenchmarkPlan.DocumentId(index)] = 1;
-            });
 
         public Task SetNetworkAsync(bool enabled)
         {
             Listener listener = listening ?? throw new InvalidOperationException("Nothing listens.");
             listener.Deliver(new ViewSnapshot(listener.View().Length, Pending: false, FromCache: !enabled, Changes: 0,
-                Removed: 0, Structural: 0, ChangedWithoutMetadata: false));
+                Removed: 0, Structural: 0, ChangedWithoutMetadata: 0));
             return Task.CompletedTask;
         }
 
-        public Task<double> CallbackThreadCpuAsync() => Task.FromResult(cpu);
+        public Task<CallbackThreadCpu> CallbackThreadCpuAsync() => Task.FromResult(new CallbackThreadCpu(cpu, harness));
 
         public int AtVersion(Sample sample, object? latest, long version) => sample.Versions.Count(held => held == version);
 
@@ -311,8 +319,8 @@ internal static class PatternRunFixtures
         // is left out: it is the one thing here a clock would decide.
         public void Record(string phase, int size, int sequence, string kind, Sample sample, double? writeToDoneMilliseconds)
         {
-            int wall = (sample.NotRaised ? 15 : 40) + 30 * sample.Converted;
-            int encode = sample.FrameBytes is null ? 0 : 10 + 12 * sample.Converted;
+            int encode = sample.FrameBytes is null ? 0 : 10 + 12 * sample.Converted + 10 * sample.Listed;
+            int wall = (sample.NotRaised ? 15 : 40) + 30 * sample.Converted + 10 * sample.Listed;
             string native = sample.FrameBytes is int bytes
                 ? string.Create(CultureInfo.InvariantCulture, $"{bytes},{encode},{encode},{encode + 5},{encode},{encode},{encode / 2},{encode + 5},{wall - encode - 5}")
                 : ",,,,,,,,";
@@ -323,6 +331,10 @@ internal static class PatternRunFixtures
         }
 
         public void Report(string message)
+        {
+        }
+
+        public void Progress(string message)
         {
         }
 

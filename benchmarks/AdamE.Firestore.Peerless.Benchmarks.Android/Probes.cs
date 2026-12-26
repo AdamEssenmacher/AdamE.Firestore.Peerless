@@ -17,7 +17,7 @@ internal readonly record struct ProbeReading(
 {
     public static ProbeReading Take() => new(
         Stopwatch.GetTimestamp(),
-        global::Android.OS.Debug.ThreadCpuTimeNanos(),
+        Probes.ThreadCpuNanos(),
         GC.GetAllocatedBytesForCurrentThread(),
         JniEnvironment.Runtime.GlobalReferenceCount,
         JniEnvironment.Runtime.WeakGlobalReferenceCount,
@@ -29,6 +29,9 @@ internal readonly record struct ProbeReading(
 
 internal static class Probes
 {
+    /// <summary>CPU time the calling thread has used, in nanoseconds.</summary>
+    public static long ThreadCpuNanos() => global::Android.OS.Debug.ThreadCpuTimeNanos();
+
     public static double Microseconds(long from, long to) =>
         (to - from) * 1_000_000.0 / Stopwatch.Frequency;
 

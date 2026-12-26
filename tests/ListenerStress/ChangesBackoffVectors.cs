@@ -47,7 +47,7 @@ internal static class ChangesBackoffVectors
                 throw new InvalidOperationException($"{path}:{number}: not a snapshot of a case with options: {line}");
             var snapshot = new ViewSnapshot(
                 Number(words[0]), words[1] == "p", words[2] == "c", Number(words[3]), Number(words[4]), Number(words[5]),
-                words[6] == "y");
+                Number(words[6]));
             string due = rule.Next(snapshot) switch
             {
                 FrameDue.ChangesOnly => "changes",
@@ -67,7 +67,7 @@ internal static class ChangesBackoffVectors
         }
 
         // A file that lost its cases would pass as well as one that holds.
-        if (checkedSnapshots < 150)
+        if (checkedSnapshots < 300)
             throw new InvalidOperationException($"{path}: only {checkedSnapshots} snapshots to check.");
         return checkedSnapshots;
     }

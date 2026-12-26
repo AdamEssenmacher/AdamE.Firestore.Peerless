@@ -31,6 +31,27 @@ internal interface IPatternSample : IBenchmarkSample
     int? FrameBytes { get; }
 }
 
+/// <summary>
+/// CPU time the harness's own work has taken of the callback thread in a pattern phase, so that a step's figure can
+/// leave it out: counting what a snapshot held, building and publishing its sample, and the listener that watches the
+/// view. Everything a callback does after its last probe, in other words. Added to and read on that thread only.
+/// </summary>
+internal sealed class HarnessWork
+{
+    public long Nanos { get; private set; }
+
+    /// <summary>Adds what the thread used between two readings of its CPU clock.</summary>
+    public void Add(long fromNanos, long toNanos) => Nanos += toNanos - fromNanos;
+}
+
+/// <summary>What the callback thread has used so far, in milliseconds of CPU time.</summary>
+/// <param name="Total">All of it.</param>
+/// <param name="Harness">Of that, the harness's own work (<see cref="HarnessWork"/>).</param>
+internal readonly record struct CallbackThreadCpu(double Total, double Harness);
+
+/// <summary>A document written into the limit pattern's query: its index (<see cref="SeedSpec.Document"/>) and name.</summary>
+internal readonly record struct EnteringDocument(int Index, string Name);
+
 /// <summary>How a pattern phase's measured listener gets its snapshots, in the words the run file uses.</summary>
 internal static class PatternFrames
 {
@@ -88,23 +109,20 @@ internal interface IPatternPlatform<TSample> : IBulkChangePlatform<TSample>
     /// </summary>
     Func<Task> PrepareLocalUpdate(string collection, IReadOnlyList<string> documentIds, long version);
 
-    /// <summary>Prepares deleting documents in one commit, outside the measured instance.</summary>
-    Func<Task> PrepareDelete(string collection, IReadOnlyList<string> documentIds);
-
     /// <summary>
-    /// Prepares writing <see cref="SeedSpec.Document"/> for these indexes in one commit, outside the measured
-    /// instance: documents that were deleted are there again as they were seeded.
+    /// Prepares writing documents the collection does not have yet in one commit, outside the measured instance:
+    /// each is its index's <see cref="SeedSpec.Document"/> under the name given, at <paramref name="version"/>.
     /// </summary>
-    Func<Task> PrepareInsert(string collection, IReadOnlyList<int> indexes);
+    Func<Task> PrepareEnter(string collection, IReadOnlyList<EnteringDocument> documents, long version);
 
     /// <summary>Disables or enables the measured instance's network.</summary>
     Task SetNetworkAsync(bool enabled);
 
     /// <summary>
-    /// Takes one turn of the callback thread and returns the CPU time that thread has used so far, in milliseconds.
-    /// Everything queued on the thread before the call has run when the task completes.
+    /// Takes one turn of the callback thread and returns the CPU time that thread has used so far. Everything queued
+    /// on the thread before the call has run when the task completes.
     /// </summary>
-    Task<double> CallbackThreadCpuAsync();
+    Task<CallbackThreadCpu> CallbackThreadCpuAsync();
 
     /// <summary>
     /// How many documents of what the listener holds are at <paramref name="version"/>: counted in the result this
@@ -114,6 +132,12 @@ internal interface IPatternPlatform<TSample> : IBulkChangePlatform<TSample>
 
     /// <summary>Writes a line to the run file.</summary>
     void Note(string key, string value);
+
+    /// <summary>
+    /// Writes a progress line to the log only. <see cref="IBenchmarkPlatform{TSample}.Report"/> also shows it on
+    /// screen, and laying that out and drawing it is work of the callback thread, which a step's CPU figure would hold.
+    /// </summary>
+    void Progress(string message);
 }
 
 /// <summary>
@@ -143,13 +167,17 @@ internal sealed record PatternPlan(
     /// <summary>The same with metadata changes asked for, so each change of isFromCache is a callback.</summary>
     public const string NetworkMetadata = "network-metadata";
 
-    /// <summary>Documents deleted from and put back into a query ordered by <c>name</c> and limited to its size.</summary>
+    /// <summary>New documents that enter a query ordered by <c>name</c> and limited to its size, pushing others out.</summary>
     public const string Limit = "limit";
 
     public static readonly string[] Known = [Local, LocalMetadata, ChurnPattern, Network, NetworkMetadata, Limit];
 
     public const int DefaultSize = 1000;
-    public const int DefaultChurn = 20;
+
+    // The shim asks about commits 1, 3, 6, 11 and 16 of the churn and sends the four after 16 in full without
+    // asking. A churn of 18 ends in the middle of those, so two of the trickle's updates go in full, about the average
+    // over churns of every length; one of 20 would show none.
+    public const int DefaultChurn = 18;
     public const int DefaultTrickle = 24;
 
     /// <summary>
@@ -189,7 +217,7 @@ internal sealed record PatternPlan(
 
     /// <summary>
     /// How many documents one step of <paramref name="pattern"/> changes, case by case. <c>patternChanged</c> sets
-    /// the cases of the patterns that have them: the local writes, and the deletes and inserts.
+    /// the cases of the patterns that have them: the local writes, and the documents that enter under a limit.
     /// </summary>
     public IReadOnlyList<int> ChangedFor(string pattern) => pattern switch
     {
@@ -218,8 +246,8 @@ internal sealed record PatternPlan(
             + $"of {Size} documents, then {Trickle} single-document updates",
         Network or NetworkMetadata => $"{pattern}: {RoundsFor(pattern)} rounds of network off, on and one update, "
             + $"{Size} documents",
-        Limit => $"{pattern}: {RoundsFor(pattern)} deletes and inserts each of {string.Join(", ", ChangedFor(pattern))} "
-            + $"documents, first {Size} by name",
+        Limit => $"{pattern}: {RoundsFor(pattern)} commits each of {string.Join(", ", ChangedFor(pattern))} new documents "
+            + $"that enter the first {Size} by name",
         _ => $"{pattern}: {RoundsFor(pattern)} writes each of {string.Join(", ", ChangedFor(pattern))} of {Size} documents",
     }));
 }
@@ -242,8 +270,11 @@ internal sealed record PatternPlan(
 /// changes-only frames the shim's rule, restated in <see cref="ChangesBackoff"/>, then says how each must arrive, and
 /// a frame of another kind fails the run. The run file gets an <c>event:</c> line per snapshot of the view (what it
 /// was, and how the measured listener got it) and a <c>step:</c> line per step with the CPU time the callback thread
-/// used over the whole step: the callbacks, and the shim's work for snapshots it sent nothing for, which no sample
-/// has. The comparison scripts replay the <c>event:</c> lines through their own statement of the rule.
+/// used over the whole step, less the harness's own work there (<see cref="HarnessWork"/>, which the line gives apart).
+/// What is left is the callbacks, the shim's work for snapshots it sent nothing for, which no sample has, and the
+/// SDK's and the binding's own part in handing each snapshot to both listeners. It also holds the thread's turns the
+/// driver takes to read that clock, which are the same in every mode. The comparison scripts replay the <c>event:</c>
+/// lines through their own statement of the rule.
 /// </para>
 /// <para>
 /// Settle points: before listening, after the initial snapshot, after the last step of each case
@@ -283,7 +314,7 @@ internal static class PatternPhases
     // for metadata changes is not called for the second.
     private static Task LocalAsync<TSample>(IPatternPlatform<TSample> platform, PatternPlan plan, string phase, bool metadata)
         where TSample : class, IPatternSample =>
-        ListenAsync(platform, phase, plan.Size, plan.Size, limit: 0, metadata, async driver =>
+        ListenAsync(platform, phase, plan.Size, limit: 0, metadata, async driver =>
         {
             int size = plan.Size;
             int rounds = plan.RoundsFor(phase);
@@ -296,23 +327,23 @@ internal static class PatternPhases
                     Func<Task> write = platform.PrepareLocalUpdate(driver.Collection, Spread(changed, size, round), version);
                     await driver.StepAsync($"write-{changed}", round, settle: round == rounds, write,
                         new PatternEvent($"write-{changed}", new ViewSnapshot(size, Pending: true, FromCache: false,
-                            changed, Removed: 0, Structural: 0, ChangedWithoutMetadata: true), version, changed),
+                            changed, Removed: 0, Structural: 0, ChangedWithoutMetadata: changed), version, changed),
                         new PatternEvent($"ack-{changed}", new ViewSnapshot(size, Pending: false, FromCache: false,
-                            changed, Removed: 0, Structural: 0, ChangedWithoutMetadata: false), version, changed))
+                            changed, Removed: 0, Structural: 0, ChangedWithoutMetadata: 0), version, changed))
                         .ConfigureAwait(false);
                 }
             }
         });
 
     // Churn, then a trickle: commits from outside that each change most of the result, then updates of one
-    // document. After the churn the shim is backing off, so the first updates of the trickle are sent in full
-    // however little they hold; how many is what the back-off's maximum decides. No settle point comes between
-    // the two, so the first updates of the trickle are measured as an app would meet them.
+    // document. When the churn ends while the shim is backing off, the first updates of the trickle are sent in
+    // full however little they hold; how many that can be is what the back-off's maximum decides. No settle point
+    // comes between the two, so the first updates of the trickle are measured as an app would meet them.
     private static Task ChurnAsync<TSample>(IPatternPlatform<TSample> platform, PatternPlan plan)
         where TSample : class, IPatternSample
     {
         const string phase = PatternPlan.ChurnPattern;
-        return ListenAsync(platform, phase, plan.Size, plan.Size, limit: 0, metadata: false, async driver =>
+        return ListenAsync(platform, phase, plan.Size, limit: 0, metadata: false, async driver =>
         {
             int size = plan.Size;
             int changed = plan.ChangedFor(phase)[0];
@@ -345,7 +376,7 @@ internal static class PatternPhases
     // Then one update from outside, to show what the first change after it costs.
     private static Task NetworkAsync<TSample>(IPatternPlatform<TSample> platform, PatternPlan plan, string phase, bool metadata)
         where TSample : class, IPatternSample =>
-        ListenAsync(platform, phase, plan.Size, plan.Size, limit: 0, metadata, async driver =>
+        ListenAsync(platform, phase, plan.Size, limit: 0, metadata, async driver =>
         {
             int size = plan.Size;
             int rounds = plan.RoundsFor(phase);
@@ -353,10 +384,10 @@ internal static class PatternPhases
             {
                 await driver.StepAsync("offline", round, settle: false, () => platform.SetNetworkAsync(false),
                     new PatternEvent("offline", new ViewSnapshot(size, Pending: false, FromCache: true, Changes: 0,
-                        Removed: 0, Structural: 0, ChangedWithoutMetadata: false))).ConfigureAwait(false);
+                        Removed: 0, Structural: 0, ChangedWithoutMetadata: 0))).ConfigureAwait(false);
                 await driver.StepAsync("online", round, settle: false, () => platform.SetNetworkAsync(true),
                     new PatternEvent("online", new ViewSnapshot(size, Pending: false, FromCache: false, Changes: 0,
-                        Removed: 0, Structural: 0, ChangedWithoutMetadata: false))).ConfigureAwait(false);
+                        Removed: 0, Structural: 0, ChangedWithoutMetadata: 0))).ConfigureAwait(false);
                 long version = round + 1;
                 string documentId = BenchmarkPlan.DocumentId(BenchmarkPhases.UpdatedIndex(round, size));
                 await driver.StepAsync("update", round, settle: round == rounds,
@@ -365,41 +396,84 @@ internal static class PatternPhases
             }
         });
 
-    // Deletes and inserts under an ordered query with a limit. The query is the first `size` documents by name, of
-    // a collection that holds more. Deleting documents of the result lets as many in at its end; writing them
-    // again puts them back where they were and pushes those out. Either way the view gives one snapshot of the same
-    // size whose change list has a removal and an addition for each document: nothing is replaced where it is.
+    // Documents that enter an ordered query with a limit. The query is the first `size` documents by name. Each
+    // commit writes documents that are new to the collection and whose names sort inside that result, so the limit
+    // pushes as many out at its end, and the view gives one snapshot of the same size whose change list has a removal
+    // and an addition for each document: nothing is replaced where it is.
+    //
+    // Nothing is ever taken out of the result. When a document leaves it by itself (deleted, or moved past the
+    // limit), the view first gives the old result from the cache and the new one only once the SDK has looked that
+    // document up, and for several documents in as many snapshots as the lookups happen to take.
     private static Task LimitAsync<TSample>(IPatternPlatform<TSample> platform, PatternPlan plan)
         where TSample : class, IPatternSample
     {
         const string phase = PatternPlan.Limit;
-        IReadOnlyList<int> cases = plan.ChangedFor(phase);
-        return ListenAsync(platform, phase, plan.Size, plan.Size + cases.Max(), plan.Size, metadata: false, async driver =>
+        return ListenAsync(platform, phase, plan.Size, plan.Size, metadata: false, async driver =>
         {
             int size = plan.Size;
             int rounds = plan.RoundsFor(phase);
-            foreach (int changed in cases)
+            var window = new LimitWindow(size);
+            // Counted over all cases: no commit writes a document or a version another one did.
+            int commit = 0;
+            foreach (int changed in plan.ChangedFor(phase))
             {
-                var both = new ViewSnapshot(size, Pending: false, FromCache: false, Changes: 2 * changed,
-                    Removed: changed, Structural: 2 * changed, ChangedWithoutMetadata: true);
                 for (int round = 1; round <= rounds; round++)
                 {
-                    int[] indexes = [.. Enumerable.Range(0, changed).Select(index => SpreadIndex(index, changed, size, round))];
-                    string[] documentIds = [.. indexes.Select(BenchmarkPlan.DocumentId)];
-                    await driver.StepAsync($"delete-{changed}", round, settle: false,
-                        platform.PrepareDelete(driver.Collection, documentIds),
-                        new PatternEvent($"delete-{changed}", both)).ConfigureAwait(false);
-                    await driver.StepAsync($"insert-{changed}", round, settle: round == rounds,
-                        platform.PrepareInsert(driver.Collection, indexes),
-                        new PatternEvent($"insert-{changed}", both)).ConfigureAwait(false);
+                    commit++;
+                    long version = commit + 1;
+                    Func<Task> write = platform.PrepareEnter(driver.Collection, window.Enter(changed, commit), version);
+                    await driver.StepAsync($"enter-{changed}", round, settle: round == rounds, write,
+                        new PatternEvent($"enter-{changed}", new ViewSnapshot(size, Pending: false, FromCache: false,
+                            Changes: 2 * changed, Removed: changed, Structural: 2 * changed,
+                            ChangedWithoutMetadata: 2 * changed), version, changed)).ConfigureAwait(false);
                 }
             }
         });
     }
 
+    /// <summary>
+    /// The names in the limit pattern's result, in order: the first <paramref name="size"/> of the collection. The
+    /// collection starts with exactly that many documents, and every one written after them enters the result.
+    /// </summary>
+    internal sealed class LimitWindow(int size)
+    {
+        private readonly List<string> names =
+            [.. Enumerable.Range(0, size).Select(index => (string)SeedSpec.Document(index)["name"]!)];
+
+        private int nextIndex = size;
+
+        /// <summary>
+        /// The documents of commit number <paramref name="commit"/> (from 1, each number once): <paramref name="count"/>
+        /// new ones, spread evenly over the documents that stay. Those are all but the last <paramref name="count"/>,
+        /// which the limit pushes out.
+        /// </summary>
+        public EnteringDocument[] Enter(int count, int commit)
+        {
+            int kept = names.Count - count;
+            names.RemoveRange(kept, count);
+            var entering = new EnteringDocument[count];
+            for (int index = 0; index < count; index++)
+            {
+                // Straight after the document it is put behind: a name sorts before every other that begins with it,
+                // and the number falls from commit to commit, so it also sorts before the ones earlier commits put
+                // there. With nothing kept, before every seeded name.
+                string behind = kept == 0
+                    ? string.Empty
+                    : names[(int)(((long)index * kept / count + BenchmarkPhases.UpdatedIndex(commit, kept)) % kept)];
+                entering[index] = new EnteringDocument(nextIndex++,
+                    string.Create(CultureInfo.InvariantCulture, $"{behind}.{99999 - commit:D5}.{index:D5}"));
+            }
+
+            names.AddRange(entering.Select(document => document.Name));
+            // Firestore orders strings by their UTF-8 bytes, which for these is this order.
+            names.Sort(StringComparer.Ordinal);
+            return entering;
+        }
+    }
+
     // A commit from outside that changes documents where they are: nothing pending, from the server.
     private static ViewSnapshot InPlace(int size, int changed) =>
-        new(size, Pending: false, FromCache: false, changed, Removed: 0, Structural: 0, ChangedWithoutMetadata: true);
+        new(size, Pending: false, FromCache: false, changed, Removed: 0, Structural: 0, ChangedWithoutMetadata: changed);
 
     // Spread evenly over the result, and a different set each round (as the bulk phase picks them).
     private static int SpreadIndex(int index, int changed, int size, int round) =>
@@ -411,13 +485,13 @@ internal static class PatternPhases
     // One phase: seed, listen, take the initial snapshot, run the steps, remove the listeners. The usual phases'
     // settle points around it.
     private static async Task ListenAsync<TSample>(
-        IPatternPlatform<TSample> platform, string phase, int size, int seeded, int limit, bool metadata,
+        IPatternPlatform<TSample> platform, string phase, int size, int limit, bool metadata,
         Func<Driver<TSample>, Task> steps)
         where TSample : class, IPatternSample
     {
         string collection = $"{phase}-{size}";
         platform.Report($"{phase} {size}: seeding");
-        await BenchmarkPhases.SeedAsync(platform, collection, seeded).ConfigureAwait(false);
+        await BenchmarkPhases.SeedAsync(platform, collection, size).ConfigureAwait(false);
         await platform.SettleAsync(phase, size, "before-listen").ConfigureAwait(false);
 
         platform.Report($"{phase} {size}: listening");
@@ -472,10 +546,10 @@ internal static class PatternPhases
         /// </summary>
         public async Task StepAsync(string name, int number, bool settle, Func<Task> action, params PatternEvent[] events)
         {
-            platform.Report($"{phase} {size}: {name} {number}");
+            platform.Progress($"{phase} {size}: {name} {number}");
             NothingWaiting($"before {name} {number}");
             int from = sequence + 1;
-            double cpu = await platform.CallbackThreadCpuAsync().ConfigureAwait(false);
+            CallbackThreadCpu before = await platform.CallbackThreadCpuAsync().ConfigureAwait(false);
             long written = Stopwatch.GetTimestamp();
             // Not awaited yet: a write through the measured instance completes when the server has acknowledged it,
             // which is after the snapshots it gives.
@@ -493,9 +567,12 @@ internal static class PatternPhases
             }
 
             await done.WaitAsync(SnapshotTimeout).ConfigureAwait(false);
-            double used = await platform.CallbackThreadCpuAsync().ConfigureAwait(false) - cpu;
+            CallbackThreadCpu after = await platform.CallbackThreadCpuAsync().ConfigureAwait(false);
+            double harness = after.Harness - before.Harness;
+            double used = after.Total - before.Total - harness;
             platform.Note("step", string.Create(CultureInfo.InvariantCulture,
-                $"{phase} {size} {name} {number}: events {from}-{sequence}; callback-thread CPU {used:F3} ms"));
+                $"{phase} {size} {name} {number}: events {from}-{sequence}; callback-thread CPU {used:F3} ms "
+                + $"without the harness's {harness:F3} ms"));
             if (settle)
             {
                 await platform.SettleAsync(phase, size, $"after-step-{sequence}").ConfigureAwait(false);
@@ -575,7 +652,7 @@ internal static class PatternPhases
             Note(step.Kind, string.Create(CultureInfo.InvariantCulture,
                 $"size {expected.Size}, {Words(expected.Pending, expected.FromCache)}; list {expected.Changes} "
                 + $"({expected.Removed} removed, {expected.Structural} structural), "
-                + $"{(expected.ChangedWithoutMetadata ? "changed" : "metadata only")}; {how}")
+                + $"{expected.ChangedWithoutMetadata} without metadata changes; {how}")
                 + (sample?.FrameBytes is int bytes ? string.Create(CultureInfo.InvariantCulture, $"; {bytes} bytes") : string.Empty)
                 + (wrong is null ? string.Empty : "; failed the check"));
             if (wrong is not null)

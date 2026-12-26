@@ -149,6 +149,9 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
     // The listener now being measured is a pattern phase's, which checks each of its callbacks itself.
     private bool patternListening;
 
+    // What the harness's own work has taken of the callback thread, for the pattern phases' steps.
+    private readonly HarnessWork harness = new();
+
     // What the listeners of the harnesses that listen as an app does were sent (see FrameTotals).
     private readonly FrameTotals workloadFrames = new();
 
@@ -367,6 +370,7 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
             var sampler = new PeeredSampler
             {
                 Changes = options.Mode == ListenMode.PeeredChanges ? new ChangedDocuments() : null,
+                Harness = harness,
             };
             IListenerRegistration registration = metadata
                 ? query.AddSnapshotListener(MetadataChanges.Include!, sampler)
@@ -385,7 +389,7 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
         }
 
         QueryFrameState? state = frames == QueryFrames.Full ? null : new QueryFrameState();
-        var peerless = new PeerlessSampler { Frames = state };
+        var peerless = new PeerlessSampler { Frames = state, Harness = harness };
         IDisposable listener = PeerlessListener.Listen(query, peerless.OnSnapshot, peerless.OnError, Delivery, peerless,
             includeMetadataChanges: metadata, frames: frames, state: state);
         return (new NotedRegistration(listener, () =>
@@ -1142,7 +1146,7 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
             using Query? ordered = limit > 0 ? target.OrderBy("name") : null;
             using Query? limited = ordered?.Limit(limit);
             Query query = limited ?? target;
-            var watcher = new ViewWatcher();
+            var watcher = new ViewWatcher(harness);
             IListenerRegistration watching = query.AddSnapshotListener(MetadataChanges.Include!, watcher);
             var watched = new PeeredWatch(watching, watcher);
             try
@@ -1211,19 +1215,16 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
         };
     }
 
-    public Func<Task> PrepareDelete(string collection, IReadOnlyList<string> documentIds) =>
-        Emulator.PrepareDeletes(collection, documentIds);
-
-    public Func<Task> PrepareInsert(string collection, IReadOnlyList<int> indexes) =>
-        Emulator.PrepareSeeds(collection, indexes);
+    public Func<Task> PrepareEnter(string collection, IReadOnlyList<EnteringDocument> documents, long version) =>
+        Emulator.PrepareEntering(collection, documents, version);
 
     public Task SetNetworkAsync(bool enabled) => SetNetwork(enabled);
 
-    public async Task<double> CallbackThreadCpuAsync()
+    public async Task<CallbackThreadCpu> CallbackThreadCpuAsync()
     {
-        long nanos = 0;
-        await OnUi(() => nanos = global::Android.OS.Debug.ThreadCpuTimeNanos()).ConfigureAwait(false);
-        return nanos / 1_000_000.0;
+        (long total, long own) = (0, 0);
+        await OnUi(() => (total, own) = (Probes.ThreadCpuNanos(), harness.Nanos)).ConfigureAwait(false);
+        return new CallbackThreadCpu(total / 1_000_000.0, own / 1_000_000.0);
     }
 
     // Counted in what the listener now holds, so it means the same in every mode: had a commit come as two snapshots,
@@ -1346,7 +1347,9 @@ internal sealed partial class BenchmarkRunner(Context context, BenchmarkOptions 
 
     public void Report(string message)
     {
-        Log.Info(Tag, message);
+        Progress(message);
         status(message);
     }
+
+    public void Progress(string message) => Log.Info(Tag, message);
 }

@@ -1168,7 +1168,7 @@ lacks "ios summary: no bulk caption without the bulk phase" "*Bulk* rows" "$(cat
 # --- changes-only frames as they ship: the restated rule, 'queryFrames:' lines and the pattern phases ---------------
 # The scripts' statement of the shims' rule gives the answers the apps' statement of it is held to
 # (benchmarks/Shared/ChangesBackoff.vectors.txt; tests/ListenerStress runs the same file through the C# one).
-expect "rule vectors" "198 snapshots, 0 wrong" "$(python3 -I - "$root" <<'PY'
+expect "rule vectors" "314 snapshots, 0 wrong" "$(python3 -I - "$root" <<'PY'
 import sys
 from pathlib import Path
 sys.dont_write_bytecode = True
@@ -1195,12 +1195,30 @@ PY
 for platform in android ios; do
   direct=peerless; [ "$platform" = ios ] || direct=peerless-direct
   cp -R "$work/py/$platform/frames-r1" "$work/py/$platform/ships-r1"
+  # Of the two commits of the 1,000 case that did not come after a settle point, one of each kind of frame.
+  sed -i.bak -e '/^bulk: update-1000 6:/s/full frame (backing off); 729480 bytes/changes-only frame listing 1000 changes; 733577 bytes/' \
+    "$work/py/$platform/ships-r1/peerless-changes-run.txt"
   says_frames "$work/py/$platform/ships-r1" peerless-changes changes
   python3 -I "$root/scripts/compare-$platform.py" "$work/ships-$platform.md" "$work/py/$platform/ships-r1" > /dev/null ||
     fail "compare-$platform.py failed with a peerless-changes run that says which frames it used"
   contains "$platform ships: caption" "peerless-changes is Peerless as it ships: a query listener gets the frames the public overloads choose" "$(cat "$work/ships-$platform.md")"
   contains "$platform ships: the size rule" "over twice its size or more than 1,024 documents apart" "$(cat "$work/ships-$platform.md")"
+  contains "$platform ships: the size rule: an empty result" "A snapshot whose result or whose base is empty, or that is under half the size" "$(cat "$work/ships-$platform.md")"
+  contains "$platform ships: the size rule: a small result that grows" "except that a result of 32 documents or fewer that more than doubles forgets it." "$(cat "$work/ships-$platform.md")"
+  # The back-off as the shims have it now, and as the builds the published comparisons are of had it.
+  contains "$platform ships: the back-off" "then twice as many each time it happens again, up to 4. The first" "$(cat "$work/ships-$platform.md")"
+  contains "$platform before it shipped: the back-off" "then twice as many each time it happens again, up to 16. The first" "$(cat "$work/frames-$platform.md")"
   lacks "$platform ships: no prototype" "prototype" "$(cat "$work/ships-$platform.md")"
+  contains "$platform ships: where the shim asks" "From cold, the shim asks about commits 1, 3, 6, 11 and 16 of a run in which each changes more than half, and about every 5th after that; a case that follows such a run starts already backed off." "$(cat "$work/ships-$platform.md")"
+  # A row whose callbacks arrived as both kinds of frame has no median over the two (12 and 38 ms here), which the
+  # comparisons published before had and say so.
+  contains "$platform ships: a row of both kinds" "Such a row gives each kind's median with how many callbacks it is of, and no figure over the two." "$(cat "$work/ships-$platform.md")"
+  contains "$platform ships: a bulk row of both kinds" "| 1000 (bulk) | update-1000 | 38.00 (1 changes-only), 12.00 (1 full) |" "$(cat "$work/ships-$platform.md")"
+  contains "$platform ships: where the time goes, both kinds" "| 1000 (bulk) | update-1000, 1 changes-only | " "$(cat "$work/ships-$platform.md")"
+  contains "$platform ships: where the time goes, the other kind" "| 1000 (bulk) | update-1000, 1 full | " "$(cat "$work/ships-$platform.md")"
+  contains "$platform ships: two rows where the time goes" "shows which was sent; a row that would hold both kinds is two rows here, each with how many callbacks it is of." "$(cat "$work/ships-$platform.md")"
+  lacks "$platform ships: the old caveat" "whichever kind the callback in the middle was" "$(cat "$work/ships-$platform.md")"
+  lacks "$platform before it shipped: no split rows" "update-1000, 1 full" "$(cat "$work/frames-$platform.md")"
   contains "$platform before it shipped: the caption it was published with" "(an internal prototype, off by default)" "$(cat "$work/frames-$platform.md")"
   status=0
   said="$( { python3 -I "$root/scripts/compare-$platform.py" "$work/ships-mixed.md" "$work/py/$platform/"{ships-r1,frames-r1} > /dev/null; } 2>&1)" || status=$?
@@ -1248,28 +1266,48 @@ for platform in android ios; do
   compare_patterns "$work/patterns" > /dev/null || fail "compare-$platform.py failed with pattern runs"
   compared="$(cat "$work/patterns-$platform.md")"
   lacks "$platform patterns: no prototype" "prototype" "$compared"
-  contains "$platform patterns: what the runs did" '`churn`: 2 rounds of 12 commits changing 100 of 100 documents, then 10 single-document updates' "$compared"
+  contains "$platform patterns: what the runs did" '`churn`: 2 rounds of 12 commits changing 200 of 200 documents, then 10 single-document updates' "$compared"
   # A frame the app was not shown has a row of its own, which only peerless-changes has; an acknowledgement whose
-  # list is too long for one has no row at all.
-  contains "$platform patterns: a frame the app was not shown" "| 100 (local) | ack-1, not raised | – | – | 0.04 |" "$compared"
-  lacks "$platform patterns: nothing sent is no row" "| 100 (local) | ack-50" "$(awk '/^## Wall time/ { on = 1 } /^## Main/ { on = 0 } on' "$work/patterns-$platform.md")"
-  contains "$platform patterns: the callback after a settle is apart" "| 100 (local) | write-50, after a settle | 1.54 | 3.04 | 1.54 |" "$compared"
+  # list is too long for one (more than a quarter of the result: 80 of 200, where 50 is not) has no row at all.
+  contains "$platform patterns: a frame the app was not shown" "| 200 (local) | ack-1, not raised | – | – | 0.06 |" "$compared"
+  contains "$platform patterns: a quarter of the result is still one" "| 200 (local) | ack-50, not raised | – | – | 2.02 |" "$compared"
+  lacks "$platform patterns: nothing sent is no row" "| 200 (local) | ack-80" "$(awk '/^## Wall time/ { on = 1 } /^## Main/ { on = 0 } on' "$work/patterns-$platform.md")"
+  contains "$platform patterns: the callback after a settle is apart" "| 200 (local) | write-50, after a settle | 1.54 | 6.04 | 2.04 |" "$compared"
   # The two scripts round a ratio differently, as they always have.
-  ratios=' 0.02× | 1.0× |'; [ "$platform" = ios ] || ratios=' 0.023× | 1× |'
-  contains "$platform patterns: steps in the order they ran" "$(printf '| 100 (local-metadata) | write-1, after a settle | 0.07 | 3.04 | 0.07 |%s\n| 100 (local-metadata) | ack-1 |' "$ratios")" "$compared"
-  contains "$platform patterns: what a step costs" "| 100 (network) | offline | 1 | 0 | – | 0.12 | 1 | 0 | – | 0.12 | 1 | 0 | – | 0.19 |" "$compared"
-  contains "$platform patterns: a write and its acknowledgement are one step" "| 100 (local-metadata) | write-50 | 1 | 2 | 1.58 | 2.31 | 1 | 2 | 6.08 | 7.00 | 1 | 2 | 3.08 | 3.88 |" "$compared"
-  contains "$platform patterns: how a snapshot arrived" "| 100 (local) | ack-50 | nothing sent | 2 | – | – | – |" "$compared"
-  contains "$platform patterns: the write after a lost acknowledgement" "| 100 (local) | write-50 | full frame | 1 |" "$compared"
-  contains "$platform patterns: a refill is two changes a document" "| 100 (limit) | insert-50 | full frame, backing off | 2 |" "$compared"
-  contains "$platform patterns: churn, place by place" "$(printf '| trickle 7 | full frame, backing off | 0.07 | 3.04 | 3.04 |\n| trickle 8 | changes-only frame | 0.07 | 3.04 | 0.07 |')" "$compared"
-  contains "$platform patterns: a lower maximum" "| 4, estimated | 4 / 8 | 3 / 7 | 36.48 | 9.61 | 46.09 |" "$compared"
-  contains "$platform patterns: the maximum the shims have" "| 16, estimated from its own means | 4 / 8 | 7 / 3 | 36.48 | 21.49 | 57.97 |" "$compared"
-  contains "$platform patterns: measured, for scale" "| peerless-changes, measured | | | 36.48 | 21.49 | 57.97 |" "$compared"
+  ratios=' 0.01× | 0.88× |'; [ "$platform" = ios ] || ratios=' 0.012× | 0.88× |'
+  contains "$platform patterns: steps in the order they ran" "$(printf '| 200 (local-metadata) | write-1, after a settle | 0.07 | 6.04 | 0.08 |%s\n| 200 (local-metadata) | ack-1 |' "$ratios")" "$compared"
+  # A row over both kinds of frame has a figure for each, and never one over the two.
+  contains "$platform patterns: a row of both kinds of frame" "| 200 (churn) | trickle | 0.07 | 6.04 | 0.08 (14 changes-only), 6.04 (6 full) |" "$compared"
+  contains "$platform patterns: both kinds where the time goes" "| 200 (churn) | trickle, 14 changes-only | 0.7 |" "$compared"
+  contains "$platform patterns: both kinds where the time goes, in full" "| 200 (churn) | trickle, 6 full | 136.8 |" "$compared"
+  # A step's thread CPU is what the callback thread used without the harness's own part, which the line gives apart.
+  contains "$platform patterns: what a step costs" "| 200 (network) | offline | 1 | 0 | – | 0.00 | 1 | 0 | – | 0.00 | 1 | 0 | – | 0.06 |" "$compared"
+  contains "$platform patterns: what the thread CPU leaves out" "less the harness's own work on it, which the apps measure and take off" "$compared"
+  contains "$platform patterns: a write and its acknowledgement are one step" "| 200 (local-metadata) | write-50 | 1 | 2 | 1.58 | 2.06 | 1 | 2 | 12.08 | 13.00 | 1 | 2 | 4.08 | 4.41 |" "$compared"
+  contains "$platform patterns: steps of both kinds" "14 (changes-only), 6 (full) | 1 | 0.08 (changes-only), 6.04 (full) | 0.29 (changes-only), 6.50 (full) |" "$compared"
+  contains "$platform patterns: how a snapshot arrived" "| 200 (local) | ack-80 | nothing sent | 2 | – | – | – |" "$compared"
+  contains "$platform patterns: the longest list the app is not shown" "at most a quarter as many entries as the result has documents (or 32, when that is more)" "$compared"
+  contains "$platform patterns: the write after a lost acknowledgement" "| 200 (local) | write-80 | full frame | 1 |" "$compared"
+  contains "$platform patterns: documents that enter are two changes each" "| 200 (limit) | enter-80 | full frame, backing off | 1 |" "$compared"
+  contains "$platform patterns: churn, place by place" "$(printf '| trickle 3 | full frame, backing off | 0.07 | 6.04 | 6.04 |\n| trickle 4 | changes-only frame | 0.07 | 6.04 | 0.08 |')" "$compared"
+  # What each maximum makes of churns of 1 to 60 commits, worked out by hand. With a maximum of 4 the shim asks about
+  # commits 1, 3, 6, 11, 16 and every 5th, so after n commits it still has 1, 0, 2, 1, 0 and then 4, 3, 2, 1, 0 over
+  # and over to send in full: 4 + 11 x 10 = 114 over the 60 lengths, 1.9 each, and 4 at worst. It asked about 1, 1, 2,
+  # 2, 2 and then 3, 4, ... 13 for five lengths each: 448 in all, 2 ms more apiece than a full frame, over a churn
+  # that is 30.5 commits of 6.04 ms on average. The trickle's 10 updates are 6.04 ms in full and 0.08 ms otherwise.
+  contains "$platform patterns: what a snapshot is priced at" "8.04 ms for a commit asked about, 6.04 ms for a full frame, which holds the whole result whatever changed, and 0.08 ms for an update asked about." "$compared"
+  contains "$platform patterns: the maximum the shims have" "| 4 (the shims') | 1.9 | 4 | 12.1 | 24.6 | 199.2 | 1.10× | 1.07× | 211.3 |" "$compared"
+  # 2: 1 and 0, then 2, 1, 0 nineteen times and a last 2: 60 in all. 8: 4 + 10, then 8 to 0 five times and 8 to 4: 224.
+  # 16, cut off at the 10 updates there are: 4 + 10 + 36, then 16 to 0 (115) twice and 16 to 10 (70): 350.
+  contains "$platform patterns: a lower maximum" "| 2 | 1.0 | 2 | 6.8 | 12.7 |" "$compared"
+  contains "$platform patterns: a higher maximum" "| 8 | 3.7 | 8 | 23.1 | 48.5 |" "$compared"
+  contains "$platform patterns: the highest maximum" "| 16 | 5.8 | 10 | 35.6 | 60.4 |" "$compared"
+  # The runs' own rounds: 12 commits, 4 of them asked about, and 10 updates, 3 of them in full.
+  contains "$platform patterns: measured, for scale" "| peerless-changes | 80.5 | 18.7 | 99.2 |" "$compared"
   # The summary of one run has the pattern rows too, and says what they are.
   python3 -I "$root/scripts/summarize-$( [ "$platform" = ios ] && echo ios- )benchmark.py" "$work/patterns/peerless-changes" > /dev/null ||
     fail "the $platform summary failed with pattern rows"
-  contains "$platform summary: pattern rows" "| local | 100 | not-raised | 2 |" "$(cat "$work/patterns/peerless-changes/summary.md")"
+  contains "$platform summary: pattern rows" "| local | 200 | not-raised | 4 |" "$(cat "$work/patterns/peerless-changes/summary.md")"
   contains "$platform summary: pattern caption" "opt-in pattern phases" "$(cat "$work/patterns/peerless-changes/summary.md")"
 
   # What makes a run's pattern rows untrustworthy, each refused with its reason.
@@ -1284,37 +1322,43 @@ for platform in android ios; do
     expect "$platform patterns: $description: status" 1 "$status"
     contains "$platform patterns: $description" "$reason" "$said"
   }
-  pattern_refused "full-frame listener with changes-only frames" "a $direct run whose local-100 listener used 'changes' frames" \
-    "$direct" run.txt 's/^queryFrames: local-100: full;/queryFrames: local-100: changes;/'
-  pattern_refused "changes listener with full frames" "a peerless-changes run whose churn-100 listener used 'full' frames" \
-    peerless-changes run.txt 's/^queryFrames: churn-100: changes;/queryFrames: churn-100: full;/'
-  pattern_refused "a listener without its line" "no 'queryFrames:' line for limit-100" \
-    peerless-changes run.txt '/^queryFrames: limit-100:/d'
-  pattern_refused "frame counts that are not the snapshots'" "but its 'event:' lines are of 2, 3, 2 and 2" \
-    peerless-changes run.txt 's/^queryFrames: local-100: changes; full 2,/queryFrames: local-100: changes; full 3,/'
+  pattern_refused "full-frame listener with changes-only frames" "a $direct run whose local-200 listener used 'changes' frames" \
+    "$direct" run.txt 's/^queryFrames: local-200: full;/queryFrames: local-200: changes;/'
+  pattern_refused "changes listener with full frames" "a peerless-changes run whose churn-200 listener used 'full' frames" \
+    peerless-changes run.txt 's/^queryFrames: churn-200: changes;/queryFrames: churn-200: full;/'
+  pattern_refused "a listener without its line" "no 'queryFrames:' line for limit-200" \
+    peerless-changes run.txt '/^queryFrames: limit-200:/d'
+  pattern_refused "frame counts that are not the snapshots'" "but its 'event:' lines are of 2, 5, 4 and 4" \
+    peerless-changes run.txt 's/^queryFrames: local-200: changes; full 2,/queryFrames: local-200: changes; full 3,/'
   pattern_refused "skipped callbacks that are not the frames not shown" "are not its skipped callbacks" \
-    peerless-changes run.txt 's/^\(queryFrames: local-100: .*\)skipped callbacks 2$/\1skipped callbacks 1/'
+    peerless-changes run.txt 's/^\(queryFrames: local-200: .*\)skipped callbacks 4$/\1skipped callbacks 3/'
   pattern_refused "a frame the rule does not send" "reached the listener as 'changes-only frame' listing 1 changes, where the rule for changes-only frames gives 'full frame, backing off'" \
-    peerless-changes run.txt '/^event: churn 100 13 /s/full frame (backing off); 70064 bytes/changes-only frame listing 1 changes; 764 bytes/'
+    peerless-changes run.txt '/^event: churn 200 13 /s/full frame (backing off); 140064 bytes/changes-only frame listing 1 changes; 764 bytes/'
   pattern_refused "a list of another length" "listing 2 changes, where the rule for changes-only frames gives 'changes-only frame' for a snapshot whose list has 1" \
-    peerless-changes run.txt '/^event: local 100 1 /s/listing 1 changes/listing 2 changes/'
+    peerless-changes run.txt '/^event: local 200 1 /s/listing 1 changes/listing 2 changes/'
   pattern_refused "a callback the SDK does not make" "reached the listener as 'callback', where the SDK gives 'no callback'" \
-    peered-changes run.txt '/^event: network 100 1 /s/; no callback$/; callback/'
+    peered-changes run.txt '/^event: network 200 1 /s/; no callback$/; callback/'
   pattern_refused "a snapshot that failed the run" "an 'event:' line that is not a snapshot the run's check passed" \
-    peerless-changes run.txt '/^event: local 100 3 /s/$/; failed the check/'
+    peerless-changes run.txt '/^event: local 200 3 /s/$/; failed the check/'
   pattern_refused "a failed run whose lines read well" "a run with pattern rows whose run file does not say 'outcome: completed' (outcome: failed)" \
     peered-changes run.txt 's/^outcome: completed$/outcome: failed/'
   pattern_refused "a snapshot missing" "its 'event:' lines are not one run's snapshots in order" \
-    peered-changes run.txt '/^event: network 100 3 /d'
-  pattern_refused "a snapshot without its sample" "'event:' lines with no sample (local 100 2)" \
-    peerless-changes samples.csv '/^local,100,2,not-raised,/d'
-  pattern_refused "a frame not shown under a callback's kind" "the local 100 sample ack-1 2 is not of a snapshot its run file says reached the listener that way" \
-    peerless-changes samples.csv 's/^local,100,2,not-raised,/local,100,2,ack-1,/'
-  pattern_refused "a sample of nothing sent" "the local 100 sample ack-50 6 is not of a snapshot" \
-    peerless-changes samples.csv 's/^local,100,5,write-50,\(.*\)$/local,100,5,write-50,\1\
-local,100,6,ack-50,\1/'
-  pattern_refused "a step gone" "the 'step:' lines of limit 100 do not cover its 9 snapshots" \
-    peerless-changes run.txt '/^step: limit 100 insert-50 2:/d'
+    peered-changes run.txt '/^event: network 200 3 /d'
+  pattern_refused "a snapshot without its sample" "'event:' lines with no sample (local 200 2)" \
+    peerless-changes samples.csv '/^local,200,2,not-raised,/d'
+  pattern_refused "a frame not shown under a callback's kind" "the local 200 sample ack-1 2 is not of a snapshot its run file says reached the listener that way" \
+    peerless-changes samples.csv 's/^local,200,2,not-raised,/local,200,2,ack-1,/'
+  pattern_refused "a sample of nothing sent" "the local 200 sample ack-80 10 is not of a snapshot" \
+    peerless-changes samples.csv 's/^local,200,9,write-80,\(.*\)$/local,200,9,write-80,\1\
+local,200,10,ack-80,\1/'
+  pattern_refused "a step gone" "the 'step:' lines of limit 200 do not cover its 7 snapshots" \
+    peerless-changes run.txt '/^step: limit 200 enter-80 2:/d'
+  # The lines the apps wrote before a step's line said what the harness's own work was, and an event's how long the
+  # list without metadata changes was, are of another figure and another rule.
+  pattern_refused "a step whose CPU holds the harness's work" "a 'step:' line that is not the next step of its phase" \
+    peered-changes run.txt "/^step: local 200 write-1 1:/s/ without the harness's .*$//"
+  pattern_refused "a snapshot without the length of its other list" "an 'event:' line that is not a snapshot the run's check passed" \
+    peerless-changes run.txt '/^event: local 200 2 /s/0 without metadata changes/metadata only/'
   pattern_refused "no patterns line" "a run with pattern rows and 0 'patterns:' lines" \
     peerless-changes run.txt '/^patterns: /d'
   pattern_refused "runs that did different things" "The runs did different things as the pattern 'local'" \

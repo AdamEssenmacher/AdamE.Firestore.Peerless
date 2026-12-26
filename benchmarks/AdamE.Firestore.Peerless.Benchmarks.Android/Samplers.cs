@@ -91,6 +91,9 @@ internal sealed class PeeredSampler : Java.Lang.Object, IEventListener, ISampler
     /// <summary>For the check only: after measuring, compares <see cref="Changes"/> with a full conversion.</summary>
     public bool CompareInFull { get; init; }
 
+    /// <summary>Set to have what a callback does after its last probe counted as the harness's work.</summary>
+    public HarnessWork? Harness { get; init; }
+
     // How many changes Changes had applied by the end of the previous callback.
     private int appliedBefore;
 
@@ -175,6 +178,7 @@ internal sealed class PeeredSampler : Java.Lang.Object, IEventListener, ISampler
             before, after, Math.Max(peak, after.GlobalReferences),
             Probes.Microseconds(before.Timestamp, after.Timestamp),
             (after.ThreadCpuNanos - before.ThreadCpuNanos) / 1000.0, java: null, failure, changesApplied: applied));
+        Harness?.Add(after.ThreadCpuNanos, Probes.ThreadCpuNanos());
     }
 }
 
@@ -245,6 +249,9 @@ internal sealed class PeerlessSampler : IFrameObserver, ISampler
     /// </summary>
     public QueryFrameState? Frames { get; init; }
 
+    /// <summary>Set to have what a callback does after its last probe counted as the harness's work.</summary>
+    public HarnessWork? Harness { get; init; }
+
     /// <summary>Frames that reached .NET, shown to the app or not. Written on the callback thread only.</summary>
     public long FramesArrived { get; private set; }
 
@@ -289,6 +296,7 @@ internal sealed class PeerlessSampler : IFrameObserver, ISampler
         SkippedCallbacks++;
         if (WorkloadSink is null)
             Publish(Measured(after, snapshot: null, notRaised: true));
+        Harness?.Add(after.ThreadCpuNanos, Probes.ThreadCpuNanos());
     }
 
     public void Completed()
@@ -297,6 +305,7 @@ internal sealed class PeerlessSampler : IFrameObserver, ISampler
         FirestoreSnapshot? snapshot = pending;
         Latest = snapshot ?? Latest;
         Publish(Measured(after, snapshot, notRaised: false));
+        Harness?.Add(after.ThreadCpuNanos, Probes.ThreadCpuNanos());
     }
 
     private Sample Measured(ProbeReading after, FirestoreSnapshot? snapshot, bool notRaised)
@@ -347,9 +356,10 @@ internal sealed class PeerlessSampler : IFrameObserver, ISampler
 /// <summary>
 /// The pattern phases' second listener (<see cref="IPatternPlatform{TSample}.ListenToPatternAsync"/>): registered
 /// with metadata changes through the ordinary binding, it hears every snapshot of the query's view and reads only
-/// its size and metadata. Both peers are released before it returns, so it leaves no global reference behind.
+/// its size and metadata. Both peers are released before it returns, so it leaves no global reference behind. What it
+/// does is the harness's work.
 /// </summary>
-internal sealed class ViewWatcher : Java.Lang.Object, IEventListener
+internal sealed class ViewWatcher(HarnessWork harness) : Java.Lang.Object, IEventListener
 {
     private readonly Channel<ViewEvent> events = Channel.CreateUnbounded<ViewEvent>();
 
@@ -357,6 +367,7 @@ internal sealed class ViewWatcher : Java.Lang.Object, IEventListener
 
     public void OnEvent(Java.Lang.Object? value, FirebaseFirestoreException? error)
     {
+        long entered = Probes.ThreadCpuNanos();
         try
         {
             if (value is not QuerySnapshot snapshot)
@@ -372,6 +383,10 @@ internal sealed class ViewWatcher : Java.Lang.Object, IEventListener
         catch (Exception exception)
         {
             _ = events.Writer.TryWrite(new ViewEvent(0, false, false, exception.ToString()));
+        }
+        finally
+        {
+            harness.Add(entered, Probes.ThreadCpuNanos());
         }
     }
 }
