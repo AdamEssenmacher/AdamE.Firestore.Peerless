@@ -296,13 +296,29 @@ echo "results: $out"
 # recreate an old startup failure, which has no launch ID to distinguish it from this run.
 adb -s "$serial" shell rm -f "$files/$mode-samples.csv" "$files/$mode-settled.csv" "$files/$mode-run.txt"
 # Keep evidence even when am start itself fails. Never summarize a rejected launch.
-if ! adb -s "$serial" shell am start -W --activity-clear-task -n "$activity" --es mode "$mode" --es host "$app_host" \
-  --ei port "$port" --es launchId "$launch_id" "$@" >> "$out/launch.txt" 2>&1 \
-  || grep -Eq '^(Error(:| type )|Warning: Activity not started)' "$out/launch.txt"; then
-  cat "$out/launch.txt" >&2
-  echo "outcome: launch-failed" >> "$out/host.txt"
-  if [ -z "$app_files_only" ]; then adb -s "$serial" logcat -d > "$out/logcat.txt" || true; fi
-  exit 1
+launch() {
+  if ! adb -s "$serial" shell am start -W --activity-clear-task -n "$activity" --es mode "$mode" --es host "$app_host" \
+    --ei port "$port" --es launchId "$launch_id" "$@" >> "$out/launch.txt" 2>&1 \
+    || grep -Eq '^(Error(:| type )|Warning: Activity not started)' "$out/launch.txt"; then
+    cat "$out/launch.txt" >&2
+    echo "outcome: launch-failed" >> "$out/host.txt"
+    if [ -z "$app_files_only" ]; then adb -s "$serial" logcat -d > "$out/logcat.txt" || true; fi
+    exit 1
+  fi
+}
+launch "$@"
+# Android's own relaunch (see above) can also come right after this launch and clear the task in its turn. The app then
+# waits for a launch, and this script for the app, until the timeout. An app that got its launch writes its run file
+# first of all, so one that is alive and has none is launched again. One that was only slow ignores the second launch.
+for ((i = 0; i < 20; i++)); do
+  if adb -s "$serial" shell test -s "$files/$mode-run.txt" || ! adb -s "$serial" shell pidof "$package" >/dev/null; then
+    break
+  fi
+  sleep 1
+done
+if [ "$i" = 20 ]; then
+  echo "The app never got its launch. Launching it again." | tee -a "$out/launch.txt"
+  launch "$@"
 fi
 cat "$out/launch.txt"
 

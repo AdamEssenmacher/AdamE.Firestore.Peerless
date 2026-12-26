@@ -190,6 +190,8 @@ case "$cmd" in
         fi
         touch "$state/stopped" ;;
       "rm -f "*-run.txt*) rm -f "$state/polled" ;;
+      # A lost launch: the app runs but has no run file until it is launched a second time.
+      "test -s "*-run.txt) [ "${FAKE_LOST_LAUNCH:-0}" = 0 ] || [ "$(grep -c "shell am start" "$state/calls")" -gt 1 ] ;;
       "tail -n 3 "*-run.txt)
         if [ "${FAKE_RELAUNCH:-0}" = 1 ] && [ -f "$state/polled" ]; then cat "$state/polled"; exit 0; fi
         if [ "${FAKE_NO_OUTCOME:-0}" = 1 ]; then exit 1; fi
@@ -220,7 +222,9 @@ case "$cmd" in
           [ "${args[$i]}" = "port" ] && port="${args[$((i + 1))]}"
         done
         echo "$host:$port" > "$state/host" ;;
-      pidof*) [ -f "$state/polled" ] && ! grep -q "^failure:" "$state/polled" ;;
+      pidof*)
+        if [ "${FAKE_LOST_LAUNCH:-0}" = 1 ] && [ -f "$state/launchId" ]; then exit 0; fi
+        [ -f "$state/polled" ] && ! grep -q "^failure:" "$state/polled" ;;
       *) ;;
     esac ;;
   *) echo "fake adb: unexpected $cmd" >&2; exit 1 ;;
@@ -283,6 +287,12 @@ contains "emulator: launch identity" "launchId: $(cat "$state/launchId")" "$host
 expect "no extras" "extras:" "$(cat "$state"/results/*/launch.txt)"
 scenario extras emulator-5650 262144 262144 262144 ""
 expect "escaped extras on one line" 'extras: --es sizes 10 --es label two\ words' "$(cat "$state"/results/*/launch.txt)"
+expect "launched once" 1 "$(grep -c "shell am start" <<<"$calls")"
+# A launch that Android's own relaunch of the app replaced is made again, with the same extras and launch ID.
+scenario lost-launch emulator-5650 262144 262144 262144 "" FAKE_LOST_LAUNCH=1
+expect "lost launch: launched twice" 2 "$(grep -c "shell am start" <<<"$calls")"
+expect "lost launch: the same launch" 1 "$(grep "shell am start" <<<"$calls" | sort -u | wc -l | tr -d ' ')"
+contains "lost launch: recorded" "The app never got its launch." "$(cat "$state"/results/*/launch.txt)"
 # peerless-changes is a mode like the others: launched under that name, its files pulled and summarized under it, and
 # the opt-in bulk extra reaches the app as it was given.
 mode_run() { # <run dir> <its mode> <copy to> <the copy's mode>
