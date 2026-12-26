@@ -159,6 +159,7 @@ internal static class ReceiverTests
         }
         finally
         {
+            GC.KeepAlive(receiver); // only its handle was passed on
             JNIEnv.DeleteLocalRef(cause);
             JNIEnv.DeleteLocalRef(message);
             JNIEnv.DeleteLocalRef(typeName);

@@ -50,6 +50,8 @@ internal static class PlainValues
     // key, as an ordinary app's foreach does, and as every published peered run measured. (Round six routed it
     // through Map's entrySet() walk instead, which no run ever measured: on this toolchain each entry comes back as a
     // plain Java.Lang.Object, so the walk threw, and with JavaCast it crashed the process at 500+ documents.)
+    // It has the defect PeeredConversion.Fields works around, and keeps it, because it is the code the published runs
+    // measured and the code an app would have. A peered run that dies in JavaSet.Iterator died of that: run it again.
     private static Dictionary<string, object?> Fields(IDictionary<string, Java.Lang.Object>? data)
     {
         if (data is null)
