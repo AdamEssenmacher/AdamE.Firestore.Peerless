@@ -24,7 +24,9 @@ void RunChangesTests(NSString *fixtures);
 @property(atomic, copy, nullable) void (^onRemove)(void);
 @end
 
-// Stand-ins for a query snapshot, its change list and the query it came from, with only what the shim reads. The
+// Stand-ins for a query snapshot, its change lists and the query it came from, with only what the shim reads. A
+// snapshot is the one a listener registered with metadata changes is handed, which is how a listener in changes mode
+// registers: it has both of Firestore's change lists, and each document has its own pending writes. The
 // writer and the listener are typed for FIR classes but only send these messages, so the stand-ins can carry data that
 // makes them throw, and lists Firestore would never build. Pass one with an (id) cast. Some count how often the shim
 // asked them for something that costs Firestore an allocation.
@@ -57,13 +59,25 @@ void RunChangesTests(NSString *fixtures);
 @property(nonatomic, readonly) NSUInteger documentsReads;
 /// The number of documents, unless a test sets it apart from them. Reading it is not a read of `documents`.
 @property(nonatomic) NSInteger count;
-/// What -documentChanges answers: nil unless a test (or the fake view) sets it.
+/// The change list with metadata changes, which is what a listener in changes mode builds its frame from: every
+/// document the view replaced, one whose pending state alone changed included. Nil unless a test (or the fake view)
+/// sets it.
 @property(nonatomic, nullable) NSArray<PeerlessFakeChange *> *changes;
-/// Raised by -documentChanges in place of an answer, as Firestore raises when one of its assertions fails.
+/// The change list without metadata changes, which is what says whether Firestore would have raised the snapshot to
+/// a listener registered without them. Unless a test (or the fake view) sets it, it is `changes`: a snapshot in which
+/// no document's pending state alone changed has one list.
+@property(nonatomic, nullable) NSArray<PeerlessFakeChange *> *changesWithoutMetadata;
+/// Raised in place of either list, as Firestore raises when one of its assertions fails.
 @property(nonatomic, nullable) NSException *changesFailure;
-/// What the shim reads: `changes`, or `changesFailure` raised. Each call is counted in documentChangesReads.
+/// Raised in place of the list without metadata changes only.
+@property(nonatomic, nullable) NSException *changesWithoutMetadataFailure;
+/// What the shim reads: one of the two lists, or a failure raised. A call that asks for metadata changes is counted in
+/// documentChangesReads, one that doesn't in changesWithoutMetadataReads.
+- (nullable NSArray<PeerlessFakeChange *> *)documentChangesWithIncludeMetadataChanges:(BOOL)includeMetadataChanges;
+/// As Firestore's: the list without metadata changes.
 - (nullable NSArray<PeerlessFakeChange *> *)documentChanges;
 @property(nonatomic, readonly) NSUInteger documentChangesReads;
+@property(nonatomic, readonly) NSUInteger changesWithoutMetadataReads;
 + (instancetype)snapshotFromCache:(BOOL)fromCache hasPendingWrites:(BOOL)hasPendingWrites
                         documents:(NSArray<PeerlessFakeDocument *> *)documents;
 @end

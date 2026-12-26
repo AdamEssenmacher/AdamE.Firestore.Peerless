@@ -191,17 +191,18 @@ static void QueryNestedWithItsSequence(NSString *fixtures) {
     Expect(name, expected, writer);
 }
 
-// Removes items/b from query-nested and adds items/c {n: 1} in front of items/a (fixtures/wire/README.md).
+// Removes items/b from query-nested and adds items/c {n: 1} in front of items/a, in a snapshot that has pending writes
+// because items/a, which the frame doesn't carry, has them (fixtures/wire/README.md).
 static void QueryChanges(NSString *fixtures) {
     AdamEPeerlessFrameWriter *writer = [[AdamEPeerlessFrameWriter alloc] initWithCapacity:64];
     [writer writeHeader:AdamEPeerlessFrameKindQueryChanges minor:AdamEPeerlessMinorChanges];
-    [writer writeMetadataSectionFromCache:NO hasPendingWrites:NO];
+    [writer writeMetadataSectionFromCache:NO hasPendingWrites:YES];
     [writer beginSection:AdamEPeerlessSectionDocuments];
     [writer writeVarint:1];
     [writer writeDocumentPath:@"items/c" exists:YES fromCache:NO hasPendingWrites:NO data:@{@"n": @1LL}];
     [writer endSection];
     [writer beginSection:AdamEPeerlessSectionChanges];
-    [writer writeChangesPrefixWithSequence:1 baseCount:2 newCount:2 changeCount:2];
+    [writer writeChangesPrefixWithSequence:1 flags:0 baseCount:2 newCount:2 changeCount:2];
     [writer writeChangeFromIndex:1 toIndex:NSNotFound];
     [writer writeChangeFromIndex:NSNotFound toIndex:0];
     [writer endSection];
@@ -210,14 +211,42 @@ static void QueryChanges(NSString *fixtures) {
     // together unnoticed.
     const uint8_t expected[] = {
         0x50, 0x4C, 0x53, 0x46, 0x01, 0x01, 0x03, 0x00,
-        0x01, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x01, 0x01, 0x00, 0x00, 0x00, 0x02,
         0x02, 0x16, 0x00, 0x00, 0x00, 0x01, 0x07, 0x69, 0x74, 0x65, 0x6D, 0x73, 0x2F, 0x63, 0x01, 0x01, 0x01, 0x6E, 0x03,
         0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x03, 0x0D, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x02, 0x02, 0x02, 0x02, 0x00, 0x00, 0x00, 0x01,
+        0x03, 0x0E, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x02, 0x02, 0x02, 0x02, 0x02, 0x00, 0x00, 0x00, 0x01,
     };
-    _Static_assert(sizeof expected == 59, "query-changes.bin is 59 bytes");
+    _Static_assert(sizeof expected == 60, "query-changes.bin is 60 bytes");
     Expect(@"query-changes, as written out in the test", Bytes(expected, sizeof expected), writer);
     ExpectFixture(fixtures, @"query-changes", writer);
+}
+
+// The frame after query-changes: the app wrote the double 1.0 over items/c's integer 1, which Firestore calls equal,
+// so the snapshot is one a listener registered without metadata changes isn't shown. The document was replaced where
+// it is, pending, and the frame's flags say "not raised" (fixtures/wire/README.md). The value must stay a double.
+static void QueryChangesNotRaised(NSString *fixtures) {
+    AdamEPeerlessFrameWriter *writer = [[AdamEPeerlessFrameWriter alloc] initWithCapacity:64];
+    [writer writeHeader:AdamEPeerlessFrameKindQueryChanges minor:AdamEPeerlessMinorChanges];
+    [writer writeMetadataSectionFromCache:NO hasPendingWrites:YES];
+    [writer beginSection:AdamEPeerlessSectionDocuments];
+    [writer writeVarint:1];
+    [writer writeDocumentPath:@"items/c" exists:YES fromCache:NO hasPendingWrites:YES data:@{@"n": @1.0}];
+    [writer endSection];
+    [writer beginSection:AdamEPeerlessSectionChanges];
+    [writer writeChangesPrefixWithSequence:2 flags:AdamEPeerlessChangesFlagNotRaised baseCount:2 newCount:2 changeCount:1];
+    [writer writeChangeFromIndex:0 toIndex:0];
+    [writer endSection];
+
+    const uint8_t expected[] = {
+        0x50, 0x4C, 0x53, 0x46, 0x01, 0x01, 0x03, 0x00,
+        0x01, 0x01, 0x00, 0x00, 0x00, 0x02,
+        0x02, 0x16, 0x00, 0x00, 0x00, 0x01, 0x07, 0x69, 0x74, 0x65, 0x6D, 0x73, 0x2F, 0x63, 0x05, 0x01, 0x01, 0x6E, 0x04,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF0, 0x3F,
+        0x03, 0x0B, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x02, 0x02, 0x01, 0x01, 0x01, 0x01,
+    };
+    _Static_assert(sizeof expected == 57, "query-changes-not-raised.bin is 57 bytes");
+    Expect(@"query-changes-not-raised, as written out in the test", Bytes(expected, sizeof expected), writer);
+    ExpectFixture(fixtures, @"query-changes-not-raised", writer);
 }
 
 static void WriteQueryEmpty(AdamEPeerlessFrameWriter *writer) {
@@ -739,6 +768,7 @@ int main(int argc, const char *argv[]) {
         QueryNested(fixtures);
         QueryNestedWithItsSequence(fixtures);
         QueryChanges(fixtures);
+        QueryChangesNotRaised(fixtures);
         QueryEmpty(fixtures);
         AReusedWriterProducesTheSameFrameAgain(fixtures);
         WriteQuerySnapshotEmpty(fixtures);

@@ -121,18 +121,19 @@ class GoldenFixtureTest {
         assertEquals(expected.toHex(), writer.toByteArray().toHex())
     }
 
-    // Removes items/b from query-nested and adds items/c {n: 1} in front of items/a (fixtures/wire/README.md).
+    // Removes items/b from query-nested and adds items/c {n: 1} in front of items/a (fixtures/wire/README.md). The
+    // result keeps items/a, which has pending writes, so the snapshot has them, and section 1 says so.
     @Test
     fun queryChanges() {
         val writer = FrameWriter()
         writer.writeHeader(FrameWriter.KIND_QUERY_CHANGES, FrameWriter.MINOR_CHANGES)
-        writer.writeMetadataSection(false, false)
+        writer.writeMetadataSection(false, true)
         writer.beginSection(FrameWriter.SECTION_DOCUMENTS)
         writer.writeVarint(1)
         writer.writeDocument("items/c", true, false, false, linkedMapOf<String, Any?>("n" to 1L))
         writer.endSection()
         writer.beginSection(FrameWriter.SECTION_CHANGES)
-        writer.writeChangesPrefix(1, 2, 2, 2)
+        writer.writeChangesPrefix(1, false, 2, 2, 2)
         writer.writeChange(1, -1)
         writer.writeChange(-1, 0)
         writer.endSection()
@@ -141,13 +142,40 @@ class GoldenFixtureTest {
         // move together unnoticed.
         val expected = listOf(
             "50 4C 53 46 01 01 03 00",
-            "01 01 00 00 00 00",
+            "01 01 00 00 00 02",
             "02 16 00 00 00 01 07 69 74 65 6D 73 2F 63 01 01 01 6E 03 01 00 00 00 00 00 00 00",
-            "03 0D 00 00 00 01 00 00 00 02 02 02 02 02 00 00 00 01",
+            "03 0E 00 00 00 01 00 00 00 00 02 02 02 02 02 00 00 00 01",
         ).joinToString(" ")
-        assertEquals(59, writer.length())
+        assertEquals(60, writer.length())
         assertEquals(expected, writer.toByteArray().toSpacedHex())
         assertFixture("query-changes", writer)
+    }
+
+    // What follows query-changes.bin: the app writes n: 1.0 to items/c. The document is replaced where it is and now
+    // has pending writes of its own, and the frame's flags say the app isn't shown the snapshot.
+    @Test
+    fun queryChangesNotRaised() {
+        val writer = FrameWriter()
+        writer.writeHeader(FrameWriter.KIND_QUERY_CHANGES, FrameWriter.MINOR_CHANGES)
+        writer.writeMetadataSection(false, true)
+        writer.beginSection(FrameWriter.SECTION_DOCUMENTS)
+        writer.writeVarint(1)
+        writer.writeDocument("items/c", true, false, true, linkedMapOf<String, Any?>("n" to 1.0))
+        writer.endSection()
+        writer.beginSection(FrameWriter.SECTION_CHANGES)
+        writer.writeChangesPrefix(2, true, 2, 2, 1)
+        writer.writeChange(0, 0)
+        writer.endSection()
+
+        val expected = listOf(
+            "50 4C 53 46 01 01 03 00",
+            "01 01 00 00 00 02",
+            "02 16 00 00 00 01 07 69 74 65 6D 73 2F 63 05 01 01 6E 04 00 00 00 00 00 00 F0 3F",
+            "03 0B 00 00 00 02 00 00 00 01 02 02 01 01 01 01",
+        ).joinToString(" ")
+        assertEquals(57, writer.length())
+        assertEquals(expected, writer.toByteArray().toSpacedHex())
+        assertFixture("query-changes-not-raised", writer)
     }
 
     private fun writeQueryNested(writer: FrameWriter) {

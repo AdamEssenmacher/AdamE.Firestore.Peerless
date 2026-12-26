@@ -563,17 +563,22 @@ static NSUInteger PLSQuerySections(AdamEPeerlessFrameWriter *self, FIRQuerySnaps
 - (void)writeQueryChanges:(NSArray<FIRDocumentChange *> *)changes
                 documents:(NSArray<FIRQueryDocumentSnapshot *> *)documents
                 fromCache:(BOOL)fromCache
+         hasPendingWrites:(BOOL)hasPendingWrites
+                notRaised:(BOOL)notRaised
                  sequence:(uint32_t)sequence
                 baseCount:(uint32_t)baseCount
                  newCount:(uint32_t)newCount {
     // The listener only asks for a frame a decoder accepts, so none of this happens there. It is checked before the
     // reset so that a frame a decoder would refuse never replaces a good one in the buffer.
     NSUInteger changeCount = changes.count;
-    if (changeCount > AdamEPeerlessMaxChanges)
+    if (changeCount > (NSUInteger)INT32_MAX)
         [NSException raise:NSInternalInconsistencyException
-                    format:@"A changes-only frame holds at most %lu changes, not %lu.",
-                           (unsigned long)AdamEPeerlessMaxChanges, (unsigned long)changeCount];
+                    format:@"A changes-only frame's counts end at 2^31 - 1: it has %lu changes.",
+                           (unsigned long)changeCount];
     NSUInteger carried = 0;
+    // What a decoder caps is the changes that make it shift its list. One that replaces a document where it is costs
+    // it one slot, so any number of those may be sent.
+    NSUInteger structural = 0;
     for (FIRDocumentChange *change in changes) {
         // What -writeChangeFromIndex:toIndex: refuses, found here while the previous frame is still in the buffer.
         NSUInteger oldIndex = change.oldIndex, newIndex = change.newIndex;
@@ -587,7 +592,13 @@ static NSUInteger PLSQuerySections(AdamEPeerlessFrameWriter *self, FIRQuerySnaps
                                @"index %lu).", (unsigned long)oldIndex, (unsigned long)newIndex];
         if (hasNew)
             carried++;
+        if (oldIndex != newIndex)
+            structural++;
     }
+    if (structural > AdamEPeerlessMaxStructuralChanges)
+        [NSException raise:NSInternalInconsistencyException
+                    format:@"A changes-only frame removes, adds or moves at most %lu documents, not %lu.",
+                           (unsigned long)AdamEPeerlessMaxStructuralChanges, (unsigned long)structural];
     if (carried != documents.count)
         [NSException raise:NSInternalInconsistencyException
                     format:@"A changes-only frame carries one document for each change with a new index: %lu, not %lu.",
@@ -599,18 +610,19 @@ static NSUInteger PLSQuerySections(AdamEPeerlessFrameWriter *self, FIRQuerySnaps
 
     [self reset];
     [self writeHeader:AdamEPeerlessFrameKindQueryChanges minor:AdamEPeerlessMinorChanges];
-    [self writeMetadataSectionFromCache:fromCache hasPendingWrites:NO];
+    [self writeMetadataSectionFromCache:fromCache hasPendingWrites:hasPendingWrites];
     [self beginSection:AdamEPeerlessSectionDocuments];
     PLSVarint(self, (uint32_t)carried);
     for (FIRQueryDocumentSnapshot *document in documents) {
         @autoreleasepool {
-            PLSSnapshotDocument(self, document); // as a full frame writes it: the same flags, path and values
+            // As a full frame writes it: the same path and values, and its own flags, pending writes included.
+            PLSSnapshotDocument(self, document);
         }
     }
     [self endSection];
     [self beginSection:AdamEPeerlessSectionChanges];
-    [self writeChangesPrefixWithSequence:sequence baseCount:baseCount newCount:newCount
-                             changeCount:(uint32_t)changeCount];
+    [self writeChangesPrefixWithSequence:sequence flags:notRaised ? AdamEPeerlessChangesFlagNotRaised : 0
+                               baseCount:baseCount newCount:newCount changeCount:(uint32_t)changeCount];
     for (FIRDocumentChange *change in changes)
         [self writeChangeFromIndex:change.oldIndex toIndex:change.newIndex];
     [self endSection];
@@ -657,7 +669,7 @@ static NSUInteger PLSQuerySections(AdamEPeerlessFrameWriter *self, FIRQuerySnaps
     [self endSection];
 }
 
-- (void)writeChangesPrefixWithSequence:(uint32_t)sequence baseCount:(uint32_t)baseCount
+- (void)writeChangesPrefixWithSequence:(uint32_t)sequence flags:(uint8_t)flags baseCount:(uint32_t)baseCount
                               newCount:(uint32_t)newCount changeCount:(uint32_t)changeCount {
     // The largest varint a decoder reads is 2^31 - 1. (The Android writer refuses the same counts, which are negative
     // there.) Checked here and not in PLSVarint, which every value's length and count goes through.
@@ -666,6 +678,7 @@ static NSUInteger PLSQuerySections(AdamEPeerlessFrameWriter *self, FIRQuerySnaps
                     format:@"A changes prefix's counts end at 2^31 - 1 (base %u, result %u, changes %u).",
                            baseCount, newCount, changeCount];
     PLSInt32(self, (int32_t)sequence);
+    PLSByte(self, flags);
     PLSVarint(self, baseCount);
     PLSVarint(self, newCount);
     PLSVarint(self, changeCount);

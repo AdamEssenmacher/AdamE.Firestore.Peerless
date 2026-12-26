@@ -44,7 +44,7 @@ class EncoderTest {
     }
 
     private class FailingEncoder(val sink: Sink, frames: Int = PeerlessListeners.FRAMES_FULL) :
-        PeerlessListeners.Encoder(sink, PeerlessListeners.DELIVERY_DIRECT_BUFFER, false, frames) {
+        PeerlessListeners.Encoder(sink, PeerlessListeners.DELIVERY_DIRECT_BUFFER, false, frames, false) {
         var failWriter = false
         var failDirect = false
 
@@ -85,13 +85,13 @@ class EncoderTest {
     private val changes = FailingEncoder(Sink(), PeerlessListeners.FRAMES_CHANGES)
 
     // A frame of `size` bytes or so whose result has `count` documents.
-    private fun sendFull(size: Int, count: Int = 3, pending: Boolean = false, encoder: FailingEncoder = changes) {
-        encoder.noteEncoded(count, pending, false)
+    private fun sendFull(size: Int, count: Int = 3, encoder: FailingEncoder = changes) {
+        encoder.noteEncoded(count, false)
         send(size, encoder)
     }
 
     private fun sendChanges(size: Int, count: Int = 3, encoder: FailingEncoder = changes) {
-        encoder.noteEncoded(count, false, true)
+        encoder.noteEncoded(count, true)
         send(size, encoder)
     }
 
@@ -193,7 +193,7 @@ class EncoderTest {
         changes.failDirect = true
         changes.writer.reset()
         changes.writer.writeString("x".repeat(100_000))
-        changes.noteEncoded(3, false, false)
+        changes.noteEncoded(3, false)
         changes.deliver(0, 0)
         assertEquals(3, changes.sink.frames.size)
         assertEquals(2, changes.sink.errors.size)
@@ -208,10 +208,10 @@ class EncoderTest {
     fun byteArrayDeliveryCountsItsFramesAndKeepsABaseToo() {
         val arrays = ArraySink()
         val encoder = PeerlessListeners.Encoder(
-            arrays, PeerlessListeners.DELIVERY_BYTE_ARRAY, false, PeerlessListeners.FRAMES_CHANGES,
+            arrays, PeerlessListeners.DELIVERY_BYTE_ARRAY, false, PeerlessListeners.FRAMES_CHANGES, false,
         )
         encoder.writer.writeString("abc")
-        encoder.noteEncoded(1, false, false)
+        encoder.noteEncoded(1, false)
         encoder.deliver(0, 0)
         assertEquals(1, arrays.frames.size)
         assertTrue(encoder.takeBase())
@@ -232,7 +232,7 @@ class EncoderTest {
         changes.failDirect = true
         changes.writer.reset()
         changes.writer.writeString("x".repeat(100_000))
-        changes.noteEncoded(3, false, false)
+        changes.noteEncoded(3, false)
         changes.deliver(0, 0)
         assertEquals("a frame that wasn't delivered has no sequence", 4, changes.sent)
 
@@ -243,29 +243,23 @@ class EncoderTest {
 
     @Test
     fun theBaseIsTheFrameLastSentNotTheOneLastEncoded() {
-        sendFull(500, count = 5, pending = true)
+        sendFull(500, count = 5)
         assertEquals(5, changes.baseCount)
-        assertTrue(changes.basePending)
 
-        sendFull(500, count = 7, pending = false)
+        sendFull(500, count = 7)
         assertEquals(7, changes.baseCount)
-        assertFalse(changes.basePending)
 
         sendChanges(500, count = 6)
         assertEquals(6, changes.baseCount)
-        assertFalse(changes.basePending)
 
         // Encoded but never delivered: .NET still holds the six-document result.
-        changes.noteEncoded(9, true, false)
+        changes.noteEncoded(9, false)
         assertEquals(6, changes.baseCount)
-        assertFalse(changes.basePending)
         changes.encodingFailed(IllegalStateException("the snapshot didn't encode"))
         assertEquals(6, changes.baseCount)
-        assertFalse(changes.basePending)
 
-        sendFull(500, count = 0, pending = true)
+        sendFull(500, count = 0)
         assertEquals(0, changes.baseCount)
-        assertTrue(changes.basePending)
     }
 
     @Test
@@ -301,14 +295,14 @@ class EncoderTest {
             baseInside = changes.baseCount
             changes.writer.reset()
             changes.writer.writeString("n".repeat(300))
-            changes.noteEncoded(6, false, true)
+            changes.noteEncoded(6, true)
             changes.deliver(0, 0)
         }
         // The eighth small full frame in a row, so it is the one that shrinks the buffers.
         changes.writer.reset()
         changes.writer.writeString("o".repeat(500))
         val outer = changes.writer.toByteArray()
-        changes.noteEncoded(5, false, false)
+        changes.noteEncoded(5, false)
         changes.deliver(0, 0)
 
         assertEquals("the frame being delivered is a base", true, usableInside)
@@ -336,12 +330,12 @@ class EncoderTest {
             assertTrue(changes.takeBase())
             changes.writer.reset()
             changes.writer.writeString("n".repeat(500))
-            changes.noteEncoded(3, false, false)
+            changes.noteEncoded(3, false)
             changes.deliver(0, 0) // the seventh small full frame
         }
         changes.writer.reset()
         changes.writer.writeString("o".repeat(300))
-        changes.noteEncoded(3, false, true)
+        changes.noteEncoded(3, true)
         changes.deliver(0, 0)
         assertEquals(9, changes.sent)
         assertEquals("seven small full frames don't shrink the buffers", 1, changes.sink.buffers.size)
@@ -354,7 +348,7 @@ class EncoderTest {
     @Test
     fun aChangeListIsLargeWhenItsEntriesAndCarriedDocumentsOutnumberTheResult() {
         class Row(val changes: Int, val carried: Int, val size: Int, val large: Boolean)
-        val max = FrameWriter.MAX_CHANGES
+        val max = FrameWriter.MAX_STRUCTURAL_CHANGES
         val rows = listOf(
             Row(0, 0, 0, false), // nothing changed but where the result came from
             Row(0, 0, 1000, false),
@@ -383,7 +377,8 @@ class EncoderTest {
             Row(2, 1, 2, true),
             Row(4, 2, 6, false),
             Row(4, 2, 5, true),
-            // More entries than a decoder accepts is judged like any other list: by the result it is a part of.
+            // A list this long is judged like any other, by the result it is a part of, as long as its entries are
+            // of documents changed in place (the rows after this test's are for those that aren't).
             Row(max, 0, Int.MAX_VALUE, false),
             Row(max, max, Int.MAX_VALUE, false),
             Row(max + 1, 0, Int.MAX_VALUE, false),
@@ -404,6 +399,91 @@ class EncoderTest {
             assertEquals(
                 "${row.changes} changes carrying ${row.carried} of ${row.size}",
                 row.large, PeerlessListeners.Encoder.large(row.changes, row.carried, row.size),
+            )
+        }
+    }
+
+    // A list with more removals, additions and moves than a decoder accepts was paid for and then not sent. It is
+    // large by the rule above, and also when those changes are more than a quarter of the result: a full frame of a
+    // result many times the list's length costs far more than asking again.
+    @Test
+    fun aListWithTooManyStructuralChangesIsAlsoLargeByItsShareOfTheResult() {
+        class Row(val changes: Int, val carried: Int, val structural: Int, val size: Int, val large: Boolean)
+        val max = FrameWriter.MAX_STRUCTURAL_CHANGES
+        val rows = listOf(
+            // As many as a decoder accepts: only the first rule counts, however small the result.
+            Row(max, 0, max, 2 * max, false),
+            Row(max, max, max, 2 * max, false),
+            Row(max, max, max, 2 * max - 1, true),
+            Row(max, 0, max, max + 1, false),
+            // One more: a quarter of the result is not large, more than a quarter is.
+            Row(max + 1, 0, max + 1, 4 * (max + 1), false),
+            Row(max + 1, 0, max + 1, 4 * (max + 1) - 1, true),
+            Row(max + 1, max + 1, max + 1, 4 * (max + 1), false),
+            Row(max + 1, max + 1, max + 1, 4 * (max + 1) - 1, true),
+            Row(max + 1, 0, max + 1, Int.MAX_VALUE, false),
+            // Documents changed in place beside them still count by the first rule.
+            Row(3 * max, 3 * max, max + 1, 6 * max, false),
+            Row(3 * max, 3 * max, max + 1, 6 * max - 1, true),
+            // Any number changed in place is no reason by itself.
+            Row(4 * max, 4 * max, 0, 8 * max, false),
+            // Counts near the top of an int don't overflow into the wrong answer.
+            Row(Int.MAX_VALUE, 0, Int.MAX_VALUE, Int.MAX_VALUE, true),
+            Row(Int.MAX_VALUE / 2, 0, Int.MAX_VALUE / 2, Int.MAX_VALUE, true),
+            Row(Int.MAX_VALUE / 4, 0, Int.MAX_VALUE / 4, Int.MAX_VALUE, false),
+        )
+        for (row in rows) {
+            assertEquals(
+                "${row.changes} changes, ${row.structural} of them structural, carrying ${row.carried} of ${row.size}",
+                row.large, PeerlessListeners.Encoder.large(row.changes, row.carried, row.structural, row.size),
+            )
+        }
+    }
+
+    // What the two sizes say before the SDK is asked for anything: a base or a result with nothing in it, a result
+    // less than half or more than twice the size of the base, and one further from it than a decoder accepts changes.
+    @Test
+    fun theSizesOfTheBaseAndTheResultSayWhenToSendInFullWithoutAsking() {
+        class Row(val base: Int, val size: Int, val full: Boolean)
+        val max = FrameWriter.MAX_STRUCTURAL_CHANGES
+        val rows = listOf(
+            Row(0, 0, true),
+            Row(0, 1, true),
+            Row(1, 0, true),
+            Row(1000, 0, true),
+            Row(1, 1, false),
+            Row(1, 2, false),
+            Row(1, 3, true),
+            Row(2, 1, false),
+            Row(3, 1, true),
+            Row(3, 2, false),
+            Row(4, 2, false),
+            Row(5, 2, true),
+            Row(2, 4, false),
+            Row(2, 5, true),
+            Row(100, 50, false),
+            Row(101, 50, true),
+            Row(100, 49, true),
+            Row(50, 100, false),
+            Row(50, 101, true),
+            // Neither halved nor doubled, but further apart than the structural changes a decoder accepts.
+            Row(2000, 2000 + max, false),
+            Row(2000, 2000 + max + 1, true),
+            Row(3000, 3000 - max, false),
+            Row(3000, 3000 - max - 1, true),
+            Row(Int.MAX_VALUE, Int.MAX_VALUE, false),
+            Row(Int.MAX_VALUE, Int.MAX_VALUE - max, false),
+            Row(Int.MAX_VALUE - max - 1, Int.MAX_VALUE, true),
+            // Sizes near the top of an int don't overflow into the wrong answer.
+            Row(Int.MAX_VALUE / 2 + 1, Int.MAX_VALUE, true),
+            Row(Int.MAX_VALUE, Int.MAX_VALUE / 2, true),
+            Row(1, Int.MAX_VALUE, true),
+            Row(Int.MAX_VALUE, 1, true),
+        )
+        for (row in rows) {
+            assertEquals(
+                "a result of ${row.size} after one of ${row.base}",
+                row.full, PeerlessListeners.Encoder.sizesSayFull(row.base, row.size),
             )
         }
     }
@@ -472,12 +552,12 @@ class EncoderTest {
     fun byteArrayDeliverySkipsTheShrinkForChangesFramesToo() {
         val arrays = ArraySink()
         val encoder = PeerlessListeners.Encoder(
-            arrays, PeerlessListeners.DELIVERY_BYTE_ARRAY, false, PeerlessListeners.FRAMES_CHANGES,
+            arrays, PeerlessListeners.DELIVERY_BYTE_ARRAY, false, PeerlessListeners.FRAMES_CHANGES, false,
         )
         fun deliver(size: Int, changes: Boolean) {
             encoder.writer.reset()
             encoder.writer.writeString("x".repeat(size))
-            encoder.noteEncoded(3, false, changes)
+            encoder.noteEncoded(3, changes)
             val expected = encoder.writer.toByteArray() // a shrink empties the writer
             encoder.deliver(0, 0)
             assertArrayEquals(expected, arrays.frames.last())
@@ -495,12 +575,12 @@ class EncoderTest {
     fun byteArrayDeliveryKeepsTheOuterFramesKindAcrossANestedDeliveryToo() {
         val arrays = ArraySink()
         val encoder = PeerlessListeners.Encoder(
-            arrays, PeerlessListeners.DELIVERY_BYTE_ARRAY, false, PeerlessListeners.FRAMES_CHANGES,
+            arrays, PeerlessListeners.DELIVERY_BYTE_ARRAY, false, PeerlessListeners.FRAMES_CHANGES, false,
         )
         fun deliver(size: Int, changes: Boolean) {
             encoder.writer.reset()
             encoder.writer.writeString("x".repeat(size))
-            encoder.noteEncoded(3, false, changes)
+            encoder.noteEncoded(3, changes)
             encoder.deliver(0, 0)
         }
         deliver(3_000_000, false)
@@ -522,14 +602,16 @@ class EncoderTest {
     fun anUnknownFramesValueIsRefusedBeforeAnythingIsRegistered() {
         for (frames in listOf(-1, 3, Int.MAX_VALUE)) {
             val refused = assertThrows(IllegalArgumentException::class.java) {
-                PeerlessListeners.Encoder(Sink(), PeerlessListeners.DELIVERY_DIRECT_BUFFER, false, frames)
+                PeerlessListeners.Encoder(Sink(), PeerlessListeners.DELIVERY_DIRECT_BUFFER, false, frames, false)
             }
             assertTrue(refused.message!!.contains(frames.toString()))
         }
         for (frames in listOf(
             PeerlessListeners.FRAMES_FULL, PeerlessListeners.FRAMES_CHANGES, PeerlessListeners.FRAMES_CHANGES_ALWAYS,
         )) {
-            PeerlessListeners.Encoder(Sink(), PeerlessListeners.DELIVERY_DIRECT_BUFFER, false, frames)
+            for (metadata in listOf(false, true)) {
+                PeerlessListeners.Encoder(Sink(), PeerlessListeners.DELIVERY_DIRECT_BUFFER, false, frames, metadata)
+            }
         }
         // The values .NET passes as ints.
         assertEquals(0, PeerlessListeners.FRAMES_FULL)
@@ -537,7 +619,7 @@ class EncoderTest {
         assertEquals(2, PeerlessListeners.FRAMES_CHANGES_ALWAYS)
         // Delivery is still checked as before.
         assertThrows(IllegalArgumentException::class.java) {
-            PeerlessListeners.Encoder(Sink(), 2, false, PeerlessListeners.FRAMES_CHANGES)
+            PeerlessListeners.Encoder(Sink(), 2, false, PeerlessListeners.FRAMES_CHANGES, false)
         }
     }
 

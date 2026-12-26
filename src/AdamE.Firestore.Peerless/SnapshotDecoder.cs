@@ -21,9 +21,9 @@ namespace AdamE.Firestore.Peerless;
 /// One internal entry is not stateless: a query listener in changes mode decodes through a
 /// <see cref="QueryFrameState"/>, which keeps its last result so a changes-only frame (kind 3) can be applied to it.
 /// The public entries never read that kind. Applying one costs more than the frame's own bytes account for: an array
-/// slot for each document of the result, and a small object for each kept document whose metadata changes. Both are
-/// bounded by the result the state already holds plus what the frame carries, decoded or rejected ("Memory" under
-/// version 1.1 in docs/wire-format.md).
+/// slot for each document of the result, and a small object for each kept document whose <c>isFromCache</c> changes.
+/// Both are bounded by the result the state already holds plus what the frame carries, decoded or rejected ("Memory"
+/// under version 1.1 in docs/wire-format.md).
 /// </para>
 /// </remarks>
 public static class SnapshotDecoder
@@ -109,25 +109,50 @@ public static class SnapshotDecoder
         public void Dispose() => collideKeyHashesForTesting = false;
     }
 
+    // What the message of every rejected changes-only frame starts and ends with, around what was wrong with it. Such
+    // a rejection stops a listener that an app registered through the ordinary API, so the message says what the app
+    // can do: the state is as it was, but the encoder has moved on, and only a new listener starts from a full frame.
+    internal const string ChangesFrameRejectedPrefix =
+        "A changes-only frame could not be applied to the result the listener kept: ";
+
+    internal const string ChangesFrameRejectedSuffix =
+        " Listening again recovers. To have query listeners use full frames only, set the AppContext switch "
+        + PeerlessSwitches.FullQueryFramesName + " to true.";
+
     /// <summary>Decodes a query or document snapshot frame.</summary>
     /// <exception cref="PeerlessFormatException">The frame is malformed or uses an unsupported version.</exception>
-    public static FirestoreSnapshot Decode(ReadOnlySpan<byte> frame) => Decode(frame, state: null);
+    public static FirestoreSnapshot Decode(ReadOnlySpan<byte> frame) => Decode(frame, state: null, out _);
 
     /// <summary>
-    /// Decodes the next frame of a query listener in changes mode: a query snapshot frame carrying its sequence
-    /// number, or a changes-only frame, which is applied to the result <paramref name="state"/> kept from the frame
-    /// before. The state is written only once the whole frame has been accepted.
+    /// As <see cref="DecodeQuery(ReadOnlySpan{byte}, QueryFrameState, out bool)"/>, without saying whether the
+    /// listener is to be shown the snapshot, which no listener may go without knowing. Kept only until the platform
+    /// receivers call that overload, and deleted with their change (see the one-argument
+    /// <see cref="QueryFrameState.Decode(ReadOnlySpan{byte})"/>).
     /// </summary>
     /// <exception cref="PeerlessFormatException">
     /// The frame is malformed, is not a query frame, is out of sequence or does not fit the last result.
     /// </exception>
-    internal static FirestoreQuerySnapshot DecodeQuery(ReadOnlySpan<byte> frame, QueryFrameState state)
+    internal static FirestoreQuerySnapshot DecodeQuery(ReadOnlySpan<byte> frame, QueryFrameState state) =>
+        DecodeQuery(frame, state, out _);
+
+    /// <summary>
+    /// Decodes the next frame of a query listener in changes mode: a query snapshot frame carrying its sequence
+    /// number, or a changes-only frame, which is applied to the result <paramref name="state"/> kept from the frame
+    /// before. The state is written only once the whole frame has been accepted. Also says whether the listener is to
+    /// be shown the snapshot: <paramref name="raised"/> is false only for a changes-only frame whose "not raised" flag
+    /// is set. Its result is kept in <paramref name="state"/> like any other, and the listener's callback is not
+    /// called.
+    /// </summary>
+    /// <exception cref="PeerlessFormatException">
+    /// The frame is malformed, is not a query frame, is out of sequence or does not fit the last result.
+    /// </exception>
+    internal static FirestoreQuerySnapshot DecodeQuery(ReadOnlySpan<byte> frame, QueryFrameState state, out bool raised)
     {
         ArgumentNullException.ThrowIfNull(state);
-        return (FirestoreQuerySnapshot)Decode(frame, state);
+        return (FirestoreQuerySnapshot)Decode(frame, state, out raised);
     }
 
-    private static FirestoreSnapshot Decode(ReadOnlySpan<byte> frame, QueryFrameState? state)
+    private static FirestoreSnapshot Decode(ReadOnlySpan<byte> frame, QueryFrameState? state, out bool raised)
     {
         // Taken, not shared: a decode never sees another decode's scratch, even if one somehow nested on this thread.
         Scratch scratch = cachedScratch ?? new Scratch();
@@ -136,7 +161,9 @@ public static class SnapshotDecoder
         try
         {
             var reader = new FrameReader(frame, scratch, state);
-            return reader.ReadFrame();
+            FirestoreSnapshot snapshot = reader.ReadFrame();
+            raised = !reader.NotRaised;
+            return snapshot;
         }
         finally
         {
@@ -183,10 +210,20 @@ public static class SnapshotDecoder
         // per array item, two per map entry (a key length and a value tag) or document (a path length and its flags).
         private long reserved;
 
-        // In a changes-only frame, where the first carried document with each isFromCache value starts (-1 if none).
-        // Section 1 may come after section 2, so the comparison with the snapshot's own flag waits until both are read.
+        // For a listener in changes mode, where the first document with each isFromCache value starts (-1 if none), and
+        // how many documents have pending writes. A changes-only frame's carried documents must all have section 1's
+        // isFromCache, and section 1 may come after section 2, so that comparison waits until both are read. A full
+        // frame's documents may carry anything, and the state is told what they did carry.
         private int cachedDocumentAt = -1;
         private int liveDocumentAt = -1;
+        private int pendingDocuments;
+
+        // Set once the header says this is a changes-only frame being read for a listener: every rejection from then
+        // on carries the notice that tells the app what to do about it.
+        private bool changesFrame;
+
+        /// <summary>After <see cref="ReadFrame"/>: whether the frame was a changes-only frame marked "not raised".</summary>
+        public bool NotRaised { get; private set; }
 
         public FirestoreSnapshot ReadFrame()
         {
@@ -206,6 +243,7 @@ public static class SnapshotDecoder
                 throw Fail(kind == Wire.FrameKind.Document ? "The frame is not a query snapshot." : $"Frame kind {kind} is not supported.", 6);
             }
 
+            changesFrame = state is not null && kind == Wire.FrameKind.QueryChanges;
             position = Wire.HeaderLength;
             FirestoreSnapshotMetadata? metadata = null;
             FirestoreDocument[]? documents = null;
@@ -292,9 +330,17 @@ public static class SnapshotDecoder
             if ((int)(number - state.Applied) < 0)
                 throw Fail($"Frame {number} is older than the frame expected next, {state.Applied}.", sequenceStart);
 
+            // What the next changes-only frame needs to know about these documents without looking at each: the
+            // isFromCache they share, if they do, and how many have pending writes. A full frame is held to no rule
+            // about either; whatever its documents say is where the count starts. With no documents at all, they
+            // share whatever the snapshot says.
+            bool? uniformFromCache = cachedDocumentAt < 0
+                ? liveDocumentAt < 0 ? snapshotMetadata.IsFromCache : false
+                : liveDocumentAt < 0 ? true : null;
+
             // The commit comes last, so a frame that fails anywhere above leaves the state as it was.
             FirestoreQuerySnapshot snapshot = FirestoreQuerySnapshot.Owning(snapshotMetadata, documents);
-            state.CommitFull(documents, number);
+            state.CommitFull(documents, uniformFromCache, pendingDocuments, number);
             return snapshot;
         }
 
@@ -312,11 +358,9 @@ public static class SnapshotDecoder
             if (state.Documents is not { } previous)
                 throw Fail("A changes-only frame arrived before any full query frame.", 6);
 
-            // Every document of the result gets the metadata (isFromCache as in section 1, no pending writes), so the
-            // snapshot can't have pending writes and no carried document may say otherwise. Carried documents with
-            // pending writes were already rejected as they were read.
-            if (metadata.HasPendingWrites)
-                throw Fail("A changes-only frame's snapshot has pending writes.", metadataStart);
+            // Every document of a query result has the snapshot's isFromCache, so a carried document that says
+            // otherwise is refused. Its pending writes are its own: the snapshot has them when any document does,
+            // which is checked once the changes have been applied.
             int contradicting = metadata.IsFromCache ? liveDocumentAt : cachedDocumentAt;
             if (contradicting >= 0)
                 throw Fail("A changes-only frame carries a document whose isFromCache differs from the snapshot's.", contradicting);
@@ -330,6 +374,14 @@ public static class SnapshotDecoder
             if (sequence != state.Applied)
                 throw Fail($"Changes-only frame {sequence} does not follow the last applied frame; frame {state.Applied} is expected.", start);
 
+            // A bit this decoder doesn't know could mean anything about how to apply the frame or whom to tell, so it
+            // is refused rather than ignored (unlike the flags of sections 1 and 2, which only describe data).
+            start = position;
+            byte flags = ReadByte();
+            if ((flags & ~Wire.ChangesFlags.NotRaised) != 0)
+                throw Fail($"A changes-only frame's flags are 0x{flags:X2}; only bit 0 has a meaning.", start);
+            bool notRaised = (flags & Wire.ChangesFlags.NotRaised) != 0;
+
             // The list bounds these two and the indexes below, not the bytes left in the section, so they are read as
             // plain varints and checked against the list.
             start = position;
@@ -342,18 +394,17 @@ public static class SnapshotDecoder
             if (newCount > (long)previous.Length + carried.Length)
                 throw Fail($"A result of {newCount} documents can't come from {previous.Length} documents and {carried.Length} carried ones.", start);
 
-            // A change takes at least three bytes (its type and two indexes), and each can shift the whole list, so
-            // their number is capped as well.
-            start = position;
+            // A change takes at least three bytes (its type and two indexes), which is all that bounds their number:
+            // nothing is allocated for a declared change, and one that replaces a document where it is costs one
+            // array slot. The changes that can shift the whole list are counted, and capped, as they are applied.
             int changeCount = ReadCount(minimumBytesEach: 3);
-            if (changeCount > Wire.MaxChanges)
-                throw Fail($"A changes-only frame lists {changeCount} changes; the format's limit is {Wire.MaxChanges}.", start);
 
             int capacity = Math.Max(previous.Length, newCount);
             var work = new FirestoreDocument[capacity];
             Array.Copy(previous, work, previous.Length);
             int length = previous.Length;
             int used = 0;
+            int pending = state.PendingDocuments;
             int added = 0, removed = 0, moved = 0, replaced = 0;
             for (int change = 0; change < changeCount; change++)
             {
@@ -368,8 +419,17 @@ public static class SnapshotDecoder
                 if (oldIndex >= length)
                     throw Fail($"A change's old index {oldIndex} is past the end of a result of {length} documents.", start);
 
+                // Everything but a replacement in place moves array slots, up to the whole list twice.
+                if (oldIndex != newIndex && added + removed + moved == Wire.MaxStructuralChanges)
+                {
+                    throw Fail(
+                        $"A changes-only frame removes, adds or moves more than {Wire.MaxStructuralChanges} documents, the format's limit.", start);
+                }
+
                 if (type == Wire.ChangeType.Removed)
                 {
+                    if (work[oldIndex].Metadata.HasPendingWrites)
+                        pending--;
                     RemoveAt(work, oldIndex, ref length);
                     removed++;
                     continue;
@@ -383,10 +443,15 @@ public static class SnapshotDecoder
                     // A modification that names another document's place means the two sides disagree about the result.
                     // The paths are compared as they arrived, char for char: two that only read the same are two
                     // documents to Firestore.
-                    if (!string.Equals(work[oldIndex].Path, document.Path, StringComparison.Ordinal))
-                        throw Fail($"A change modifies \"{document.Path}\", but the document at index {oldIndex} is \"{StartOf(work[oldIndex].Path)}\".", start);
+                    FirestoreDocument old = work[oldIndex];
+                    if (!string.Equals(old.Path, document.Path, StringComparison.Ordinal))
+                        throw Fail($"A change modifies \"{document.Path}\", but the document at index {oldIndex} is \"{StartOf(old.Path)}\".", start);
+                    if (old.Metadata.HasPendingWrites)
+                        pending--;
                     if (oldIndex == newIndex)
                     {
+                        if (document.Metadata.HasPendingWrites)
+                            pending++;
                         work[oldIndex] = document;
                         replaced++;
                         continue;
@@ -407,6 +472,8 @@ public static class SnapshotDecoder
                 // the two results. One that would is refused rather than given more room.
                 if (length == capacity)
                     throw Fail($"A change adds a document to a result that already holds {capacity}, the most this frame's counts allow.", start);
+                if (document.Metadata.HasPendingWrites)
+                    pending++;
                 Array.Copy(work, newIndex, work, newIndex + 1, length - newIndex);
                 work[newIndex] = document;
                 length++;
@@ -424,29 +491,46 @@ public static class SnapshotDecoder
             if (length != newCount)
                 throw Fail($"The changes leave {length} documents, but the frame declares a result of {newCount}.", changesStart);
 
+            // A snapshot has pending writes exactly when one of its documents does. The documents the frame doesn't
+            // carry kept theirs, so the count says whether the two sides still hold the same result: an encoder
+            // that keeps no result can't check this itself, and a frame that fails it is not one to build on.
+            if (metadata.HasPendingWrites != (pending > 0))
+            {
+                throw Fail(
+                    metadata.HasPendingWrites
+                        ? "A changes-only frame's snapshot has pending writes, but no document of its result has any."
+                        : $"A changes-only frame's snapshot has no pending writes, but {pending} documents of its result have some.",
+                    metadataStart);
+            }
+
             if (capacity != newCount)
                 work = work.AsSpan(0, newCount).ToArray(); // The result shrank; the snapshot owns an array of its exact size.
 
-            // Documents kept from the previous result keep their path and fields but take the new metadata, since a
-            // document that did not change is not in the frame to say so itself. When the previous result is known to
-            // carry this metadata throughout (every result of a changes-only frame is), there is nothing to look at.
+            // Documents kept from the previous result keep their path, their fields and their own pending writes, and
+            // take the snapshot's isFromCache, since a document that did not change is not in the frame to say so
+            // itself. One that already has it stays the very same object. When the previous result is known to carry
+            // this isFromCache throughout (every result of a changes-only frame does), there is nothing to look at.
+            bool fromCache = metadata.IsFromCache;
             int rewrapped = 0;
-            if (state.Uniform != metadata)
+            if (state.UniformFromCache != fromCache)
             {
                 for (int index = 0; index < work.Length; index++)
                 {
                     FirestoreDocument document = work[index];
-                    if (document.Metadata != metadata)
+                    if (document.Metadata.IsFromCache != fromCache)
                     {
-                        work[index] = new FirestoreDocument(document.Path, true, metadata, document.Fields, validated: true);
+                        work[index] = new FirestoreDocument(
+                            document.Path, true, document.Metadata with { IsFromCache = fromCache }, document.Fields, validated: true);
                         rewrapped++;
                     }
                 }
             }
 
-            // The commit comes last, so a frame that fails anywhere above leaves the state as it was.
+            // The commit comes last, so a frame that fails anywhere above leaves the state as it was. A frame that is
+            // not raised is committed like any other: the next frame's changes are against this result.
             FirestoreQuerySnapshot snapshot = FirestoreQuerySnapshot.Owning(metadata, work);
-            state.CommitChanges(work, metadata, sequence, added, removed, moved, replaced, rewrapped);
+            state.CommitChanges(work, fromCache, pending, sequence, !notRaised, added, removed, moved, replaced, rewrapped);
+            NotRaised = notRaised;
             return snapshot;
 
             static void RemoveAt(FirestoreDocument[] work, int index, ref int length)
@@ -502,11 +586,11 @@ public static class SnapshotDecoder
                 var metadata = new FirestoreSnapshotMetadata(
                     (flags & Wire.DocumentFlags.FromCache) != 0,
                     (flags & Wire.DocumentFlags.HasPendingWrites) != 0);
-                if (kind == Wire.FrameKind.QueryChanges)
+                if (state is not null)
                 {
-                    // Checked before the fields are read (see ApplyChanges for why these flags are fixed).
+                    // What a listener in changes mode keeps track of (see the fields these are).
                     if (metadata.HasPendingWrites)
-                        throw Fail("A changes-only frame carries a document with pending writes.", start);
+                        pendingDocuments++;
                     if (metadata.IsFromCache)
                     {
                         if (cachedDocumentAt < 0)
@@ -747,9 +831,10 @@ public static class SnapshotDecoder
             return taken;
         }
 
-        private readonly PeerlessFormatException Fail(string message) => new(message, position);
+        private readonly PeerlessFormatException Fail(string message) => Fail(message, position);
 
-        private static PeerlessFormatException Fail(string message, int offset) => new(message, offset);
+        private readonly PeerlessFormatException Fail(string message, int offset) =>
+            new(changesFrame ? ChangesFrameRejectedPrefix + message + ChangesFrameRejectedSuffix : message, offset);
     }
 
     /// <summary>

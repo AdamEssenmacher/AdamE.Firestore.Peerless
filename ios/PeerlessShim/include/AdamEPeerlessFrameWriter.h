@@ -1,8 +1,8 @@
 // The wire format encoder, exposed for the shim's own tests. Not part of the API .NET uses.
 //
-// It writes version 1.0 frames. It can also write the version 1.1 frames of a listener in changes mode (an internal
-// prototype, off by default): each carries a sequence, and a snapshot may be sent as only its changes since the
-// listener's previous frame. The bytes are the Android writer's (FrameWriter.java).
+// It writes version 1.0 frames, and the version 1.1 frames of a query listener in changes mode: each of those carries
+// a sequence, and a snapshot may be sent as only its changes since the listener's previous frame. The bytes are the
+// Android writer's (FrameWriter.java).
 #import <Foundation/Foundation.h>
 
 @class FIRQuerySnapshot;
@@ -28,9 +28,14 @@ typedef NS_ENUM(uint8_t, AdamEPeerlessSection) {
 
 /// The header's minor version in every frame of a listener in changes mode, full frames included.
 static const uint8_t AdamEPeerlessMinorChanges = 1;
-/// A changes-only frame with more changes than this is refused by decoders (Wire.MaxChanges in .NET,
-/// FrameWriter.MAX_CHANGES on Android); such a snapshot is sent in full instead.
-static const NSUInteger AdamEPeerlessMaxChanges = 1024;
+/// A changes-only frame with more structural changes than this is refused by decoders (Wire.MaxStructuralChanges in
+/// .NET); such a snapshot is sent in full instead. A change is structural unless it replaces a document where it is
+/// (a modification whose two indexes are equal): a removal, an addition and a modification that moves its document
+/// each make a decoder shift its list, which is what the limit bounds. Replacements in place are not limited.
+static const NSUInteger AdamEPeerlessMaxStructuralChanges = 1024;
+/// The one bit of a changes-only frame's flags that has a meaning: the snapshot is one the listener the frame was
+/// encoded for isn't shown, so the decoder applies it to the result it keeps and calls nobody.
+static const uint8_t AdamEPeerlessChangesFlagNotRaised = 0x01;
 
 /// Encodes snapshots into frames. Reused per listener: -reset keeps the buffer (-shrinkIfIdle gives back an oversized
 /// one). Not thread-safe.
@@ -48,20 +53,24 @@ static const NSUInteger AdamEPeerlessMaxChanges = 1024;
 
 /// A changes-only frame (kind 3): only the added and modified documents, in the changes' order, then where each change
 /// takes a document from and puts it. The decoder rebuilds the whole result from the previous one, so the caller must
-/// know that frame was sent and held `baseCount` documents, and that neither snapshot has pending writes (the frame
-/// always says this one has none).
+/// know that frame was sent and held `baseCount` documents.
 ///
-/// `changes` is the snapshot's documentChanges, and `documents` the documents of the changes that have a new index, in
-/// the changes' order. The metadata and the counts are passed as values so that this never touches the snapshot.
-/// `newCount` is the size of this snapshot's result.
+/// `changes` is the snapshot's change list with metadata changes (-documentChangesWithIncludeMetadataChanges:YES), in
+/// which a document whose pending state alone changed is a modification where the document is. `documents` is the
+/// documents of the changes that have a new index, in the changes' order; each is written with its own flags, so with
+/// its own pending writes. `fromCache` and `hasPendingWrites` are the snapshot's metadata and `newCount` the size of
+/// its result, all passed as values so that this never touches the snapshot. `notRaised` sets the flag that tells the
+/// decoder to apply the frame without showing the snapshot to anyone.
 ///
 /// Raises NSInternalInconsistencyException, before anything is written and with the previous frame still in place, for
-/// a frame a decoder would refuse: more than AdamEPeerlessMaxChanges changes, a change with neither index or with an
-/// index of INT32_MAX or more, a `documents` count that is not the number of changes with a new index, or a count
-/// above INT32_MAX.
+/// a frame a decoder would refuse: more than AdamEPeerlessMaxStructuralChanges structural changes (any number may
+/// replace a document where it is), a change with neither index or with an index of INT32_MAX or more, a `documents`
+/// count that is not the number of changes with a new index, or a count above INT32_MAX.
 - (void)writeQueryChanges:(NSArray<FIRDocumentChange *> *)changes
                 documents:(NSArray<FIRQueryDocumentSnapshot *> *)documents
                 fromCache:(BOOL)fromCache
+         hasPendingWrites:(BOOL)hasPendingWrites
+                notRaised:(BOOL)notRaised
                  sequence:(uint32_t)sequence
                 baseCount:(uint32_t)baseCount
                  newCount:(uint32_t)newCount;
@@ -75,9 +84,10 @@ static const NSUInteger AdamEPeerlessMaxChanges = 1024;
 /// The section that ends a full frame of changes mode. The sequence is four fixed bytes because it wraps past
 /// INT32_MAX, which a varint can't hold.
 - (void)writeSequenceSection:(uint32_t)sequence;
-/// The start of a changes section's content, written inside the section; `changeCount` changes follow. A count
-/// above INT32_MAX, the largest varint a decoder reads, raises NSRangeException before anything is written.
-- (void)writeChangesPrefixWithSequence:(uint32_t)sequence baseCount:(uint32_t)baseCount
+/// The start of a changes section's content, written inside the section; `changeCount` changes follow. `flags` is
+/// written as it is given: 0, or AdamEPeerlessChangesFlagNotRaised. A count above INT32_MAX, the largest varint a
+/// decoder reads, raises NSRangeException before anything is written.
+- (void)writeChangesPrefixWithSequence:(uint32_t)sequence flags:(uint8_t)flags baseCount:(uint32_t)baseCount
                               newCount:(uint32_t)newCount changeCount:(uint32_t)changeCount;
 /// One change, with indexes as FIRDocumentChange gives them: NSNotFound means none. No old index is an added document
 /// (type 0), no new index a removed one (type 2), and both a modified one (type 1), which may also have moved. The

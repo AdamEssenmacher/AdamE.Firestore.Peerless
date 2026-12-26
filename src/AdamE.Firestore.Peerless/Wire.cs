@@ -13,9 +13,14 @@ internal static class Wire
     public const int HeaderLength = 8;
     public const int MaxDepth = 100;
 
-    // The most changes one changes-only frame may list. Each can shift the whole working list, so this bounds the
-    // work a frame can ask for; an encoder with more to say sends a full frame instead.
-    public const int MaxChanges = 1024;
+    // The most structural changes (a removal, an addition, or a modification that moves its document) one
+    // changes-only frame may ask a decoder to apply. Each can shift the whole working list, so this bounds the work a
+    // frame can ask for; an encoder with more sends a full frame instead. A modification that leaves its document
+    // where it is costs one array slot and is not counted.
+    public const int MaxStructuralChanges = 1024;
+
+    // The cap's name from when it counted every change. Shim-side code outside this library still reads it.
+    public const int MaxChanges = MaxStructuralChanges;
 
     public static class FrameKind
     {
@@ -34,6 +39,14 @@ internal static class Wire
         // A sequence number in a query frame, the change list in a changes-only frame. Skipped as unknown by the
         // stateless entries.
         public const byte Changes = 3;
+    }
+
+    // The flags byte of a changes-only frame's section 3. Every other bit must be 0: a decoder rejects the frame.
+    public static class ChangesFlags
+    {
+        // The listener this frame was encoded for is not shown this snapshot: the decoder applies it to the result it
+        // keeps, and nobody is called.
+        public const byte NotRaised = 0x01;
     }
 
     public static class ChangeType

@@ -16,9 +16,10 @@ Design goals, in order:
 
 Golden frames that every encoder must reproduce byte for byte live in [`fixtures/wire`](../fixtures/wire).
 
-Version 1.0 is what every encoder writes by default, on every platform. Version 1.1 adds
-[changes-only frames](#version-11-changes-only-frames), a **prototype on Android and iOS that is off by default** and
-has no public API. Everything up to that section describes both versions.
+Version 1.0 is what an encoder writes for every document listener, for every listener on macOS, and for a query
+listener that uses full frames. Version 1.1 adds [changes-only frames](#version-11-changes-only-frames), which a
+query listener uses by default on Android, and on iOS when Firestore calls back on the main queue. Everything up to
+that section describes both versions.
 
 ## Primitives
 
@@ -56,9 +57,9 @@ section = id:u8 length:u32 payload:u8[length]
 | 3 | query changes (1.1) | metadata, documents and changes, all required; see [Version 1.1: changes-only frames](#version-11-changes-only-frames) |
 
   A decoder rejects any kind it doesn't know, so, like a new value tag, a new kind normally needs a **major** version
-  bump. Kind 3 ships inside major 1 only because an encoder never sends it unless the listener asked for changes
-  mode, and such a listener decodes with the one entry that reads it. Every other decoder entry, including all the
-  public ones, still rejects kind 3.
+  bump. Kind 3 ships inside major 1 only because an encoder sends it to no listener but one in changes mode, which
+  the library registers together with the one decoder entry that reads it. Every other decoder entry, including all
+  the public ones, still rejects kind 3.
 
 Sections follow the header until the end of the frame. The frame's length is known from the buffer it arrives in; there
 is no trailing marker. Each section ID, known or not, appears at most once, and decoders reject a repeat. A decoder skips any section ID it doesn't know (that's
@@ -158,31 +159,84 @@ map-body = count:varint (key:string value)*count
 
 ## Version 1.1: changes-only frames
 
-**An internal prototype: Android and iOS, off by default, with no public API.** The macOS library never asks for
-it (it listens through the entry point that writes version 1.0), and neither the Android nor the iOS encoder writes
-anything described here unless a listener is registered in changes mode (internal to the library). In every other
-case frames are exactly version 1.0.
+A query listener doesn't resend every document when a large result changes by one. Its encoder sends either a full
+query frame (kind 1) or, when the previous frame is a usable base, a changes-only frame (kind 3) that carries just
+the added and modified documents and where every change goes. The decoder keeps the previous result and rebuilds
+the complete new one, so the app still receives a complete snapshot each time.
 
-A query listener in changes mode doesn't resend every document when a large result changes by one. Its encoder sends
-either a full query frame (kind 1) or, when the previous frame is a usable base, a changes-only frame (kind 3) that
-carries just the added and modified documents and where every change goes. The decoder keeps the previous result
-and rebuilds the complete new one, so the app still receives a complete snapshot each time.
+**Which listeners.** A query listener on Android, and one on iOS whose Firestore instance calls back on the main
+queue, is in *changes mode*: its encoder writes version 1.1 and its frames are read by a decoder that keeps the
+listener's last result. Every other listener gets version 1.0 frames, exactly as before there was a 1.1:
 
-**Which kind the encoder sends** is its own choice and no part of the format: a full frame is always valid. An
-encoder sends a full frame when
+- every document listener, and every listener on macOS;
+- on iOS, a query listener of a Firestore instance that was given a callback queue of its own. A custom queue that
+  targets the main queue counts as one, and loses changes-only frames;
+- every query listener registered while the app has the AppContext switch
+  `AdamE.Firestore.Peerless.FullQueryFrames` set to `true`. The switch is read each time a listener is registered,
+  so it applies to the listeners registered after it was set.
 
-- the listener has no previous frame, or its last callback sent none (an error, or a snapshot that failed to encode);
+**What a changes-mode encoder listens to.** It registers with the SDK *with* metadata changes, whatever the app
+asked for, and builds its frames from the SDK's change list with metadata changes. In that list a document whose
+pending state alone changed is a modification where the document is, carrying the document. So every document
+object the SDK replaces reaches .NET, and a document that isn't in the list is the same one, with the same pending
+state, as in the snapshot before.
+
+That closes a gap a changes-only encoder would otherwise have. The SDK's comparison of a document's data leaves
+some differences out (on iOS an integer equals a double of the same value, `0.0` equals `-0.0` and every NaN equals
+every other; on Android a NaN's payload is ignored), and a local write whose only difference is one of those
+changes, to the SDK, the document's pending state and nothing else. A listener registered without metadata changes
+is never handed that document, so an encoder listening the way the app asked could not send it, and .NET would
+keep the old value. Listening with metadata changes, the encoder is handed it and sends it. For the same reason
+.NET never decides whether a document's data changed by comparing values: what the SDK calls equal and what a
+decoded value calls equal differ in both directions.
+
+Two things follow for an app, on a query that has such a listener: the SDK's snapshots-in-sync event also fires for
+its metadata-only updates, and each of them costs one native callback on the main thread. And a write the app
+makes reaches the encoder twice, as the write and as its acknowledgement, each time carrying the written documents.
+
+**Which snapshots the app is shown** is decided by the encoder, which reproduces the SDK's rule for a listener
+registered the way the app asked: with metadata changes, every snapshot; without, the listener's first snapshot,
+and after it each snapshot whose change list *without* metadata changes isn't empty. The encoder knows the answer
+without any list when the app asked for metadata changes, when it is the first snapshot, and when neither this
+snapshot nor the one before has pending writes and `isFromCache` didn't change (a document changed, so it is
+shown). Otherwise, when it is about to build a changes-only frame, the list with metadata changes that it asks for
+anyway usually decides: a removal, an addition or a move means shown; an empty list means not shown; a list that
+isn't empty, with no pending writes on either snapshot, means shown. Only modifications in place around pending
+writes need the second list as well. When it isn't building a changes-only frame (no usable base, backing off, the
+sizes alone say full frame, or on iOS off the main thread) it has no list in hand. If it has a base and the
+result's size differs from the base's, a document was added or removed, so the snapshot is shown; otherwise it
+asks for the second list alone, and the snapshot is shown exactly when that list isn't empty.
+
+For a snapshot the app isn't shown, the encoder
+
+- sends nothing, when no document was replaced since the snapshot before (only `isFromCache` changed, which the
+  next frame's section 1 brings). The base is as usable as it was;
+- sends a changes-only frame with the *not raised* flag, when documents were replaced and the list it has holds
+  at most 32 changes (the acknowledgement of a write, typically). The decoder applies it and calls nobody;
+- otherwise sends nothing and gives up the base, so the next snapshot the app is shown is a full frame.
+
+A callback that sends nothing takes no sequence number and leaves the back-off below as it was. A full frame is
+always one the app is shown.
+
+**Which kind the encoder sends**, for a snapshot the app is shown, is its own choice and no part of the format: a
+full frame is always valid. An encoder sends a full frame when
+
+- the listener has no usable base: it has sent no frame yet, its last callback sent none because of an error or a
+  snapshot that failed to encode, or it gave the base up as described above;
 - on iOS only: the callback didn't run on the main thread, or the frame before it was sent off the main thread.
-  Callbacks run on the Firestore instance's callback queue, which is the main queue unless the app chose another.
-  On a concurrent queue Firestore's snapshots can be handled out of order, and a change list applied to the wrong
-  base gives a result that stays wrong, where a full frame would only be stale until the next one. The shim can't
-  tell a serial queue from a concurrent one, so a listener whose callbacks run off the main thread sends full
-  frames, serial queue or not (still version 1.1, each with its sequence); a queue that targets the main queue runs
-  them on the main thread and counts as the main queue. Android always delivers on the main thread;
-- the previous result was empty, or this snapshot or the previous one has pending writes;
-- the SDK can't build the snapshot's change list, the list has more than 1,024 changes, or it contradicts the
-  snapshot in a way that would make a decoder reject the frame (on iOS also when a change's type isn't the one its
-  indexes mean, which no SDK version read so far produces);
+  Whether a listener is in changes mode is decided from the instance's settings when it is registered; this check,
+  made for every frame, is what makes a changes-only frame safe. On a concurrent queue Firestore's snapshots can be
+  handled out of order, and a change list applied to the wrong base gives a result that stays wrong, where a full
+  frame would only be stale until the next one. Android always delivers on the main thread;
+- the sizes alone say so, before the SDK is asked for anything: the previous result or the new one is empty, the
+  new result is less than half or more than twice the size of the previous one, or the two sizes differ by more
+  than 1,024;
+- the SDK can't build the snapshot's change list (on Android that includes running out of memory doing it), the
+  list has more than 1,024 structural changes (removals, additions and modifications that move their document), or
+  it contradicts the snapshot in a way that would make a decoder reject the frame: an index outside the list as it
+  stands, a list that outgrows the larger of the two results or doesn't end at the new result's size, a carried
+  document whose `isFromCache` isn't the snapshot's, or one with pending writes in a snapshot that has none (on iOS
+  also a change whose type isn't the one its indexes mean, which no SDK version read so far produces);
 - it is backing off. Asking the SDK for the change list was measured (on Android) to cost about as much per change
   as encoding and decoding the document; the iOS encoder uses the same rule. So after a *large* list the encoder
   sends the next snapshots that could have been changes-only frames in full without asking: 1 after the first large
@@ -196,37 +250,21 @@ Android) to cost about the same as sending everything, even for the whole of a 1
 gained by falling back. Documents that move, are added or are removed were not measured, and applying them is work
 for the decoder that a full frame doesn't ask of it.
 
-A document the SDK doesn't report as changed isn't resent, so what counts as a change is the SDK's own comparison
-of the document's data, and that comparison leaves some differences out. It matters in one case, on both platforms:
-
-- **Which listener.** One registered without metadata changes, after a local write whose only difference is one
-  the SDK doesn't compare. To the SDK the write changes the document's pending state and not its data. That
-  listener is told of neither the write nor its acknowledgement, so no snapshot with pending writes comes between
-  two frames, and the next snapshot's change list doesn't mention the document.
-- **What the result is.** .NET keeps the value it had, where the SDK's own snapshot and a full frame have the new
-  one. It stays that way until that document changes in a way the SDK reports or a full frame is sent.
-- **Who is not affected.** A listener registered with metadata changes: the write raises a snapshot with pending
-  writes, which is sent in full. And a write from elsewhere: the SDK keeps its old document then, so a full frame
-  would bring the same value.
-
-What the SDK doesn't compare differs by platform. The Android SDK the shim builds against (firebase-firestore
-26.0.2) takes two numbers as equal only when they have the same type and, for doubles, the same bits with every NaN
-counted as one, so there it is only a NaN's payload. The iOS SDK (read at 12.18.0) compares a document's numbers by
-value: an integer equals a double of the same value, `0.0` equals `-0.0`, and every NaN equals every other, in any
-field, nested map, array or geo point. So on iOS .NET can also keep a number's old integer or double type, or a
-zero's old sign. (13.0.0 compares its 32-bit integer and decimal128 values by value with other numbers as well.)
-
 What the back-off costs follows from the encoder not looking at a snapshot it sends that way:
 
 - A snapshot sent in full while backing off is sent in full whatever it holds, a change of one document too, and
-  ends nothing. Only a list the encoder asks for can end the back-off, and nothing runs out with time. So after the
-  last large list up to 16 more snapshots are full frames, however little they change and however much later they
-  come; after one large list on its own, one snapshot is.
-- A list of more than 1,024 changes is sent as a full frame after the list has been paid for. It is large or not
-  by the same count as any other, so over a result of many thousands of documents it starts no back-off.
+  ends nothing. Only a list the encoder asks for in order to send it can end the back-off, and nothing runs out
+  with time. So after the last large list up to 16 more snapshots are full frames, however little they change and
+  however much later they come; after one large list on its own, one snapshot is. (While backing off, a snapshot
+  the app may not be shown is still asked about, with the list without metadata changes, to decide that and
+  nothing else. It neither ends the back-off nor extends it.)
+- A list with more than 1,024 structural changes is sent as a full frame after the list has been paid for. It
+  counts as large only when those changes are more than a quarter of the new result, so over a result of many
+  thousands of documents it starts no back-off.
+- A full frame sent because of the sizes alone costs no list, and leaves the back-off as it was.
 - Over a result of one document every change is large (and so is a `limit(1)` query replacing its document), so
-  such a listener sends mostly full frames. They cost nothing at that size, but the count is the listener's and
-  stays if the result then grows.
+  such a listener sends mostly full frames. They cost nothing at that size. When a result of 32 documents or fewer
+  then more than doubles, the back-off it earned is forgotten.
 
 Both kinds have header minor `1` (`PLSF 01 01 kk 00`) and a third section:
 
@@ -235,27 +273,35 @@ frame(kind 1, changes mode) = header metadata(1) documents(2) sequence(3)
 sequence section            = sequence:u32                                ; exactly 4 bytes
 
 frame(kind 3) = header metadata(1) documents(2) changes(3)                ; all required, once, in any order
-changes = sequence:u32 baseCount:varint newCount:varint changeCount:varint change*changeCount
+changes = sequence:u32 flags:u8 baseCount:varint newCount:varint changeCount:varint change*changeCount
 change  = type:u8 oldIndex:varint newIndex:varint                         ; indexes stored +1, 0 = none
 ```
 
 - `sequence` is how many frames this listener's encoder sent before this one, modulo 2³². Every frame of a listener
   in changes mode carries it, full frames included.
-- **Section 1 of kind 3** is the usual metadata. Its `hasPendingWrites` bit must be `0`: an encoder sends a full frame
-  whenever this snapshot, or the one before it, has pending writes.
+- `flags`: bit `0x01` is *not raised*: the snapshot is one the listener the frame was encoded for isn't shown. The
+  decoder applies the frame to the result it keeps like any other, and calls nobody. Every other bit is `0`, and a
+  decoder **rejects** a frame that has one set (unlike the flags of sections 1 and 2, these say what to do with
+  the frame, so a bit a decoder doesn't know can't be skipped). Only a kind 3 frame can be not raised.
+- **Section 1 of kind 3** is the usual metadata, with both of its bits.
 - **Section 2 of kind 3** has the usual grammar and rules of a query's documents, but holds only the added and
   modified documents, in the order the changes use them: the n-th change that isn't a removal takes the n-th
-  document. Each one's flags are exactly: `exists` set, `isFromCache` equal to section 1's, `hasPendingWrites` clear.
+  document. Each one's flags are: `exists` set, `isFromCache` equal to section 1's, and `hasPendingWrites` the
+  document's own.
 - `baseCount` and `newCount` are the sizes of the previous result and of the new one.
 - `type` is `0` added, `1` modified, `2` removed. An added document has no old index, a removed one no new index, and
-  a modified one has both.
+  a modified one has both. A modified document whose two indexes are equal is replaced where it is; every other
+  change is *structural*.
 - **Applying.** Start from the previous result. For each change, in order: remove the document at `oldIndex` if
   there is one, then insert the next section-2 document at `newIndex` if there is one. These are the sequential
   indexes both platform SDKs report for document changes. Both list removals first, then additions, then
   modifications, so the list being worked on is never longer than the larger of `baseCount` and `newCount`.
-- **Metadata.** Every document of the result has the metadata (`isFromCache` as in section 1, no pending writes). A
-  document that section 2 doesn't carry keeps the path and fields it had in the previous result and takes that
-  metadata.
+- **Metadata.** Every document of the result has section 1's `isFromCache`, and its own `hasPendingWrites`: a
+  carried document the one its flags give, and a document that section 2 doesn't carry the one it had in the
+  previous result, with the path and fields it had. Section 1's `hasPendingWrites` is set exactly when some
+  document of the result has pending writes, which is what the flag means in both SDKs. In the .NET decoder a
+  document that isn't carried and already has section 1's `isFromCache` is the very same object as in the
+  previous snapshot.
 
 ### Only a decoder that keeps the previous result reads these
 
@@ -266,9 +312,11 @@ A stateless decoder (in .NET, the public `SnapshotDecoder.Decode`, `DecodeQuery`
 from 1.0: it rejects kind 3 as an unknown kind, and skips section 3 of a kind 1 frame like any section it doesn't
 know. A full frame from an encoder in changes mode therefore decodes anywhere.
 
-The stateful decoder accepts query frames only, and holds two things between frames: the last result and the
-sequence number it expects next (one more than the last frame it applied; `0` at first). It **rejects**, without
-changing what it holds:
+The stateful decoder accepts query frames only, and holds between frames the last result, whether shown or not,
+and the sequence number it expects next (one more than the last frame it applied; `0` at first). It also keeps how
+many documents of that result have pending writes: a kind 1 frame sets the count from its own documents, and a
+kind 3 frame adjusts it for each document it removes, replaces or adds. It **rejects**, without changing anything
+it holds:
 
 1. A kind 2 frame, and any kind other than 1 and 3.
 2. A frame of either kind that lacks section 1, 2 or 3. (The frame rules above still apply: each section once,
@@ -278,14 +326,15 @@ changing what it holds:
    32-bit difference, is negative. A full frame *ahead* of the expected one is accepted: it needs nothing from the
    frames before it, so it brings a listener that lost a frame back in step.
 4. A kind 3 frame before any kind 1 frame has been applied.
-5. A kind 3 frame whose section 1 has `hasPendingWrites` set.
-6. A kind 3 frame with a section-2 document whose own metadata isn't (`isFromCache` as in section 1, no pending
-   writes), or that doesn't exist.
+5. A kind 3 frame whose `flags` have any bit other than `0x01` set.
+6. A kind 3 frame with a section-2 document that doesn't exist, or whose `isFromCache` isn't section 1's.
 7. A kind 3 frame whose `sequence` isn't exactly the expected number: a frame was lost, or this one is a replay.
 8. A `baseCount` that isn't the size of the last result.
 9. A `newCount` above the size of the last result plus the number of documents in section 2.
-10. A `changeCount` above 1,024, or above a third of the bytes left in the section (a change takes at least three).
-    An encoder with more changes than that sends a full frame.
+10. A `changeCount` above a third of the bytes left in the section (a change takes at least three); and a
+    1,025th structural change, counted as the changes are applied. An encoder with more structural changes than
+    1,024 sends a full frame. Modifications in place aren't counted: each costs one array slot, and each needs a
+    document the frame really carries.
 11. A `type` above 2; an added change with an old index, or any other type without one; a removed change with a new
     index, or any other type without one.
 12. An `oldIndex` at or past the end of the list as it stands; a `newIndex` past its end after the removal; an
@@ -298,10 +347,25 @@ changing what it holds:
 15. A varint that breaks the shape rules above. `baseCount`, `newCount` and the indexes are bounded by the list
     rather than by the bytes left in the section, so they aren't subject to the count rule under
     [Values](#values); `changeCount` is.
+16. After the last change: a section 1 whose `hasPendingWrites` isn't "some document of the result has pending
+    writes", by the count above. A kind 1 frame isn't held to this; it only sets the count.
 
-Because every result of a kind 3 frame carries one metadata throughout, and an encoder sends a kind 3 frame only
-when neither snapshot has pending writes, a kind 3 frame never needs to say that an unchanged document's own
-metadata changed.
+**Rules 13 and 16 are checks only a stateful decoder can make.** They test that both sides hold the same result,
+and an encoder keeps counts, not the result: it doesn't have the paths of the documents it sent, or which of them
+had pending writes (a removed document always reads as not pending in the SDK's list). Everything else an encoder
+either knows from its own counters (rules 2 to 4, 7 and 8) or checks on the list before it sends, and sends a full
+frame in place of a frame a decoder would reject. A frame that breaks rule 13 or 16 can't be avoided that way, and
+no snapshot of either SDK is known to produce one; if one arrives, the two sides no longer hold the same result,
+and failing is the only safe answer.
+
+A rejection **stops the listener**: the frame is not applied, the listener's error callback gets a
+`PeerlessFormatException`, and no later frame is read. When the rejected frame is a changes-only frame the
+message says so, says that listening again recovers (a new listener starts from a full frame), and names the
+AppContext switch `AdamE.Firestore.Peerless.FullQueryFrames`, which makes query listeners use full frames only.
+
+Because every document object the SDK replaces is carried (see "What a changes-mode encoder listens to" above), a
+kind 3 frame never needs to say anything about a document it doesn't carry except the `isFromCache` all of them
+share.
 
 Two things a decoder does **not** check: that paths are unique in a result (nor does it for a full frame), and that
 the frame's bytes weren't corrupted in a way that still parses (there is no checksum, as in 1.0).
@@ -311,21 +375,24 @@ the frame's bytes weren't corrupted in a way that still parses (there is no chec
 A kind 1 frame costs what it does in 1.0. A kind 3 frame costs, on top of the 48 bytes per frame byte above:
 
 - one array slot (8 bytes) for each document of the larger of the previous and the new result, allocated only after
-  rules 4 to 10 have passed, so `newCount` is already known to be at most the previous result plus the documents the
-  frame really carries, and nothing is allocated per declared change;
+  rules 4 to 9 and the byte bound of rule 10 have passed, so `newCount` is already known to be at most the previous
+  result plus the documents the frame really carries. Nothing is allocated per declared change;
 - the same again for `newCount` when the result shrinks (the result gets an array of its exact size);
-- about 40 bytes for each document kept from the previous result whose metadata has to change, and only once the
-  whole frame has been accepted. Two kind 3 frames in a row with the same `isFromCache` cost none.
+- about 40 bytes for each document kept from the previous result whose `isFromCache` has to change, and only once
+  the whole frame has been accepted. Two kind 3 frames in a row with the same `isFromCache` cost none, and nor does
+  a kind 3 frame after a kind 1 frame whose documents all had that `isFromCache`.
 
 A rejected kind 3 frame costs no more than that. Its message may quote one path that the frame didn't bring, the
 previous result's document that a modified change should have matched (rule 13), and quotes at most its first 256
 characters, so a small frame can't make the decoder allocate in proportion to a long path it already holds.
 
-Applying the changes moves array slots: up to two moves of the whole list per change, which is why `changeCount`
-is capped. The decoder also keeps the last result alive until the listener stops, and never writes to the array a
-previous snapshot was given.
+Applying a structural change moves array slots, up to two moves of the whole list each, which is why their number
+is capped. A modification in place writes one slot. The decoder also keeps the last result alive until the
+listener stops, and never writes to the array a previous snapshot was given: a frame that isn't raised gets an
+array of its own like any other.
 
 ### What is not implemented
 
-Changes-only frames on macOS, a public list of changes, and a public switch to turn the mode on. The golden frame
-[`query-changes.bin`](../fixtures/wire/README.md) pins the kind 3 layout.
+Changes-only frames on macOS and for an iOS listener whose callbacks don't run on the main queue, and a public list
+of a snapshot's changes. The golden frames [`query-changes.bin` and
+`query-changes-not-raised.bin`](../fixtures/wire/README.md) pin the kind 3 layout.

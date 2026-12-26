@@ -57,11 +57,22 @@
     _countSet = YES;
 }
 
-- (NSArray<PeerlessFakeChange *> *)documentChanges {
-    _documentChangesReads++;
+- (NSArray<PeerlessFakeChange *> *)documentChangesWithIncludeMetadataChanges:(BOOL)includeMetadataChanges {
+    if (includeMetadataChanges)
+        _documentChangesReads++;
+    else
+        _changesWithoutMetadataReads++;
     if (self.changesFailure != nil)
         @throw self.changesFailure;
-    return self.changes;
+    if (includeMetadataChanges)
+        return self.changes;
+    if (self.changesWithoutMetadataFailure != nil)
+        @throw self.changesWithoutMetadataFailure;
+    return self.changesWithoutMetadata ?: self.changes;
+}
+
+- (NSArray<PeerlessFakeChange *> *)documentChanges {
+    return [self documentChangesWithIncludeMetadataChanges:NO];
 }
 
 + (instancetype)snapshotFromCache:(BOOL)fromCache hasPendingWrites:(BOOL)hasPendingWrites
