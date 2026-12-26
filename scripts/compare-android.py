@@ -6,7 +6,7 @@ Usage: scripts/compare-android.py OUT.md RUN_DIR [RUN_DIR ...]
 Runs of the same mode are pooled: each table cell is the median over every matching callback in every run of that mode.
 """
 import csv, re, statistics, sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -131,6 +131,33 @@ def frames_proof(run, run_text, rows):
                  "run file and the samples are not of the same callbacks. Leave the run out.")
 
 
+def bulk_proof(run, run_text, rows):
+    """For a run with bulk rows, of any mode: stops unless its samples are of every bulk callback its run file has a
+    'bulk:' line for, one each, and those are every case the run says it had, as often as it says it repeated each
+    ('bulkUpdates:'). A samples file cut short would otherwise pass for a run of fewer callbacks, and the means are
+    over few enough that the missing ones move them. Returns how often the run repeated a case."""
+    asked = re.search(r"^bulkUpdates: (\d+) per case; one commit changes ((?:\d+ then )*\d+) of \d+ documents$",
+                      run_text, re.M)
+    if not asked:
+        sys.exit(f"{run}: a run with bulk rows whose run file has no 'bulkUpdates:' line that says which cases it had "
+                 "and how often it repeated each. Leave the run out.")
+    said = Counter(re.findall(r"^bulk: (update-\d+) (\d+): ", run_text, re.M))
+    measured = Counter((row["kind"], row["seq"]) for row in rows
+                       if row["phase"] == "bulk" and row["kind"].startswith("update-"))
+    if said != measured:
+        apart = sorted((said - measured) + (measured - said), key=lambda callback: (int(callback[1]), callback[0]))
+        sys.exit(f"{run}: its run file has {sum(said.values())} 'bulk:' lines and its samples have {sum(measured.values())} bulk "
+                 f"updates, which are not of the same callbacks ({', '.join(' '.join(c) for c in apart[:5])}"
+                 f"{', …' if len(apart) > 5 else ''}). Leave the run out.")
+    repeated = int(asked.group(1))
+    cases = Counter(kind for kind, _ in measured.elements())
+    if cases != Counter({f"update-{changed}": repeated for changed in asked.group(2).split(" then ")}):
+        sys.exit(f"{run}: its run file says it repeated each bulk case {repeated} times ({asked.group(0)}), but it has "
+                 + (", ".join(f"{count} of {kind}" for kind, count in sorted(cases.items())) or "none")
+                 + ". Leave the run out.")
+    return repeated
+
+
 samples = defaultdict(list)  # (mode, phase, size, kind) -> rows
 commits = defaultdict(list)  # (mode, size, a bulk case's kind) -> its rows, the ones straight after a settle too
 settled = defaultdict(list)  # (mode, phase, size, point) -> gref
@@ -181,8 +208,7 @@ for run in runs:
                      "Such a callback's sample is written before the callback is checked, so the samples of a "
                      "failed or cut-short run can include the callback that failed it. Leave the run out.")
     if has_bulk:
-        repeated = re.search(r"^bulkUpdates: (\d+) per case", run_text, re.M)
-        bulk_updates.add(int(repeated.group(1)) if repeated else None)
+        bulk_updates.add(bulk_proof(run, run_text, run_rows))
     summary = (run / "summary.md").read_text() if (run / "summary.md").exists() else ""
     summary = summary.split("## ART's JNI tables", 1)[1] if "## ART's JNI tables" in summary else ""
     for m in re.finditer(r"^\| (\w+) \| (\d+) \| ([\w-]+) \| (\d+) \| (\d+) \|", summary, re.M):
@@ -224,7 +250,7 @@ bulk = any(c[0] == "bulk" for c in cases)
 # different things under one name.
 if len(bulk_updates) > 1:
     sys.exit("The runs with a bulk phase repeated each case a different number of times (bulkUpdates: "
-             + ", ".join(sorted("unknown" if n is None else str(n) for n in bulk_updates))
+             + ", ".join(sorted(str(n) for n in bulk_updates))
              + "), so their bulk rows can't be pooled. Compare runs with one bulkUpdates value.")
 
 # Each ordinary mode's figure over Peerless's, when both were run: (mode, the Peerless mode it is divided by, heading).
@@ -266,9 +292,8 @@ SUFFIX = {"document": " (doc)", "bulk": " (bulk)"}
 BULK_CADENCE = ""
 if bulk:
     repeated = next(iter(bulk_updates))
-    every = None if repeated is None else max(1, repeated // 4)
-    BULK_CADENCE = (" In the bulk phase: after " + ("every quarter of a case's commits and after its last."
-                                                   if every is None else "every commit." if every == 1 else
+    every = max(1, repeated // 4)
+    BULK_CADENCE = (" In the bulk phase: after " + ("every commit." if every == 1 else
                                                    f"every {every} commits of a case and after its last."))
 
 
@@ -356,7 +381,7 @@ if bulk:
     modes = [m for m in present if any((m, *case) in commits for case in changed)]
     both = "peerless-changes" in modes and "peerless-direct" in modes
     repeated = next(iter(bulk_updates))
-    each = "the same number of commits each" if repeated is None else f"{repeated} commits each (`bulkUpdates`)"
+    each = f"{repeated} commits each (`bulkUpdates`)"
     lines += ["## Bulk changes: mean cost per commit", "",
               "What one commit of a bulk case costs on average: the mean over every callback of the case in all runs "
               "of the mode, the ones straight after a settle point included. *callbacks* is how many that is, and one "
