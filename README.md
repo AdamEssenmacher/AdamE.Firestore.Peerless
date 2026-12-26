@@ -6,11 +6,14 @@ With the ordinary bindings (`Xamarin.Firebase.Firestore`, `AdamE.Firebase.iOS.Cl
 boxed number and list item that crosses into .NET becomes a peer object: a JNI global reference held until GC on
 Android, and an `NSObject` peer plus an `objc_msgSend` per call on iOS. Peerless moves that walk into small native shims
 (a Kotlin/Java AAR on Android, an Objective-C/Swift xcframework on iOS). Each shim owns the Firestore listener,
-serializes each snapshot into one byte buffer, and makes one call into .NET, where a plain .NET core decodes it.
+serializes each snapshot into one byte buffer (for a query listener after its first snapshot, usually only the
+documents that changed) and makes one call into .NET, where a plain .NET core decodes it and, for a query, rebuilds
+the complete result.
 
 On Android and iOS, the scope is listening without peers. Apps keep building queries with the existing bindings, and Peerless does the listening
 and decoding. Peerless works in apps published with full NativeAOT, but doesn't require it. Everything is measured
-against the Firestore emulator, compared with an ordinary listener that converts every document in every snapshot.
+against the Firestore emulator, compared with an ordinary listener that converts every document in every snapshot
+and with one that converts only `DocumentChanges`.
 
 ## Get started on Android or iOS
 
@@ -81,7 +84,7 @@ stops restore on that AndroidX conflict.
 | path | what |
 |---|---|
 | [Mobile API contract](docs/mobile-api.md) | Android and iOS listener behavior, data ownership and public API baselines |
-| [docs/wire-format.md](docs/wire-format.md) | The frame format both shims write (version 1.0) |
+| [docs/wire-format.md](docs/wire-format.md) | The frame format both shims write (versions 1.0 and 1.1) |
 | `src/AdamE.Firestore.Peerless` | Plain .NET: the value model and `SnapshotDecoder` |
 | `src/AdamE.Firestore.Peerless.Android` | `PeerlessListener.Listen(query, onSnapshot, onError)` on Android, binding the shim |
 | `android/peerless-shim` | The Java shim (AAR), with Kotlin tests against the golden frames |
@@ -161,7 +164,8 @@ image's absolute executable path. For a local run, call `UseEmulator` before sta
 ### Errors
 
 `onError` receives a `FirestoreListenException` when Firestore reports a failure, or a `PeerlessFormatException` when
-a snapshot can't be encoded or decoded; either way the listener has stopped. `FirestoreListenException` follows
+a snapshot can't be encoded or decoded; either way the listener has stopped. If the exception's message says that a
+changes-only frame could not be applied, listening again recovers. `FirestoreListenException` follows
 Plugin.Firebase's `CrossPlatformFirebaseAuthException` model: the native error is the `InnerException`
 (`FirebaseFirestoreException` on Android, an `NSErrorException` wrapping the `NSError` on iOS, none on macOS), and
 `NativeExceptionTypeName`, `NativeErrorDomain` (iOS and macOS), `NativeErrorCode` and `NativeErrorMessage` describe it
@@ -194,17 +198,21 @@ before retrying. There is no handle to dispose or callback to wait for.
 
 Run the error and recovery checks with `python3 scripts/test-compatibility.py android emulator-5554` or
 `python3 scripts/test-compatibility.py ios <simulator-udid>`. Leave loopback port 8181 free. The wrapper
+runs the suite three times: with the frames an app gets by default, with full frames only, and with changes-only
+frames wherever the shim allows one. Each pass
 starts an isolated demo emulator with temporary test rules for one random fixture. These rules model
 access changes without authentication and are unsuitable for deployment.
 
 ## Benchmarks (Android)
 
 The benchmark app seeds collections of 10, 100, 500 and 1000 realistic documents (16 fields: strings, longs, doubles, a
-bool, timestamps, a reference, arrays, and maps nested two deep). It listens to each collection and converts every
-snapshot into .NET values, either through the ordinary peered binding or through Peerless. Every snapshot is
-converted in full on both sides, including one caused by a single-document update. For each callback it records
+bool, timestamps, a reference, arrays, and maps nested two deep). It listens to each collection and converts its
+snapshots into .NET values, either through the ordinary peered binding or through Peerless. In the `peered`,
+`peerless-direct` and `peerless-bytes` modes every snapshot is converted in full on both sides, including one caused by
+a single-document update. `peered-changes` converts only `DocumentChanges`, and `peerless-changes` measures a query
+listener as it ships, with changes-only frames. For each callback it records
 wall time, main-thread CPU time, managed allocations, GC count and pause time, and JNI global references. It also
-records settled reference counts after forced GCs. Peerless mode also splits the time between the Java side (encoding)
+records settled reference counts after forced GCs. The Peerless modes also split the time between the Java side (encoding)
 and the .NET side (decoding). Each run first checks that both paths produce identical values on a collection that uses
 every value kind. Both apps seed and update documents through the emulator's REST API, with .NET's own HTTP stack, so
 the writes create no Java or Objective-C objects and the process-wide counts hold only what listening costs.
@@ -215,7 +223,7 @@ create it is at the top of `scripts/run-android-benchmark.sh`).
 
 ```bash
 firebase emulators:start --only firestore --project demo-peerless     # Firestore on 8181, hub 4501 (see firebase.json)
-FIRESTORE_PORT=8181 scripts/run-android-benchmark.sh emulator-5650 peered   # or peerless-direct / peerless-bytes
+FIRESTORE_PORT=8181 scripts/run-android-benchmark.sh emulator-5650 peered   # or one of the other modes above
 scripts/compare-android.py results/android/COMPARISON.md results/android/20261103-*-r[12]   # the published emulator runs
 ```
 
@@ -226,15 +234,30 @@ scripts/compare-android.py results/android/COMPARISON-devices.md results/android
 scripts/compare-ios.py results/ios/COMPARISON-devices.md results/ios/*-device-r*
 ```
 
-An app that already reads only `DocumentChanges` does less work than this baseline, and for small changes to a
-larger result it beats Peerless. When one document of 1,000 changed, such a listener took 2.9 ms per callback on the
-Pixel and 1.7 ms on the iPhone, against 43.7 ms and 25.6 ms for Peerless, which converts all 1,000. Peerless was ahead
-for first loads, results of about ten documents and single-document listeners. Peerless has no changes-only API. See
-the [changes-only comparison](results/changes-only/FINDINGS.md), and measure both for a large, frequently changing
-result. Run that baseline with the `peered-changes` mode. An internal
-[prototype](results/changes-only/PROTOTYPE.md) for Android and iOS, off by default, sends only the changed
-documents. In later runs on the Pixel it took 0.94 ms for that one-document change, against 2.6 ms for the
-changes-only listener and 47.6 ms for Peerless. On iOS it has only been run on a simulator.
+An app that already reads only `DocumentChanges` does less work than the `peered` baseline. The
+[changes-only comparison](results/changes-only/FINDINGS.md) measured such a listener against Peerless with full
+frames, which convert the whole result for every snapshot. When one document of 1,000 changed, the
+`DocumentChanges` listener took 2.9 ms per callback on the Pixel and 1.7 ms on the iPhone, against 43.7 ms and
+25.6 ms for full frames. Full frames were ahead for first loads, results of about ten documents and single-document
+listeners.
+
+Query listeners now do the same kind of work by default, on Android and on iOS when Firestore calls back on the main
+queue. After the first snapshot the shim usually sends only the documents that changed, and .NET rebuilds the complete
+result. Peerless still has no public list of changes. Full frames remain
+
+- for document listeners, and for query listeners of an iOS instance with a custom callback queue;
+- for a snapshot where they are cheaper or safer, for example after most of the result changed;
+- for apps that set the `AdamE.Firestore.Peerless.FullQueryFrames` AppContext switch to `true`.
+
+[An earlier build](results/changes-only/PROTOTYPE.md) of changes-only frames was measured on the Pixel, an Android
+emulator and an iOS simulator, but not on an iPhone. For a large, frequently changing result, measure for yourself:
+run the `peerless-changes` mode against `peered-changes`.
+
+What is not claimed: no result of more than 1,000 documents has been measured with changes-only frames. Each update
+allocates 8 bytes per document of the result, whatever changed, so its allocation still grows with the result. And
+[some patterns](docs/wire-format.md#where-changes-only-frames-cost-more-than-full-frames) cost more than with full
+frames, above all repeated batch writes to more than a quarter of a result by an app that listens without metadata
+changes.
 
 Findings: [step 1, peered baseline](results/android-peered/FINDINGS.md) and
 [peered vs Peerless](results/android/FINDINGS.md).
@@ -270,9 +293,10 @@ queues, see the [mobile API contract](docs/mobile-api.md).
 
 The iOS app seeds the same documents and runs the same phases and settle points (`benchmarks/Shared`). It listens
 either through `AdamE.Firebase.iOS.CloudFirestore` (converting each snapshot into the same plain .NET values as
-Android's peered mode) or through Peerless. For each callback it records wall time, main-queue CPU time, managed
-allocations, GC count and pause time, and `NSObject` peers: every peer created, and the peer table. Peerless mode
-also splits the time between the Objective-C side (encoding) and the .NET side (decoding). It also records the settled
+Android's peered mode) or through Peerless. The modes are `peered`, `peered-changes`, `peerless` (full frames) and
+`peerless-changes`, and mean what they do on Android. For each callback it records wall time, main-queue CPU time, managed
+allocations, GC count and pause time, and `NSObject` peers: every peer created, and the peer table. The Peerless modes
+also split the time between the Objective-C side (encoding) and the .NET side (decoding). It also records the settled
 peer table after forced GCs. Each run first checks that a collection covering every value kind reads back exactly as
 written, that Peerless decodes it identically to the peered binding, and that removal holds its contract while frames
 are arriving (disposed from a thread-pool thread, mid-callback, and from inside a callback). A failed check fails the
@@ -283,7 +307,7 @@ Simulator of your own (the script installs over and terminates the app on it).
 
 ```bash
 firebase emulators:start --only firestore --project demo-peerless     # Firestore on 8181 (see firebase.json)
-scripts/run-ios-benchmark.sh <simulator-udid> peered                   # or peerless; extra args: -sizes 10,100
+scripts/run-ios-benchmark.sh <simulator-udid> peered                   # or another mode; extra args: -sizes 10,100
 scripts/compare-ios.py results/ios/COMPARISON.md results/ios/20261103-15[23]*-r[12]   # the published simulator runs
 ```
 

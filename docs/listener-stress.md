@@ -124,6 +124,10 @@ triggers callback disposal or an external race. The witness must observe a later
 subject stops. A seeded shuffle covers four schedules in every group of four cycles. The subject stops
 before first delivery, inside its own callback, while a callback is active, or from two workers
 released together. Android alternates direct and byte-array delivery. GC pressure is seeded too.
+The listeners get [changes-only frames](mobile-api.md#how-query-snapshots-are-delivered), as an app's do. Set
+`PEERLESS_FULL_QUERY_FRAMES=1` for the same run with full frames. The `queryFrames: stress:` line of the run
+file says which frames they got and how many. The lifecycle check below takes the same setting and writes
+a `queryFrames: lifecycle:` line.
 Replay with the same seed and .NET version to repeat the schedule. OS scheduling and SDK timing vary.
 
 Inspect the launch directory printed by the runner. The run file records seed, cycle, schedule,

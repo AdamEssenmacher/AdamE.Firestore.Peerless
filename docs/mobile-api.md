@@ -29,6 +29,7 @@ so use the snapshot as current state rather than counting callbacks as writes.
   across listeners or for asynchronous work started by a callback.
 - Give iOS a serial `DispatchQueue`. On a concurrent queue Firestore can deliver one
   listener's snapshots out of order, so the last callback may carry an older result.
+  With any queue but the main one, query listeners send every snapshot in full.
 - A callback on another thread can run before the caller stores the returned handle.
   Register from the serial callback queue if a callback needs that handle. An early
   failure waits for registration and is then posted. Disposal can cancel pending
@@ -43,12 +44,57 @@ so use the snapshot as current state rather than counting callbacks as writes.
   on each other. These guarantees concern the synchronous callback, including only
   the part before an asynchronous callback first yields.
 
+## How query snapshots are delivered
+
+A query listener's first snapshot is encoded and decoded in full. After that the shim
+usually sends only the documents that changed, in a
+[changes-only frame](wire-format.md#version-11-changes-only-frames), and .NET builds the
+complete result from the previous one. The app gets the same snapshots with the same
+contents either way.
+
+| Listener | Frames |
+|---|---|
+| Query on Android | Changes-only, and full ones where the shim finds them cheaper or safer |
+| Query on iOS, when the instance's callback queue is the main queue | The same |
+| Query on iOS with any other callback queue, including one that targets the main queue | Full |
+| Query registered while the AppContext switch `AdamE.Firestore.Peerless.FullQueryFrames` is `true` | Full |
+| Document | Always the full document |
+
+The switch and the iOS queue are read each time a query listener is registered. Listeners
+that already exist keep what they have. A listener of full frames is registered with
+exactly the `includeMetadataChanges` the app passed and keeps nothing between callbacks.
+A listener that uses changes-only frames has these side effects:
+
+- It is registered with Firestore with metadata changes, whatever the app passed.
+  `onSnapshot` is still called for exactly the snapshots Firestore raises to a listener
+  registered the way the app asked. Firestore's snapshots-in-sync event also fires for
+  metadata-only updates of that query.
+- Each metadata-only update of the query, such as a write's acknowledgement or a change
+  of `IsFromCache`, costs one native callback on the main thread, even when `onSnapshot`
+  is not called for it. When some documents were replaced, .NET may also decode a small
+  frame for them.
+- It keeps its last result alive. See [Reading and retaining data](#reading-and-retaining-data).
+- One pattern costs more than with full frames: an app that listens without metadata
+  changes and repeatedly writes, in one batch, more than 32 documents and more than a
+  quarter of the result. Each such write sends the whole result, and the shim also asks
+  Firestore what changed, to learn whether the app is shown the write. The
+  [wire format](wire-format.md#where-changes-only-frames-cost-more-than-full-frames)
+  explains this and the smaller cases.
+
 ## Reading and retaining data
 
 Snapshots are ordinary managed objects. Keep them beyond the callback or listener
-lifetime without copying native storage. `FirestoreSnapshot.Metadata` describes the
-snapshot as a whole. Each `FirestoreDocument.Metadata` describes its own source and
-writes. `FirestoreSnapshotMetadata.IsFromCache` indicates cached data. `HasPendingWrites`
+lifetime without copying native storage. A snapshot already delivered is never modified.
+Consecutive snapshots of a query listener share the `FirestoreDocument` objects that did
+not change, so the same object means the same document contents. A different object does
+not prove a change. A snapshot sent in full has new objects for every document, and so does
+one whose `IsFromCache` changed. Until it is disposed or fails, a query listener that uses
+changes-only frames keeps the documents of its last result alive, whether or not the app
+still holds that snapshot. Each of its updates allocates 8 bytes per document of the result.
+
+`FirestoreSnapshot.Metadata` describes the snapshot as a whole. Each
+`FirestoreDocument.Metadata` describes its own source and writes.
+`FirestoreSnapshotMetadata.IsFromCache` indicates cached data. `HasPendingWrites`
 indicates local changes awaiting acknowledgment. A pending change can be accepted
 or rolled back.
 
@@ -68,7 +114,8 @@ and double equality compares bits. `FirestoreArray` and `FirestoreMap` are class
 with no equality operators, so `==` on them compares references. Call `Equals`.
 `FirestoreDocument` has reference equality only. `FromBytes` copies the input. `AsBytes` and
 `TryGetBytes` share read-only memory with the value. Copy it before editing. Mutating
-the backing array through interop can corrupt equality and hash-based lookups.
+the backing array through interop can corrupt equality and hash-based lookups. It also
+changes the same value in later snapshots, which share the documents that did not change.
 
 ## Failure and recovery
 
@@ -82,7 +129,10 @@ A transient network interruption can instead leave the SDK listening from cache.
   available, remain accessible. Correct the cause and register a fresh listener.
 - `PeerlessFormatException` signals an encoding or decoding problem. Its `Offset`
   locates a decoding failure in a frame. Other decoder exceptions can also reach
-  `onError`. On Android, encoding can briefly need around five times the result's
+  `onError`. When a changes-only frame cannot be applied to the previous result, the
+  message says so and names the `FullQueryFrames` switch. Listening again recovers,
+  because a new listener starts from a full frame.
+- On Android, encoding can briefly need around five times the result's
   encoded size in Java heap while its buffers grow. That is a rough estimate. An
   `OutOfMemoryError` caught during encoding arrives inside this exception. Use a
   smaller query, because listening again can fail the same way. An allocation
@@ -95,12 +145,16 @@ A transient network interruption can instead leave the SDK listening from cache.
 
 `SnapshotDecoder.Decode` accepts either snapshot kind. `DecodeQuery` and
 `DecodeDocument` reject the wrong kind. The decoder is thread-safe and borrows
-the input only for the call. The [wire format](wire-format.md) is version 1.0.
+the input only for the call. The [wire format](wire-format.md) has versions 1.0 and 1.1.
+Document listeners and query listeners of full frames write 1.0. Query listeners that use
+changes-only frames write 1.1, which adds a sequence section and frame kind 3.
 Readers reject unknown major versions and accept later minor versions with skippable
-sections. New value tags or frame kinds require a major change.
+sections. New value tags require a major change. So does a new frame kind, except kind 3,
+which only the listener's own decoder reads. `Decode`, `DecodeQuery` and `DecodeDocument`
+reject it.
 
 The native shims ship with their matching managed bindings. On iOS, the first
-listen checks C ABI version 4 and Firebase compatibility. Update both the
+listen checks C ABI version 5 and Firebase compatibility. Update both the
 [header](../ios/PeerlessShim/include/PeerlessShim.h) and
 [managed imports](../src/AdamE.Firestore.Peerless.iOS/Native.cs) when the C contract
 changes. A missing symbol may fail at link or load time before these checks run.

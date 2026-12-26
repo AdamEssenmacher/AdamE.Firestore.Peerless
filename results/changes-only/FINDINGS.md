@@ -1,5 +1,8 @@
 # An ordinary listener that reads only `DocumentChanges`, against Peerless
 
+Status: this measured a build from before changes-only frames became the default for query listeners. "Peerless" here
+means full frames throughout. [The wire format](../../docs/wire-format.md#version-11-changes-only-frames) has both kinds.
+
 Date: 2026-12-25. Pixel 9 Pro XL (Android 17, API 37) and iPhone SE 2nd gen (iOS 27.2.1), Release NativeAOT on
 .NET 11, two passing runs per mode per phone, modes alternated. The same plan also ran on an Android emulator and an
 iOS simulator. Tables: [Pixel](android/COMPARISON-devices.md), [iPhone](ios/COMPARISON-devices.md),

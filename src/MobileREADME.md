@@ -140,6 +140,47 @@ using var one = ItemListeners.WatchOne(db, snapshot =>
 await screenClosed;
 ```
 
+## How query updates arrive
+
+Every query callback gets the complete result. After the first snapshot Peerless
+usually encodes and decodes only the documents that changed, and builds the new
+result from the previous one. A document that did not change is then usually the
+same `FirestoreDocument` object as before. A snapshot you already have is never
+modified.
+
+| Listener | What each callback encodes and decodes |
+| --- | --- |
+| Query on Android, or on iOS with the main queue as Firestore's callback queue (the default) | The first snapshot in full, then usually only the changed documents |
+| Query on an iOS instance with any other callback queue, even one that targets the main queue | The entire result |
+| Document | The full document |
+
+Some later snapshots are still sent in full because that is cheaper or safer. For
+example, this happens when a result's size changes a lot, after a large batch of your
+own writes, and for one to four updates after most of a result changed, however
+small those updates are.
+
+A query listener that sends only changes also differs in these ways:
+
+- **Memory.** It keeps the documents of its last result until you dispose it or it
+  fails, even if your app no longer holds that snapshot. Each update also allocates
+  8 bytes for every document of the result, changed or not.
+- **Metadata changes.** Peerless registers it with metadata changes whatever you
+  pass. Your callback still runs only for the snapshots you asked for. However,
+  Firestore's snapshots-in-sync event also fires for the query's metadata-only
+  updates, and each of those costs one native callback on the main thread.
+- **Large batches of your own writes.** If your app repeatedly writes more than a
+  quarter of a result in one batch (and more than 32 documents), and listens without
+  metadata changes, each write costs more than it would in full. The whole result is
+  sent, and Firestore is also asked what changed.
+
+To send every snapshot in full, set this switch before you register listeners. Each
+query listener registered afterwards encodes and decodes the entire result on every
+callback, keeps nothing, and is registered with exactly the metadata option you pass.
+
+```csharp
+AppContext.SetSwitch("AdamE.Firestore.Peerless.FullQueryFrames", true);
+```
+
 ## Migrate an existing listener
 
 1. Keep the original query or document reference. Replace `AddSnapshotListener`
@@ -166,7 +207,7 @@ Keep the ordinary listener where you depend on one of these.
 
 | Ordinary listener option | With Peerless |
 | --- | --- |
-| `DocumentChanges` | Each callback has the full result. To find changes, match documents by `Path` and call `previous.Fields.Equals(current.Fields)`. Do not use `==` or `!=` on `Fields`. They compare references, so every document looks changed. Compare `Metadata` as well if you ask for metadata-only updates. A change inside a vector or other unsupported value is not detected. |
+| `DocumentChanges` | Each callback has the full result. To find changes, match documents by `Path`. A document that is the same object as before (`ReferenceEquals`) did not change. For any other, call `previous.Fields.Equals(current.Fields)`, and compare `Metadata` as well if you ask for metadata-only updates. A different object is not proof of a change: a snapshot sent in full, or one whose `IsFromCache` changed, has new document objects, and `==` and `!=` on `Fields` compare references. `Equals` does not detect a change inside a vector or other unsupported value. |
 | `ListenSource` (cache only) | Always uses the default source, which also listens to the server. |
 | `ServerTimestampBehavior` | An unresolved server timestamp is null, the SDK default. Use `TryGetTimestamp`, because `AsTimestamp` throws. |
 | Android executor | Conversion and callbacks run on the main thread. |
@@ -179,6 +220,8 @@ A refused registration can throw `InvalidOperationException` immediately.
 A terminal callback error stops the listener. For `FirestoreListenException`,
 inspect `Code` and correct the cause, such as permissions, before subscribing
 again. For `PeerlessFormatException`, record the offset and package versions.
+If its message says that a changes-only frame could not be applied, subscribe again
+to recover. The message names the switch that sends every snapshot in full.
 If its inner exception is an out-of-memory error, make the query smaller before
 subscribing again.
 Handle exceptions inside callbacks because an escaping exception can terminate
@@ -202,12 +245,18 @@ the app. See the [mobile API contract](https://github.com/AdamEssenmacher/AdamE.
   buildTransitive, and compare the Release publish with the runnable consumers.
   Check linker warnings and any custom trimming rules before changing preservation
   settings. Verify the actual device architecture.
-- **Slow updates.** Each delivery decodes the entire result, including metadata-only
-  events and changes to a single document. This happens on the callback thread
-  before your code runs, which on Android is the main thread. Moving your own work
-  to another thread does not reduce it. Bound queries, starting with about ten
-  documents, and use document listeners for detail views. Then move any expensive
-  processing of your own off the callback thread.
+- **Slow updates.** A query listener decodes its first snapshot in full and after that
+  usually only the documents that changed. It decodes the entire result again in some
+  cases, for example after most of it changed, and always on an iOS instance with a
+  custom callback queue or when the `AdamE.Firestore.Peerless.FullQueryFrames`
+  AppContext switch is set. See [how query updates arrive](#how-query-updates-arrive).
+  A document listener always decodes the full document. Decoding happens on the
+  callback thread before your code runs, which on Android is the main thread. Moving
+  your own work to another thread does not reduce it.
+  First loads, large changes and memory still grow with the result, so bound queries,
+  starting with about ten documents, and use document listeners for detail views.
+  Single-document updates have been measured on results of up to 1,000 documents.
+  Then move any expensive processing of your own off the callback thread.
   Measure real update frequency and allocation on your devices using the
   [workload guide](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/blob/main/docs/mobile-workloads.md).
 - **Out of memory on Android.** While its buffers grow, encoding a result can

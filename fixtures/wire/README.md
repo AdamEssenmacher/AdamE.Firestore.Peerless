@@ -6,9 +6,11 @@ frames. The decoder reads the checked-in binaries and the generated large frame.
 [FrameBoundaryTests.cs](../../tests/AdamE.Firestore.Peerless.Tests/FrameBoundaryTests.cs) for the large one.
 
 Two frames are [version 1.1](../../docs/wire-format.md#version-11-changes-only-frames): `query-changes.bin` and
-`query-changes-not-raised.bin`, changes-only frames (kind 3), which a query listener's encoder sends in place of a
-full frame when little of the result changed. The .NET test encoder and the Android and iOS writers reconstruct
-them, and only the stateful query decoder reads them. See
+`query-changes-not-raised.bin`, changes-only frames (kind 3), which a query listener's encoder sends when it has a
+previous frame to build on, is not backing off and nothing else calls for a full frame, however many documents
+changed where they are ([Which kind the encoder sends](../../docs/wire-format.md#which-kind-the-encoder-sends)). The
+second is marked not raised: it is sent for a snapshot the app isn't shown. The .NET test encoder and the Android and
+iOS writers reconstruct them, and only the stateful query decoder reads them. See
 [QueryChangesTests.cs](../../tests/AdamE.Firestore.Peerless.Tests/QueryChangesTests.cs).
 
 Map keys are written in insertion order, so native tests must insert them in the order listed here (on Android, use a
