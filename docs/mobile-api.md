@@ -74,10 +74,10 @@ A listener that uses changes-only frames has these side effects:
   is not called for it. When some documents were replaced, .NET may also decode a small
   frame for them.
 - It keeps its last result alive. See [Reading and retaining data](#reading-and-retaining-data).
-- One pattern costs more than with full frames: an app that listens without metadata
-  changes and repeatedly writes, in one batch, more than 32 documents and more than a
-  quarter of the result. Each such write sends the whole result, and the shim also asks
-  Firestore what changed, to learn whether the app is shown the write. The
+- One pattern costs clearly more than with full frames: an app that listens without
+  metadata changes and repeatedly writes, in one batch, more than 32 documents and more
+  than a quarter of the result. Each such write sends the whole result, and the shim also
+  asks Firestore what changed, to learn whether the app is shown the write. The
   [wire format](wire-format.md#where-changes-only-frames-cost-more-than-full-frames)
   explains this and the smaller cases.
 
@@ -134,8 +134,8 @@ A transient network interruption can instead leave the SDK listening from cache.
   because a new listener starts from a full frame.
 - On Android, encoding can briefly need around five times the result's
   encoded size in Java heap while its buffers grow. That is a rough estimate. An
-  `OutOfMemoryError` caught during encoding arrives inside this exception. Use a
-  smaller query, because listening again can fail the same way. An allocation
+  `OutOfMemoryError` caught during encoding arrives inside a `PeerlessFormatException`.
+  Use a smaller query, because listening again can fail the same way. An allocation
   failure after a frame is delivered is not caught and can end the process
   ([#156](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/156)).
 - Handle application exceptions inside both callbacks. Exceptions escaping a native

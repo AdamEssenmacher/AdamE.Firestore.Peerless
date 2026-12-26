@@ -22,9 +22,11 @@ covers compatibility, qualification and rollback.
     metadata-only updates, and each of those costs one native callback on the main thread.
   - Each of these listeners keeps the documents of its last result in memory until it is disposed or fails, even when
     the app no longer holds that snapshot.
-  - One pattern costs more than full frames: an app that listens without metadata changes and repeatedly writes, in one
-    batch, more than a quarter of a result (and more than 32 documents). Each write then sends the whole result, and
-    Firestore is also asked what changed, only to learn whether the app is shown the write.
+  - One pattern costs clearly more than full frames: an app that listens without metadata changes and repeatedly
+    writes, in one batch, more than a quarter of a result (and more than 32 documents). Each write then sends the whole
+    result, and Firestore is also asked what changed, only to learn whether the app is shown the write. The
+    [wire format](docs/wire-format.md#where-changes-only-frames-cost-more-than-full-frames) explains this and the
+    smaller cases, such as repeated changes to most of a result.
 - Detect unsupported values explicitly. Handle terminal errors by creating a new registration after recovery.
 - Validate exact core versions and compatible Firestore binding majors during a standard NuGet build.
 

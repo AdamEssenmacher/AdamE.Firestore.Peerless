@@ -171,7 +171,9 @@ A query listener that sends only changes also differs in these ways:
 - **Large batches of your own writes.** If your app repeatedly writes more than a
   quarter of a result in one batch (and more than 32 documents), and listens without
   metadata changes, each write costs more than it would in full. The whole result is
-  sent, and Firestore is also asked what changed.
+  sent, and Firestore is also asked what changed. The
+  [wire format](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/blob/main/docs/wire-format.md#where-changes-only-frames-cost-more-than-full-frames)
+  lists the smaller cases, such as repeated changes to most of a result.
 
 To send every snapshot in full, set this switch before you register listeners. Each
 query listener registered afterwards encodes and decodes the entire result on every

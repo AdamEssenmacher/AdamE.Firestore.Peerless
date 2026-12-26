@@ -279,15 +279,18 @@ its snapshot is therefore found only after step 3 has decided, and that decision
 ### What is sent for a snapshot the app isn't shown
 
 - **Nothing, and the base stays as usable as it was**, when the encoder knows that no document was replaced: the list
-  it asked for is empty, or it has no list and neither this snapshot nor the one before has pending writes. Only
-  `isFromCache` changed, and the next frame's section 1 brings that.
-- **A changes-only frame that isn't raised**, when the list it asked for agrees with its snapshot and holds at most
-  32 changes or a quarter of the new result's documents (rounded down), whichever is more. This is typically the
-  acknowledgement of a write.
-- **Nothing, and the base is given up**, otherwise: the list is longer than that or contradicts its snapshot, or
-  there are pending writes on this snapshot or the one before and no list, because the encoder is backing off, asked
-  in the other order or couldn't get one. .NET's result is now behind, so the next snapshot the app is shown is a
-  full frame.
+  with metadata changes came out empty, or there is no such list and neither this snapshot nor the one before has
+  pending writes. Only `isFromCache` changed, and the next frame's section 1 brings that.
+- **A changes-only frame that isn't raised**, when the list with metadata changes agrees with its snapshot and holds
+  at most 32 changes or a quarter of the new result's documents (rounded down), whichever is more. This is typically
+  the acknowledgement of a write.
+- **Nothing, and any base is given up**, in every other case. The list with metadata changes is longer than that or
+  contradicts its snapshot. Or this snapshot or the one before has pending writes and there is no such list, because
+  the encoder is backing off, asked for the list without metadata changes first, or couldn't get one. .NET's result is
+  now behind, so the next snapshot the app is shown is a full frame.
+
+An empty list *without* metadata changes never keeps the base by itself. It says that the app isn't shown the snapshot,
+not that no document was replaced: it leaves out the documents whose pending state alone changed.
 
 A frame that isn't raised is work the app never sees the result of, done to keep the base. By the costs measured so
 far that stops paying when about a third of the result was written, which is why a longer list isn't sent.
@@ -351,10 +354,10 @@ What counts toward the back-off, and what doesn't:
 - **A snapshot the app isn't shown leaves it as it was**, whether a frame is sent for it or not, and so does a list
   without metadata changes asked for to decide that.
 - **When the back-off cost the base, the next full frame uses up one as well.** While backing off, the
-  acknowledgement of a write that the app isn't shown gives up the base only because its list wasn't asked for. The
-  full frame that the next shown snapshot then has to be counts as one sent while backing off. Otherwise a listener
-  whose snapshots are the app's own writes and their acknowledgements would never stop backing off. A full frame sent
-  because the base was given up for any other reason counts for nothing here.
+  acknowledgement of a write that the app isn't shown gives up the base only because its list with metadata changes
+  wasn't asked for. The full frame that the next shown snapshot then has to be counts as one sent while backing off.
+  Otherwise a listener whose snapshots are the app's own writes and their acknowledgements would never stop backing
+  off. A full frame sent because the base was given up for any other reason counts for nothing here.
 
 The shims also have a mode for tests that never backs off. It changes nothing else: the full frames the sizes alone ask
 for, and which snapshots the app is shown, are the same.
