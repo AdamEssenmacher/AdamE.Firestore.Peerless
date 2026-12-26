@@ -231,7 +231,8 @@ class Patterns:
                 for _, kind, place, event in places(events):
                     by_place[(kind, place)][mode].append(event)
         ordered = sorted(by_place, key=lambda key: (VERBS[key[0]], key[1]))
-        changes = "peerless-changes" in modes
+        # Some run of the mode has to have had this churn, at this size: it may have run other patterns only.
+        changes = bool(self.events.get(("peerless-changes", "churn", size)))
         lines = [f"## Churn, then a trickle ({size:,} documents): cost per snapshot", "",
                  f"`{self.asked['churn'][0]}`. Each row is one place in a round: the wall time of the callback for "
                  "that commit or update, a median over the rounds of all runs of the mode. No settle point comes "

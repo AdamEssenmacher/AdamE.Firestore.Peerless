@@ -17,6 +17,7 @@ The scripts are run with `python3 -I`, which leaves the script's folder off sys.
 sys.path (after the standard library) before importing this, as for settle_points.py.
 """
 import re, sys
+from collections import Counter
 
 # The most snapshots in a row the shims send in full without asking Firestore what changed, and the same for the
 # builds before changes-only frames shipped, which the published comparisons are of.
@@ -46,16 +47,18 @@ def asked_from_cold(ships):
 # shim's rule sends it. Nothing else is read: a full frame names why the rule sent one (a run from before the
 # back-off says "(fallback)", a frame the shim no longer sends, and a full frame the rule did not send names no
 # reason), and the line of a callback that failed its run goes on to say so, whichever kind of frame it was.
-BULK_LINE = re.compile(r"bulk: (update-\d+) (\d+): \d+ of \d+ documents changed in the callback; "
-                       r"(changes-only frame listing \d+ changes|full frame \((?:backing off|too many changes to "
-                       r"list)\))(?:; \d+ bytes)?$")
+BULK_LINE = re.compile(r"bulk: (?P<kind>update-\d+) (?P<seq>\d+): (?P<changed>\d+) of (?P<size>\d+) documents changed "
+                       r"in the callback; (?P<how>changes-only frame listing (?P<listed>\d+) changes"
+                       r"|full frame \((?:backing off|too many changes to list)\))(?:; \d+ bytes)?$")
 
 
-def frames_proof(run, run_text, rows):
+def frames_proof(run, run_text, rows, ships):
     """For a peerless-changes run: stops unless its run file shows which kind of frame every row measured. The app
     fails a run whose frames are not what its rows are for, but a failed or cut-short run's folder can be given here
-    as well, and its full-frame rows would be pooled under this mode's name. Notes on each bulk row which kind of
-    frame it measured."""
+    as well, and its full-frame rows would be pooled under this mode's name. The bulk callbacks are also replayed
+    through this module's statement of the shims' rule, and each has to have arrived as the frame it gives. ships:
+    whether the run is of Peerless as it ships, whose back-off has another maximum than the builds before. Notes on
+    each bulk row which kind of frame it measured."""
     sizes = sorted({int(row["size"]) for row in rows if row["phase"] == "query"})
     for size in sizes:
         said = re.findall(rf"^frames: query {size}: .*$", run_text, re.M)
@@ -81,17 +84,29 @@ def frames_proof(run, run_text, rows):
     # A bulk case is both kinds of frame once the shim backs off, so each bulk row is given the kind its callback
     # arrived as (row["frame"]): the run file has a 'bulk:' line per callback, named by case and sequence as the
     # sample is. Every row needs its line and every line its row, or the two files are not of the same callbacks.
-    arrived = {}
+    arrived, rule = {}, None
     for line in re.findall(r"^bulk: .*$", run_text, re.M):
         said = BULK_LINE.match(line)
         if not said:
             sys.exit(f"{run}: a 'bulk:' line that is neither a changes-only frame nor a full frame sent while "
                      f"backing off ({line}). A failed run has such lines, and so has one from before the back-off, "
                      "which measured another rule (or named these frames otherwise). Leave the run out.")
-        callback = (said.group(1), said.group(2))
+        callback = said.group("kind", "seq")
         if callback in arrived:
             sys.exit(f"{run}: two 'bulk:' lines for {' '.join(callback)}. Leave the run out.")
-        arrived[callback] = "changes" if said.group(3).startswith("changes-only") else "full"
+        # One listener's snapshots in order, every case's: the back-off carries from one case into the next. Each is
+        # one commit from outside that changed documents where they are, after a first snapshot of them all.
+        size, changed = int(said.group("size")), int(said.group("changed"))
+        if rule is None:
+            rule = ChangesBackoff(max_backoff=MAX_BACKOFF if ships else MAX_BACKOFF_BEFORE)
+            rule.next(size, False, False, size, 0, size, size)
+        due, how = rule.next(size, False, False, changed, 0, 0, changed), event_arrival(said.group("how"))
+        # (A callback without its line leaves a gap that the check below names better.)
+        if how != (due, changed if due == CHANGES else None) and len(arrived) + 1 == int(said.group("seq")):
+            sys.exit(f"{run}: the bulk callback {' '.join(callback)} arrived as a {said.group('how')}, where the rule "
+                     f"for changes-only frames gives '{ARRIVAL_NAMES[due]}' for a snapshot in which {changed} of "
+                     f"{size} documents changed. Leave the run out.")
+        arrived[callback] = "changes" if how[0] == CHANGES else "full"
     for row in rows:
         if row["phase"] != "bulk" or not row["kind"].startswith("update-"):
             continue
@@ -121,21 +136,56 @@ def completed_proof(run, run_text, has_bulk):
                  "failed or cut-short run can include the callback that failed it. Leave the run out.")
 
 
-def bulk_repeated(run_text):
-    """How many times a run with a bulk phase repeated each of its cases (its 'bulkUpdates:' line), or None when
-    its run file does not say."""
-    repeated = re.search(r"^bulkUpdates: (\d+) per case", run_text, re.M)
-    return int(repeated.group(1)) if repeated else None
+def frame_bytes_proof(run, of_lines):
+    """Stops unless each sample is of a frame as long as its run-file line says (of_lines: samples, each with that
+    length or None). Samples of another run, or of full frames, can fit the lines in every other way, and the lines
+    are what says which kind of frame a sample measured."""
+    for row, sent in of_lines:
+        if sent is not None and row["frame_bytes"] != str(sent):
+            sys.exit(f"{run}: the {row['phase']} {row['size']} sample {row['kind']} {row['seq']} is of a frame of "
+                     f"{row['frame_bytes'] or 'no'} bytes, where its run file says {sent}, so the run file and the "
+                     "samples are not of the same callbacks. Leave the run out.")
+
+
+def bulk_proof(run, run_text, rows):
+    """For a run with bulk rows, of any mode: stops unless its samples are of every bulk callback its run file has a
+    'bulk:' line for, one each, and those are every case the run says it had, as often as it says it repeated each
+    ('bulkUpdates:'). A samples file cut short would otherwise pass for a run of fewer callbacks, and the means are
+    over few enough that the missing ones move them. Returns how often the run repeated a case."""
+    asked = re.search(r"^bulkUpdates: (\d+) per case; one commit changes ((?:\d+ then )*\d+) of \d+ documents$",
+                      run_text, re.M)
+    if not asked:
+        sys.exit(f"{run}: a run with bulk rows whose run file has no 'bulkUpdates:' line that says which cases it had "
+                 "and how often it repeated each. Leave the run out.")
+    said = Counter(re.findall(r"^bulk: (update-\d+) (\d+): ", run_text, re.M))
+    sizes = {(kind, seq): int(sent) for kind, seq, sent in
+             re.findall(r"^bulk: (update-\d+) (\d+): .*; (\d+) bytes$", run_text, re.M)}
+    measured = Counter((row["kind"], row["seq"]) for row in rows
+                       if row["phase"] == "bulk" and row["kind"].startswith("update-"))
+    if said != measured:
+        apart = sorted((said - measured) + (measured - said), key=lambda callback: (int(callback[1]), callback[0]))
+        sys.exit(f"{run}: its run file has {sum(said.values())} 'bulk:' lines and its samples have "
+                 f"{sum(measured.values())} bulk updates, which are not of the same callbacks ({', '.join(' '.join(c) for c in apart[:5])}"
+                 f"{', …' if len(apart) > 5 else ''}). Leave the run out.")
+    frame_bytes_proof(run, [(row, sizes[(row["kind"], row["seq"])]) for row in rows if (row["kind"], row["seq"]) in sizes
+                            and row["phase"] == "bulk"])
+    repeated = int(asked.group(1))
+    cases = Counter(kind for kind, _ in measured.elements())
+    if cases != Counter({f"update-{changed}": repeated for changed in asked.group(2).split(" then ")}):
+        sys.exit(f"{run}: its run file says it repeated each bulk case {repeated} times ({asked.group(0)}), but it has "
+                 + (", ".join(f"{count} of {kind}" for kind, count in sorted(cases.items())) or "none")
+                 + ". Leave the run out.")
+    return repeated
 
 
 def one_bulk_length(bulk_updates):
     """Stops unless the runs with a bulk phase all repeated its cases the same number of times (bulk_updates: the
-    set of their bulk_repeated values). How often the bulk phase settles follows from how many times it repeats a
+    set of what bulk_proof returned for each). How often the bulk phase settles follows from how many times it repeats a
     case, and what a callback costs follows from how many came since the last settle: runs that repeated their cases
     a different number of times measured different things under one name."""
     if len(bulk_updates) > 1:
         sys.exit("The runs with a bulk phase repeated each case a different number of times (bulkUpdates: "
-                 + ", ".join(sorted("unknown" if n is None else str(n) for n in bulk_updates))
+                 + ", ".join(sorted(str(n) for n in bulk_updates))
                  + "), so their bulk rows can't be pooled. Compare runs with one bulkUpdates value.")
 
 
@@ -365,12 +415,12 @@ ARRIVAL_NAMES = {CHANGES: "changes-only frame", NOT_RAISED: "changes-only frame,
                  FULL: "full frame", NOTHING: "nothing sent", CALLBACK: "callback", NO_CALLBACK: "no callback"}
 
 
-def event_arrival(found):
-    """How the snapshot of an 'event:' line (its EVENT_LINE match) reached the measured listener, as (the word for it,
-    the changes the frame listed or None). None when the line does not say it in the words of a snapshot that passed
-    the run's check."""
+def event_arrival(how):
+    """How a snapshot reached the measured listener by the words of its 'event:' or 'bulk:' line, as (the word for it
+    here, the changes the frame listed or None). None when they are not the words of a snapshot that passed the run's
+    check."""
     for pattern, word in EVENT_HOW:
-        said = re.fullmatch(pattern, found.group(12))
+        said = re.fullmatch(pattern, how)
         if said:
             return word, int(said.group(1)) if said.groups() else None
     return None
@@ -387,10 +437,9 @@ def frames_told(mode, run_text, rows):
     told = {}
     for line in re.findall(r"^bulk: .*$", run_text, re.M):
         if said := BULK_LINE.match(line):
-            told[("bulk", said.group(1), said.group(2))] = (
-                "changes" if said.group(3).startswith("changes-only") else "full")
+            told[("bulk", *said.group("kind", "seq"))] = "full" if said.group("listed") is None else "changes"
     for line in re.findall(r"^event: .*$", run_text, re.M):
-        if (found := EVENT_LINE.match(line)) and (how := event_arrival(found)):
+        if (found := EVENT_LINE.match(line)) and (how := event_arrival(found.group(12))):
             told[found.group(1, 2, 3)] = "changes" if how[0] in (CHANGES, NOT_RAISED) else "full"
     named = False
     for row in rows:
@@ -430,7 +479,7 @@ def pattern_proof(run, run_text, mode, rows, frames):
     events, by_case = [], {}
     for line in re.findall(r"^event: .*$", run_text, re.M):
         found = EVENT_LINE.match(line)
-        how = found and event_arrival(found)
+        how = found and event_arrival(found.group(12))
         if not how:
             sys.exit(f"{run}: an 'event:' line that is not a snapshot the run's check passed ({line}). A failed run "
                      "has such lines. Leave the run out.")
@@ -483,6 +532,7 @@ def pattern_proof(run, run_text, mode, rows, frames):
             sys.exit(f"{run}: the {row['phase']} {row['size']} sample {row['kind']} {row['seq']} is not of a "
                      "snapshot its run file says reached the listener that way, so the run file and the samples "
                      "are not of the same callbacks. Leave the run out.")
+        frame_bytes_proof(run, [(row, event["bytes"])])
         event["rows"].append(row)
         row["event"], row["arrival"] = event["kind"], event["arrival"]
         if frames[f"{row['phase']}-{row['size']}"][0] == "changes":

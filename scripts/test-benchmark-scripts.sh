@@ -791,41 +791,50 @@ lacks "android frames caption: not the rule before it" "three quarters" "$frames
 # and no column can stand in for another: the CPU time is the wall time over a number that differs between modes,
 # and the allocation and the encode time are numbers of their own.
 encode_column=25 # where a sample has the shim's encode time: java_encode_us here, native_encode_us in an iOS run
+bytes_column=28 # and its frame's length: frame_bytes in both
 bulk_rows() { # <run dir> <mode> <times each case was repeated> <the six commits' wall time, in microseconds>
               # <wall over CPU> <the six commits' allocation, in KB> [<the six commits' encode time, in microseconds>]
   local csv="$1/$2-samples.csv"
-  awk -F, -v OFS=, -v walls="$4" -v over="$5" -v allocs="$6" -v encodes="${7:-}" -v column="$encode_column" '$1 == "query" && $2 == 1000 && $4 == "update" && !done {
+  awk -F, -v OFS=, -v walls="$4" -v over="$5" -v allocs="$6" -v encodes="${7:-}" -v column="$encode_column" -v mode="$2" -v bytes="$bytes_column" '$1 == "query" && $2 == 1000 && $4 == "update" && !done {
     done = 1; $1 = "bulk"; $3 = 0; $4 = "initial"; print
     split(walls, wall, " "); split(allocs, alloc, " "); timed = split(encodes, encode, " ")
     for (seq = 1; seq <= 6; seq++) {
       $3 = seq; $4 = seq <= 3 ? "update-250" : "update-1000"
       $9 = wall[seq]; $10 = wall[seq] / over; $11 = alloc[seq] * 1024
       if (timed) $column = encode[seq]
+      if (mode == "peerless-changes") $bytes = seq <= 3 ? 183332 : seq == 5 ? 729480 : 733577
+      else if (mode ~ /^peerless/) $bytes = 729471
       print } }' "$csv" > "$csv.bulk"
   cat "$csv.bulk" >> "$csv"; rm "$csv.bulk"
   awk -F, -v OFS=, 'NR == 2 { $1 = "bulk"; $2 = 1000; $3 = "after-initial"; print; $3 = "after-update-3"; print }' \
     "$1/$2-settled.csv" > "$1/$2-settled.csv.bulk"
   cat "$1/$2-settled.csv.bulk" >> "$1/$2-settled.csv"; rm "$1/$2-settled.csv.bulk"
   echo "bulkUpdates: $3 per case; one commit changes 250 then 1000 of 1000 documents" >> "$1/$2-run.txt"
+  # What the app says of each callback. bulk_lines writes the ones of peerless-changes.
+  local seq changed how
+  case "$2" in peered-changes) how="CHANGED DocumentChanges" ;; peerless-direct | peerless) how="full frame; 729471 bytes" ;; *) return ;; esac
+  for seq in 1 2 3 4 5 6; do
+    changed=$((seq <= 3 ? 250 : 1000))
+    echo "bulk: update-$changed $seq: $changed of 1000 documents changed in the callback; ${how/CHANGED/$changed}" >> "$1/$2-run.txt"
+  done
 }
-expect "bulk rows: the columns they set" "wall_us,thread_cpu_us,alloc_bytes,java_encode_us" \
-  "$(head -1 "$work/py/android/frames-r1/peerless-changes-samples.csv" | cut -d, -f9,10,11,25)"
+expect "bulk rows: the columns they set" "wall_us,thread_cpu_us,alloc_bytes,java_encode_us,frame_bytes" \
+  "$(head -1 "$work/py/android/frames-r1/peerless-changes-samples.csv" | cut -d, -f9,10,11,25,28)"
 # A line per bulk callback, as the app writes them: the first commit that changes everything is asked about and sent
-# as a changes-only frame, and the shim then backs off, so the case is both kinds of frame. That commit comes
-# straight after a settle point, as the commits the shim asks about often do.
+# as a changes-only frame, the shim then backs off for one, and asks again about the third, so the case is both kinds
+# of frame. The first of them comes straight after a settle point, as the commits the shim asks about often do.
 bulk_lines() { # [a sed script over the six lines, to spoil them]
   sed -i.bak '/^bulk: /d' "$frames_run"
   { for seq in 1 2 3; do
       echo "bulk: update-250 $seq: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 183332 bytes"
     done
     echo "bulk: update-1000 4: 1000 of 1000 documents changed in the callback; changes-only frame listing 1000 changes; 733577 bytes"
-    for seq in 5 6; do
-      echo "bulk: update-1000 $seq: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes"
-    done
+    echo "bulk: update-1000 5: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes"
+    echo "bulk: update-1000 6: 1000 of 1000 documents changed in the callback; changes-only frame listing 1000 changes; 733577 bytes"
   } | sed "${1:-}" >> "$frames_run"
 }
-bulk_rows "$work/py/android/frames-r1" peerless-changes 8 "3000 4000 8000 10000 12000 38000" 2 "7 9 20 100 60 80" "1000 2000 3000 9000 4000 6000"
-bulk_rows "$work/py/android/changes-r1" peered-changes 8 "1000 2000 6000 30000 40000 80000" 4 "10 20 30 400 500 600"
+bulk_rows "$work/py/android/frames-r1" peerless-changes 3 "3000 4000 8000 10000 12000 38000" 2 "7 9 20 100 60 80" "1000 2000 3000 9000 4000 6000"
+bulk_rows "$work/py/android/changes-r1" peered-changes 3 "1000 2000 6000 30000 40000 80000" 4 "10 20 30 400 500 600"
 # Every bulk sample of this mode needs the line that says which kind of frame it measured, and every line its sample.
 refused "android bulk: no bulk lines" "no 'bulk:' line for the bulk sample update-250 1" bulk-refused
 bulk_lines 5d
@@ -860,6 +869,19 @@ bulk_lines '5s/(backing off)/(fallback)/'
 refused "android bulk: a line from before the back-off" "$not_read (bulk: update-1000 5:" bulk-refused
 bulk_lines '5s/(backing off)/(not asked: backed off)/'
 refused "android bulk: a line that says the shim did not ask" "$not_read (bulk: update-1000 5:" bulk-refused
+# Every callback has to have arrived as the shims' rule sends it, by the comparison's own statement of the rule: a frame
+# of the wrong kind under words that read well, a list too long for one frame where it isn't, and a list of another
+# length than what changed.
+bulk_lines '5s/full frame (backing off); 729480 bytes/changes-only frame listing 1000 changes; 733577 bytes/'
+refused "android bulk: not the frame the rule sends while backing off" "the bulk callback update-1000 5 arrived as a changes-only frame listing 1000 changes, where the rule for changes-only frames gives 'full frame, backing off' for a snapshot in which 1000 of 1000 documents changed" bulk-refused
+bulk_lines '6s/changes-only frame listing 1000 changes; 733577 bytes/full frame (backing off); 729480 bytes/'
+refused "android bulk: not the frame the rule sends when it asks" "the bulk callback update-1000 6 arrived as a full frame (backing off), where the rule for changes-only frames gives 'changes-only frame'" bulk-refused
+bulk_lines '4s/changes-only frame listing 1000 changes; 733577 bytes/full frame (too many changes to list); 729480 bytes/'
+refused "android bulk: a list that is not too long" "the bulk callback update-1000 4 arrived as a full frame (too many changes to list), where" bulk-refused
+bulk_lines '2s/listing 250 changes/listing 249 changes/'
+refused "android bulk: a list of another length" "the bulk callback update-250 2 arrived as a changes-only frame listing 249 changes, where" bulk-refused
+bulk_lines "s/733577/733578/"
+refused "android bulk: samples of another frame" "the bulk 1000 sample update-1000 4 is of a frame of 733577 bytes, where its run file says 733578" bulk-refused
 bulk_lines
 compare_frames bulk-android > /dev/null || fail "compare-android.py failed with bulk rows"
 bulk="$(cat "$work/bulk-android.md")"
@@ -867,7 +889,7 @@ contains "android bulk caption" "In the bulk rows one commit changed that many o
 contains "android bulk caption: modified in place" "say nothing about documents added, removed or moved" "$bulk"
 contains "android bulk caption: a row of both kinds" "A peerless-changes bulk row can hold both kinds of frame, so its median (and its *frame KB*) is of whichever kind the callback in the middle was; the last section tells the kinds apart." "$bulk"
 contains "android bulk caption: frame KB" "*frame KB* shows which was sent, except in a bulk row, which can hold both kinds." "$bulk"
-contains "android bulk cadence" "In the bulk phase: after every 2 commits of a case and after its last." "$bulk"
+contains "android bulk cadence" "In the bulk phase: after every commit." "$bulk"
 expect "android bulk rows, smaller change first, after a settle apart" \
   "| 1000 (bulk) | initial |,| 1000 (bulk) | update-250 |,| 1000 (bulk) | update-250, after a settle |,| 1000 (bulk) | update-1000 |,| 1000 (bulk) | update-1000, after a settle |" \
   "$(awk '/^## Wall time/ { on = 1 } /^## Main-thread CPU/ { on = 0 } on && /\(bulk\)/' "$work/bulk-android.md" | cut -d'|' -f1-3 | sed 's/$/|/' | paste -sd, -)"
@@ -885,7 +907,7 @@ expect "android bulk means: the last section" "## Bulk changes: mean cost per co
 contains "android bulk means: why means" "a median is what the callback in the middle cost" "$means"
 contains "android bulk means: one slow callback" "*callbacks* is how many that is, and one slow callback among so few moves a mean as it would not move a median." "$means"
 contains "android bulk means: the back-off" "the next few are sent in full without asking Firestore what changed, whatever they hold: one at first, then twice as many each time it happens again, up to 16. The first snapshot it does ask about whose list is not large ends that." "$means"
-contains "android bulk means: the cases share a listener" "The cases ran in the order of the rows on one listener, 8 commits each (\`bulkUpdates\`), and the back-off carries from one case into the next. So the peerless-changes rows are not like for like" "$means"
+contains "android bulk means: the cases share a listener" "The cases ran in the order of the rows on one listener, 3 commits each (\`bulkUpdates\`), and the back-off carries from one case into the next. So the peerless-changes rows are not like for like" "$means"
 contains "android bulk means: where the shim asks" "From cold, the shim asks about commits 1, 3, 6, 11 and 20 of a run in which each changes more than half, and about every 17th after that; a case that follows such a run starts already backed off." "$means"
 contains "android bulk means: heading" "| docs | kind | peered-changes callbacks | peered-changes wall ms | peered-changes CPU ms | peered-changes alloc KB | peerless-changes callbacks | peerless-changes wall ms | peerless-changes CPU ms | peerless-changes alloc KB |" "$means"
 contains "android bulk means: 250" "| 1000 (bulk) | update-250 | 3 | 3.00 | 0.75 | 20 | 3 | 5.00 | 2.50 | 12 |" "$means"
@@ -893,43 +915,41 @@ contains "android bulk means: 1000" "| 1000 (bulk) | update-1000 | 3 | 50.00 | 1
 lacks "android bulk means: no ratio without peerless-direct's bulk rows" "÷ direct (wall)" "$means"
 # Each kind of frame has a row, and its callbacks straight after a settle point are counted and given apart. The
 # 250 case: changes-only frames of 3 ms (after the settle), 4 and 8 ms, which took 1, 2 and 3 ms to encode. The
-# 1,000 case: one changes-only frame of 10 ms after the settle (9 ms to encode), then two full frames of 12 and 38 ms
-# (4 and 6 ms): the median of each kind, not of the case.
+# 1,000 case: a changes-only frame of 10 ms after the settle (9 ms to encode), a full frame of 12 ms (4 ms) and a
+# changes-only frame of 38 ms (6 ms): the median of each kind, not of the case.
 contains "android bulk frames: what a full frame is" "A full frame here is one the shim's rule sends while it is backing off. That it was sent without asking Firestore what changed is the rule, not something a run sees" "$means"
 contains "android bulk frames: after a settle apart" "*wall ms* and *encode ms* are medians over the callbacks that did not come straight after a settle point, and the last two columns are medians over the ones that did." "$means"
 contains "android bulk frames: heading" "| docs | kind | frame | callbacks | of them after a settle | wall ms | encode ms | wall ms, after a settle | encode ms, after a settle |" "$means"
 contains "android bulk frames: one kind" "| 1000 (bulk) | update-250 | changes-only | 3 | 1 | 6.00 | 2.50 | 3.00 | 1.00 |" "$means"
 contains "android bulk frames: one kind, none of the other" "| 1000 (bulk) | update-250 | full | 0 | 0 | – | – | – | – |" "$means"
-contains "android bulk frames: both kinds, asked" "| 1000 (bulk) | update-1000 | changes-only | 1 | 1 | – | – | 10.00 | 9.00 |" "$means"
-contains "android bulk frames: both kinds, backing off" "| 1000 (bulk) | update-1000 | full | 2 | 0 | 25.00 | 5.00 | – | – |" "$means"
+contains "android bulk frames: both kinds, asked" "| 1000 (bulk) | update-1000 | changes-only | 2 | 1 | 38.00 | 6.00 | 10.00 | 9.00 |" "$means"
+contains "android bulk frames: both kinds, backing off" "| 1000 (bulk) | update-1000 | full | 1 | 0 | 12.00 | 4.00 | – | – |" "$means"
 # With peerless-direct's bulk rows as well, its column group and the ratio of the two Peerless means: 5 over 10 ms,
 # and 20 over 8. Of wall time: a quarter of peerless-direct's is CPU and half of peerless-changes's, so the ratio of
 # CPU times would be 1 and 5.
 cp -R "$work/py/android/20261103-143804-peerless-direct-r1" "$work/py/android/direct-bulk-r1"
-bulk_rows "$work/py/android/direct-bulk-r1" peerless-direct 8 "9000 10000 11000 7000 8000 9000" 4 "30 30 60 11 12 13" "5000 5000 5000 5000 5000 5000"
+bulk_rows "$work/py/android/direct-bulk-r1" peerless-direct 3 "9000 10000 11000 7000 8000 9000" 4 "30 30 60 11 12 13" "5000 5000 5000 5000 5000 5000"
 compare_frames bulk-direct-android "$work/py/android/direct-bulk-r1" > /dev/null || fail "compare-android.py failed with peerless-direct bulk rows"
 means="$(mean_section "$work/bulk-direct-android.md")"
 contains "android bulk ratio: heading" "| peerless-direct alloc KB | peerless-changes callbacks | peerless-changes wall ms | peerless-changes CPU ms | peerless-changes alloc KB | peerless-changes ÷ direct (wall) |" "$means"
 contains "android bulk ratio: 250" "| 1000 (bulk) | update-250 | 3 | 3.00 | 0.75 | 20 | 3 | 10.00 | 2.50 | 40 | 3 | 5.00 | 2.50 | 12 | 0.5× |" "$means"
 contains "android bulk ratio: 1000" "| 1000 (bulk) | update-1000 | 3 | 50.00 | 12.50 | 500 | 3 | 8.00 | 2.00 | 12 | 3 | 20.00 | 10.00 | 80 | 2.5× |" "$means"
 contains "android bulk ratio: caption" "The last column is the peerless-changes mean wall time over peerless-direct's." "$means"
-# A second run of the mode is pooled with the first: the means and the counts are over the callbacks of both. Its
-# first commit that changes everything arrived in full for the format's other reason (a list too long for one
-# frame, which a list of 1,000 is not; only the words are tried here), and counts as a full frame.
+# A second run of the mode is pooled with the first: the means and the counts are over the callbacks of both.
 mode_run "$work/py/android/20261103-143804-peerless-direct-r1" peerless-direct "$work/py/android/frames-r2" peerless-changes
 ( frames_run="$work/py/android/frames-r2/peerless-changes-run.txt"
   frames_lines 0
   echo "verifyChanges: same as the full frames (4 snapshots, 3 compared)" >> "$frames_run"
-  bulk_lines '4s/changes-only frame listing 1000 changes; 733577 bytes/full frame (too many changes to list); 729480 bytes/' )
-bulk_rows "$work/py/android/frames-r2" peerless-changes 8 "5000 6000 13000 20000 30000 40000" 2 "1 2 3 4 5 9" "1000 1000 1000 2000 2000 2000"
+  bulk_lines )
+bulk_rows "$work/py/android/frames-r2" peerless-changes 3 "5000 6000 13000 20000 30000 40000" 2 "1 2 3 4 5 9" "1000 1000 1000 2000 2000 2000"
 compare_frames bulk-pooled-android "$work/py/android/direct-bulk-r1" "$work/py/android/frames-r2" > /dev/null || fail "compare-android.py failed with two peerless-changes bulk runs"
 means="$(mean_section "$work/bulk-pooled-android.md")"
 contains "android bulk pooled: from both runs" "from 6 runs." "$(cat "$work/bulk-pooled-android.md")"
 contains "android bulk pooled means: 250" "| 3 | 10.00 | 2.50 | 40 | 6 | 6.50 | 3.25 | 7 | 0.65× |" "$means"
 contains "android bulk pooled means: 1000" "| 3 | 8.00 | 2.00 | 12 | 6 | 25.00 | 12.50 | 43 | 3.1× |" "$means"
 contains "android bulk pooled frames: one kind" "| 1000 (bulk) | update-250 | changes-only | 6 | 2 | 7.00 | 1.50 | 4.00 | 1.00 |" "$means"
-contains "android bulk pooled frames: asked" "| 1000 (bulk) | update-1000 | changes-only | 1 | 1 | – | – | 10.00 | 9.00 |" "$means"
-contains "android bulk pooled frames: full for either reason" "| 1000 (bulk) | update-1000 | full | 5 | 1 | 34.00 | 3.00 | 20.00 | 2.00 |" "$means"
+contains "android bulk pooled frames: asked" "| 1000 (bulk) | update-1000 | changes-only | 4 | 2 | 39.00 | 4.00 | 15.00 | 5.50 |" "$means"
+contains "android bulk pooled frames: backing off" "| 1000 (bulk) | update-1000 | full | 2 | 0 | 21.00 | 3.00 | – | – |" "$means"
 rm -rf "$work/py/android/frames-r2"
 # Without a peerless-changes run the section has the means and nothing about frames.
 python3 -I "$root/scripts/compare-android.py" "$work/bulk-plain-android.md" "$work/py/android/"{direct-bulk-r1,changes-r1} > /dev/null ||
@@ -942,9 +962,45 @@ lacks "android bulk means without changes frames: no shared listener" "one liste
 rm -rf "$work/py/android/direct-bulk-r1"
 # Runs that repeated the bulk cases a different number of times settled at different points, so they aren't pooled.
 cp -R "$work/py/android/changes-r1" "$work/py/android/changes-r2"
-sed -i.bak 's/^bulkUpdates: 8 per case/bulkUpdates: 20 per case/' "$work/py/android/changes-r2/peered-changes-run.txt"
-refused "android bulk: runs of different lengths" "repeated each case a different number of times (bulkUpdates: 20, 8)" bulk-refused "$work/py/android/changes-r2"
+shorter_bulk() { # <a peered-changes run dir>: without the last commit of each case
+  sed -i.bak -e 's/^bulkUpdates: 3 per case/bulkUpdates: 2 per case/' -e '/^bulk: update-[0-9]* [36]:/d' "$1/peered-changes-run.txt"
+  sed -i.bak '/^bulk,1000,[36],/d' "$1/peered-changes-samples.csv"
+}
+shorter_bulk "$work/py/android/changes-r2"
+refused "android bulk: runs of different lengths" "repeated each case a different number of times (bulkUpdates: 2, 3)" bulk-refused "$work/py/android/changes-r2"
 rm -rf "$work/py/android/changes-r2"
+# In every mode the samples have to be of all the callbacks the run file has a line for, and those of every case as
+# often as the run says it repeated it: a samples file cut short would pass for a run of fewer callbacks. And each has
+# to be of a frame as long as its line says.
+bulk_samples_refused() { # <android|ios> <run folder/mode>...
+  local platform="$1" bulk_run bulk_mode
+  shift
+  for bulk_run in "$@"; do
+    bulk_mode="${bulk_run#*/}"
+    spoiled() { # <description> <words of the reason> <samples.csv or run.txt> <sed script>
+      local copy="$work/py/$platform/spoiled"
+      rm -rf "$copy"
+      cp -R "$work/py/$platform/${bulk_run%/*}" "$copy"
+      sed -i.bak "$4" "$copy/$bulk_mode-$3"
+      cmp -s "$copy/$bulk_mode-$3" "$copy/$bulk_mode-$3.bak" && fail "$platform bulk, $bulk_mode: $1: nothing to spoil"
+      refused "$platform bulk, $bulk_mode: $1" "$2" bulk-refused "$copy"
+      rm -rf "$copy"
+    }
+    spoiled "samples cut short" "has 6 'bulk:' lines and its samples have 4 bulk updates, which are not of the same callbacks (update-1000 5, update-1000 6)" samples.csv '/^bulk,1000,[56],/d'
+    spoiled "a sample twice" "has 6 'bulk:' lines and its samples have 7 bulk updates, which are not of the same callbacks (update-1000 6)" samples.csv '/^bulk,1000,6,/p'
+    spoiled "a sample under another case" "are not of the same callbacks (update-1000 4, update-250 4)" samples.csv '/^bulk,1000,4,/s/update-1000/update-250/'
+    spoiled "a callback without its line" "has 5 'bulk:' lines and its samples have 6 bulk updates, which are not of the same callbacks (update-250 2)" run.txt '/^bulk: update-250 2:/d'
+    spoiled "fewer than it says" "it repeated each bulk case 4 times (bulkUpdates: 4 per case; one commit changes 250 then 1000 of 1000 documents), but it has 3 of update-1000, 3 of update-250" run.txt 's/^bulkUpdates: 3 /bulkUpdates: 4 /'
+    spoiled "a case that is missing" "but it has 3 of update-1000, 3 of update-250" run.txt 's/250 then 1000 of/250 then 750 then 1000 of/'
+    spoiled "no count of its commits" "no 'bulkUpdates:' line" run.txt '/^bulkUpdates: /d'
+    [ "$bulk_mode" = peered-changes ] ||
+      spoiled "a sample of another frame" "the bulk 1000 sample update-1000 5 is of a frame of 729471 bytes, where its run file says 183332" run.txt '/^bulk: update-1000 5:/s/729471/183332/'
+  done
+}
+cp -R "$work/py/android/20261103-143804-peerless-direct-r1" "$work/py/android/direct-bulk-r1"
+bulk_rows "$work/py/android/direct-bulk-r1" peerless-direct 3 "9000 10000 11000 7000 8000 9000" 4 "30 30 60 11 12 13" "5000 5000 5000 5000 5000 5000"
+bulk_samples_refused android changes-r1/peered-changes direct-bulk-r1/peerless-direct
+rm -rf "$work/py/android/direct-bulk-r1"
 # The app writes a bulk callback's sample before it checks the callback, in every mode, so a run that failed there
 # has the failed callback among its samples. A run with bulk rows that did not complete is refused whatever its mode:
 # one that says it failed (its folder is the pending/ one the launcher leaves), and one cut short before it said.
@@ -954,7 +1010,7 @@ echo "bulk: update-250 2: 124 of 1000 documents changed in the callback; 124 Doc
 refused "android bulk: a failed peered-changes run" "a run with bulk rows whose run file does not say 'outcome: completed' (outcome: failed)" bulk-refused "$work/py/android/changes-failed"
 rm -rf "$work/py/android/changes-failed"
 cp -R "$work/py/android/20261103-143804-peerless-direct-r1" "$work/py/android/direct-cut-short"
-bulk_rows "$work/py/android/direct-cut-short" peerless-direct 8 "9000 10000 11000 7000 8000 9000" 4 "30 30 60 11 12 13" "5000 5000 5000 5000 5000 5000"
+bulk_rows "$work/py/android/direct-cut-short" peerless-direct 3 "9000 10000 11000 7000 8000 9000" 4 "30 30 60 11 12 13" "5000 5000 5000 5000 5000 5000"
 sed -i.bak '/^outcome: /d' "$work/py/android/direct-cut-short/peerless-direct-run.txt"
 refused "android bulk: a peerless-direct run cut short" "a run with bulk rows whose run file does not say 'outcome: completed' (no outcome line)" bulk-refused "$work/py/android/direct-cut-short"
 rm -rf "$work/py/android/direct-cut-short"
@@ -1028,10 +1084,10 @@ contains "ios frames: where the time goes names the mode" "| mode | docs | kind 
 contains "ios frames: where the time goes, peerless" "| peerless | 1000 | update |" "$frames"
 contains "ios frames: where the time goes, peerless-changes" "| peerless-changes | 1000 | update |" "$frames"
 # The bulk rows, built as for Android. The encode time is this platform's column.
-expect "ios bulk rows: the columns they set" "wall_us,thread_cpu_us,alloc_bytes,native_encode_us" \
-  "$(head -1 "$work/py/ios/frames-r1/peerless-changes-samples.csv" | cut -d, -f9,10,11,24)"
-bulk_rows "$work/py/ios/frames-r1" peerless-changes 8 "3000 4000 8000 10000 12000 38000" 2 "7 9 20 100 60 80" "1000 2000 3000 9000 4000 6000"
-bulk_rows "$work/py/ios/changes-r1" peered-changes 8 "1000 2000 6000 30000 40000 80000" 4 "10 20 30 400 500 600"
+expect "ios bulk rows: the columns they set" "wall_us,thread_cpu_us,alloc_bytes,native_encode_us,frame_bytes" \
+  "$(head -1 "$work/py/ios/frames-r1/peerless-changes-samples.csv" | cut -d, -f9,10,11,24,28)"
+bulk_rows "$work/py/ios/frames-r1" peerless-changes 3 "3000 4000 8000 10000 12000 38000" 2 "7 9 20 100 60 80" "1000 2000 3000 9000 4000 6000"
+bulk_rows "$work/py/ios/changes-r1" peered-changes 3 "1000 2000 6000 30000 40000 80000" 4 "10 20 30 400 500 600"
 refused "ios bulk: no bulk lines" "no 'bulk:' line for the bulk sample update-250 1" bulk-refused
 bulk_lines 5d
 refused "ios bulk: a callback without its line" "no 'bulk:' line for the bulk sample update-1000 5" bulk-refused
@@ -1058,6 +1114,19 @@ bulk_lines '5s/(backing off)/(fallback)/'
 refused "ios bulk: a line from before the back-off" "$not_read (bulk: update-1000 5:" bulk-refused
 bulk_lines '5s/(backing off)/(not asked: backed off)/'
 refused "ios bulk: a line that says the shim did not ask" "$not_read (bulk: update-1000 5:" bulk-refused
+# Every callback has to have arrived as the shims' rule sends it, by the comparison's own statement of the rule: a frame
+# of the wrong kind under words that read well, a list too long for one frame where it isn't, and a list of another
+# length than what changed.
+bulk_lines '5s/full frame (backing off); 729480 bytes/changes-only frame listing 1000 changes; 733577 bytes/'
+refused "ios bulk: not the frame the rule sends while backing off" "the bulk callback update-1000 5 arrived as a changes-only frame listing 1000 changes, where the rule for changes-only frames gives 'full frame, backing off' for a snapshot in which 1000 of 1000 documents changed" bulk-refused
+bulk_lines '6s/changes-only frame listing 1000 changes; 733577 bytes/full frame (backing off); 729480 bytes/'
+refused "ios bulk: not the frame the rule sends when it asks" "the bulk callback update-1000 6 arrived as a full frame (backing off), where the rule for changes-only frames gives 'changes-only frame'" bulk-refused
+bulk_lines '4s/changes-only frame listing 1000 changes; 733577 bytes/full frame (too many changes to list); 729480 bytes/'
+refused "ios bulk: a list that is not too long" "the bulk callback update-1000 4 arrived as a full frame (too many changes to list), where" bulk-refused
+bulk_lines '2s/listing 250 changes/listing 249 changes/'
+refused "ios bulk: a list of another length" "the bulk callback update-250 2 arrived as a changes-only frame listing 249 changes, where" bulk-refused
+bulk_lines "s/733577/733578/"
+refused "ios bulk: samples of another frame" "the bulk 1000 sample update-1000 4 is of a frame of 733577 bytes, where its run file says 733578" bulk-refused
 bulk_lines
 compare_frames bulk-ios > /dev/null || fail "compare-ios.py failed with bulk rows"
 bulk="$(cat "$work/bulk-ios.md")"
@@ -1065,7 +1134,7 @@ contains "ios bulk caption" "In the bulk rows one commit changed that many of th
 contains "ios bulk caption: modified in place" "say nothing about documents added, removed or moved" "$bulk"
 contains "ios bulk caption: a row of both kinds" "A peerless-changes bulk row can hold both kinds of frame, so its median (and its *frame KiB*) is of whichever kind the callback in the middle was; the last section tells the kinds apart." "$bulk"
 contains "ios bulk caption: frame KiB" "*frame KiB* shows which was sent, except in a bulk row, which can hold both kinds." "$bulk"
-contains "ios bulk cadence" "In the bulk phase a settle point comes after every 2 commits of a case and after its last." "$bulk"
+contains "ios bulk cadence" "In the bulk phase a settle point comes after every commit." "$bulk"
 expect "ios bulk rows, smaller change first, after a settle apart" \
   "| 1000 (bulk) | initial |,| 1000 (bulk) | update-250 |,| 1000 (bulk) | update-250, after a settle |,| 1000 (bulk) | update-1000 |,| 1000 (bulk) | update-1000, after a settle |" \
   "$(awk '/^## Wall time/ { on = 1 } /^## Main-queue CPU/ { on = 0 } on && /\(bulk\)/' "$work/bulk-ios.md" | cut -d'|' -f1-3 | sed 's/$/|/' | paste -sd, -)"
@@ -1085,7 +1154,7 @@ expect "ios bulk means: the last section" "## Bulk changes: mean cost per commit
 contains "ios bulk means: why means" "a median is what the callback in the middle cost" "$means"
 contains "ios bulk means: one slow callback" "*callbacks* is how many that is, and one slow callback among so few moves a mean as it would not move a median." "$means"
 contains "ios bulk means: the back-off" "the next few are sent in full without asking Firestore what changed, whatever they hold: one at first, then twice as many each time it happens again, up to 16. The first snapshot it does ask about whose list is not large ends that." "$means"
-contains "ios bulk means: the cases share a listener" "The cases ran in the order of the rows on one listener, 8 commits each (\`bulkUpdates\`), and the back-off carries from one case into the next. So the peerless-changes rows are not like for like" "$means"
+contains "ios bulk means: the cases share a listener" "The cases ran in the order of the rows on one listener, 3 commits each (\`bulkUpdates\`), and the back-off carries from one case into the next. So the peerless-changes rows are not like for like" "$means"
 contains "ios bulk means: where the shim asks" "From cold, the shim asks about commits 1, 3, 6, 11 and 20 of a run in which each changes more than half, and about every 17th after that; a case that follows such a run starts already backed off." "$means"
 contains "ios bulk means: heading" "| docs | kind | peered-changes callbacks | peered-changes wall ms | peered-changes CPU ms | peered-changes alloc KiB | peerless-changes callbacks | peerless-changes wall ms | peerless-changes CPU ms | peerless-changes alloc KiB |" "$means"
 contains "ios bulk means: 250" "| 1000 (bulk) | update-250 | 3 | 3.00 | 0.75 | 20 | 3 | 5.00 | 2.50 | 12 |" "$means"
@@ -1097,34 +1166,33 @@ contains "ios bulk frames: after a settle apart" "*wall ms* and *encode ms* are 
 contains "ios bulk frames: heading" "| docs | kind | frame | callbacks | of them after a settle | wall ms | encode ms | wall ms, after a settle | encode ms, after a settle |" "$means"
 contains "ios bulk frames: one kind" "| 1000 (bulk) | update-250 | changes-only | 3 | 1 | 6.00 | 2.50 | 3.00 | 1.00 |" "$means"
 contains "ios bulk frames: one kind, none of the other" "| 1000 (bulk) | update-250 | full | 0 | 0 | – | – | – | – |" "$means"
-contains "ios bulk frames: both kinds, asked" "| 1000 (bulk) | update-1000 | changes-only | 1 | 1 | – | – | 10.00 | 9.00 |" "$means"
-contains "ios bulk frames: both kinds, backing off" "| 1000 (bulk) | update-1000 | full | 2 | 0 | 25.00 | 5.00 | – | – |" "$means"
+contains "ios bulk frames: both kinds, asked" "| 1000 (bulk) | update-1000 | changes-only | 2 | 1 | 38.00 | 6.00 | 10.00 | 9.00 |" "$means"
+contains "ios bulk frames: both kinds, backing off" "| 1000 (bulk) | update-1000 | full | 1 | 0 | 12.00 | 4.00 | – | – |" "$means"
 # With peerless's bulk rows as well, its column group and the ratio of the two Peerless means, as this comparison
 # writes a ratio (two decimals under 1×): 5 over 10 ms, and 20 over 8.
 cp -R "$work/py/ios/20261103-155704-peerless-r1" "$work/py/ios/peerless-bulk-r1"
-bulk_rows "$work/py/ios/peerless-bulk-r1" peerless 8 "9000 10000 11000 7000 8000 9000" 4 "30 30 60 11 12 13" "5000 5000 5000 5000 5000 5000"
+bulk_rows "$work/py/ios/peerless-bulk-r1" peerless 3 "9000 10000 11000 7000 8000 9000" 4 "30 30 60 11 12 13" "5000 5000 5000 5000 5000 5000"
 compare_frames bulk-peerless-ios "$work/py/ios/peerless-bulk-r1" > /dev/null || fail "compare-ios.py failed with peerless bulk rows"
 means="$(mean_section "$work/bulk-peerless-ios.md")"
 contains "ios bulk ratio: heading" "| peerless alloc KiB | peerless-changes callbacks | peerless-changes wall ms | peerless-changes CPU ms | peerless-changes alloc KiB | peerless-changes ÷ peerless (wall) |" "$means"
 contains "ios bulk ratio: 250" "| 1000 (bulk) | update-250 | 3 | 3.00 | 0.75 | 20 | 3 | 10.00 | 2.50 | 40 | 3 | 5.00 | 2.50 | 12 | 0.50× |" "$means"
 contains "ios bulk ratio: 1000" "| 1000 (bulk) | update-1000 | 3 | 50.00 | 12.50 | 500 | 3 | 8.00 | 2.00 | 12 | 3 | 20.00 | 10.00 | 80 | 2.5× |" "$means"
 contains "ios bulk ratio: caption" "The last column is the peerless-changes mean wall time over peerless's." "$means"
-# A second run of the mode is pooled with the first, its first commit that changes everything a full frame for the
-# format's other reason.
+# A second run of the mode is pooled with the first.
 mode_run "$work/py/ios/20261103-155704-peerless-r1" peerless "$work/py/ios/frames-r2" peerless-changes
 ( frames_run="$work/py/ios/frames-r2/peerless-changes-run.txt"
   frames_lines 0
   echo "verifyChanges: same as the full frames (4 snapshots, 3 compared)" >> "$frames_run"
-  bulk_lines '4s/changes-only frame listing 1000 changes; 733577 bytes/full frame (too many changes to list); 729480 bytes/' )
-bulk_rows "$work/py/ios/frames-r2" peerless-changes 8 "5000 6000 13000 20000 30000 40000" 2 "1 2 3 4 5 9" "1000 1000 1000 2000 2000 2000"
+  bulk_lines )
+bulk_rows "$work/py/ios/frames-r2" peerless-changes 3 "5000 6000 13000 20000 30000 40000" 2 "1 2 3 4 5 9" "1000 1000 1000 2000 2000 2000"
 compare_frames bulk-pooled-ios "$work/py/ios/peerless-bulk-r1" "$work/py/ios/frames-r2" > /dev/null || fail "compare-ios.py failed with two peerless-changes bulk runs"
 means="$(mean_section "$work/bulk-pooled-ios.md")"
 contains "ios bulk pooled: from both runs" "from 6 runs." "$(cat "$work/bulk-pooled-ios.md")"
 contains "ios bulk pooled means: 250" "| 3 | 10.00 | 2.50 | 40 | 6 | 6.50 | 3.25 | 7 | 0.65× |" "$means"
 contains "ios bulk pooled means: 1000" "| 3 | 8.00 | 2.00 | 12 | 6 | 25.00 | 12.50 | 43 | 3.1× |" "$means"
 contains "ios bulk pooled frames: one kind" "| 1000 (bulk) | update-250 | changes-only | 6 | 2 | 7.00 | 1.50 | 4.00 | 1.00 |" "$means"
-contains "ios bulk pooled frames: asked" "| 1000 (bulk) | update-1000 | changes-only | 1 | 1 | – | – | 10.00 | 9.00 |" "$means"
-contains "ios bulk pooled frames: full for either reason" "| 1000 (bulk) | update-1000 | full | 5 | 1 | 34.00 | 3.00 | 20.00 | 2.00 |" "$means"
+contains "ios bulk pooled frames: asked" "| 1000 (bulk) | update-1000 | changes-only | 4 | 2 | 39.00 | 4.00 | 15.00 | 5.50 |" "$means"
+contains "ios bulk pooled frames: backing off" "| 1000 (bulk) | update-1000 | full | 2 | 0 | 21.00 | 3.00 | – | – |" "$means"
 rm -rf "$work/py/ios/frames-r2"
 # Without a peerless-changes run the section has the means and nothing about frames, and where the time goes has no
 # column for the mode.
@@ -1144,9 +1212,13 @@ lacks "ios bulk without changes frames: where the time goes has no mode heading"
 rm -rf "$work/py/ios/peerless-bulk-r1"
 # Runs that repeated the bulk cases a different number of times aren't pooled.
 cp -R "$work/py/ios/changes-r1" "$work/py/ios/changes-r2"
-sed -i.bak 's/^bulkUpdates: 8 per case/bulkUpdates: 20 per case/' "$work/py/ios/changes-r2/peered-changes-run.txt"
-refused "ios bulk: runs of different lengths" "repeated each case a different number of times (bulkUpdates: 20, 8)" bulk-refused "$work/py/ios/changes-r2"
+shorter_bulk "$work/py/ios/changes-r2"
+refused "ios bulk: runs of different lengths" "repeated each case a different number of times (bulkUpdates: 2, 3)" bulk-refused "$work/py/ios/changes-r2"
 rm -rf "$work/py/ios/changes-r2"
+cp -R "$work/py/ios/20261103-155704-peerless-r1" "$work/py/ios/peerless-bulk-r1"
+bulk_rows "$work/py/ios/peerless-bulk-r1" peerless 3 "9000 10000 11000 7000 8000 9000" 4 "30 30 60 11 12 13" "5000 5000 5000 5000 5000 5000"
+bulk_samples_refused ios changes-r1/peered-changes peerless-bulk-r1/peerless
+rm -rf "$work/py/ios/peerless-bulk-r1"
 # A run with bulk rows that did not complete is refused whatever its mode: one that says it failed, and one cut short
 # before it said.
 cp -R "$work/py/ios/changes-r1" "$work/py/ios/changes-failed"
@@ -1155,7 +1227,7 @@ echo "bulk: update-250 2: 124 of 1000 documents changed in the callback; 124 Doc
 refused "ios bulk: a failed peered-changes run" "a run with bulk rows whose run file does not say 'outcome: completed' (outcome: failed)" bulk-refused "$work/py/ios/changes-failed"
 rm -rf "$work/py/ios/changes-failed"
 cp -R "$work/py/ios/20261103-155704-peerless-r1" "$work/py/ios/peerless-cut-short"
-bulk_rows "$work/py/ios/peerless-cut-short" peerless 8 "9000 10000 11000 7000 8000 9000" 4 "30 30 60 11 12 13" "5000 5000 5000 5000 5000 5000"
+bulk_rows "$work/py/ios/peerless-cut-short" peerless 3 "9000 10000 11000 7000 8000 9000" 4 "30 30 60 11 12 13" "5000 5000 5000 5000 5000 5000"
 sed -i.bak '/^outcome: /d' "$work/py/ios/peerless-cut-short/peerless-run.txt"
 refused "ios bulk: a peerless run cut short" "a run with bulk rows whose run file does not say 'outcome: completed' (no outcome line)" bulk-refused "$work/py/ios/peerless-cut-short"
 rm -rf "$work/py/ios/peerless-cut-short"
@@ -1416,10 +1488,34 @@ local,200,10,ack-80,\1/'
     peered-changes run.txt "/^step: local 200 write-1 1:/s/ without the harness's .*$//"
   pattern_refused "a snapshot without the length of its other list" "an 'event:' line that is not a snapshot the run's check passed" \
     peerless-changes run.txt '/^event: local 200 2 /s/0 without metadata changes/metadata only/'
+  pattern_refused "a sample of another frame" "sample write-1 1 is of a frame of 764 bytes, where its run file says 765" \
+    peerless-changes run.txt '/^event: local 200 1 /s/; 764 bytes/; 765 bytes/'
+  pattern_refused "a full frame's sample of another frame" "sample trickle 14 is of a frame of 140064 bytes, where its run file says 140065" \
+    "$direct" run.txt '/^event: churn 200 14 /s/; 140064 bytes/; 140065 bytes/'
   pattern_refused "no patterns line" "a run with pattern rows and 0 'patterns:' lines" \
     peerless-changes run.txt '/^patterns: /d'
   pattern_refused "runs that did different things" "The runs did different things as the pattern 'local'" \
     peered-changes run.txt 's/^patterns: local: 2 writes/patterns: local: 3 writes/'
+  # Runs need not have done the same patterns. Here peerless-changes had no churn, so nothing says how a churn's
+  # snapshots reached it, and there is no maximum to work out.
+  only_pattern() { # <run dir> <mode> <pattern>: takes the other patterns out of the run
+    sed -i.bak -E -e "/^(event|step): /{/^(event|step): $3 /!d;}" -e "/^queryFrames: /{/^queryFrames: $3-[0-9]+:/!d;}" \
+      -e "s/^patterns: (.*; )?($3: [^;]*).*/patterns: \\2/" "$1/$2-run.txt"
+    sed -i.bak -n -e 1p -e "/^$3,/p" "$1/$2-samples.csv"
+    sed -i.bak -n -e 1p -e "/^$3,/p" "$1/$2-settled.csv"
+  }
+  rm -rf "$work/apart"
+  mkdir "$work/apart"
+  cp -R "$work/patterns/peerless-changes" "$work/patterns/peered-changes" "$work/apart/"
+  only_pattern "$work/apart/peerless-changes" peerless-changes local
+  only_pattern "$work/apart/peered-changes" peered-changes churn
+  python3 -I "$root/scripts/compare-$platform.py" "$work/apart-$platform.md" "$work/apart/"{peered-changes,peerless-changes} > /dev/null ||
+    fail "compare-$platform.py failed with a churn that no peerless-changes run had"
+  apart="$(cat "$work/apart-$platform.md")"
+  contains "$platform patterns apart: the churn there is" "$(printf '| snapshot | peered-changes wall ms | peerless-changes wall ms |\n|---|---:|---:|\n| churn 1 | ')" "$apart"
+  contains "$platform patterns apart: none of the other mode's" "| trickle 1 | 0.07 | – |" "$apart"
+  lacks "$platform patterns apart: no way it arrived" "reached peerless-changes as" "$apart"
+  lacks "$platform patterns apart: no maximum" "(the shims')" "$apart"
   # Nor is a pattern run pooled with a peerless-changes run from before the run file said which frames were used.
   status=0
   said="$(compare_patterns "$work/patterns" "$work/py/$platform/frames-r1")" || status=$?

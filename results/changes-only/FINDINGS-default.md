@@ -175,9 +175,10 @@ Firestore's messages, so it can't be confirmed that they had this cause.
 ## How the frames were checked
 
 Each `peerless-changes` run first compares the snapshots built from changes-only frames with full frames of the same
-updates. The comparison scripts then check every snapshot of these runs against their own statement of the shims' rule
-([`frames_proof.py`](../../scripts/frames_proof.py)): which kind of frame it had to be, and whether the app was to be shown
-it. A run with one snapshot that doesn't fit is refused. None was.
+updates. The comparison scripts then replay the bulk updates and the patterns, snapshot by snapshot, through their own
+statement of the shims' rule ([`frames_proof.py`](../../scripts/frames_proof.py)): which kind of frame each had to be, and in
+the patterns whether the app was to be shown it. The ordinary updates change one document each, and every one of them had
+to arrive as a changes-only frame. A run with one snapshot that doesn't fit is refused. None was.
 
 ## Reproduction
 

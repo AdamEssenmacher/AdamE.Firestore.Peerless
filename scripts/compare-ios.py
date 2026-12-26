@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.append(str(Path(__file__).resolve().parent))  # python3 -I leaves scripts/ off sys.path
-from frames_proof import (PATTERN_PHASES, RULE, SHIPS, asked_from_cold, back_off, bulk_repeated, completed_proof,
+from frames_proof import (PATTERN_PHASES, RULE, SHIPS, asked_from_cold, back_off, bulk_proof, completed_proof,
                           frames_proof, kinds_apart, one_bulk_length, one_frames_format, query_frames)
 from pattern_tables import Patterns, kind_rank
 from settle_points import after_settle, kind_of, last_settled, settle_points
@@ -89,7 +89,7 @@ for run in runs:
     frames = query_frames(run, text, mode, run_rows)
     if mode == "peerless-changes":
         ships.add(bool(frames))
-        frames_proof(run, text, run_rows)
+        frames_proof(run, text, run_rows, ships=bool(frames))
     pattern_rows = [row for row in run_rows if row["phase"] in PATTERN_PHASES]
     if pattern_rows:
         for row, kind in patterns.add(run, text, mode, pattern_rows, run_settles, frames):
@@ -98,7 +98,7 @@ for run in runs:
     if has_bulk or mode == "peerless-changes":
         completed_proof(run, text, has_bulk)
     if has_bulk:
-        bulk_updates.add(bulk_repeated(text))
+        bulk_updates.add(bulk_proof(run, text, run_rows))
     def note(key):
         found = re.search(rf"^{key}: (.*)$", text, re.M)
         return found.group(1) if found else "?"
@@ -197,10 +197,9 @@ SUFFIX = {"document": " (doc)", "bulk": " (bulk)", **{phase: f" ({phase})" for p
 BULK_CADENCE = ""
 if bulk:
     repeated = next(iter(bulk_updates))
-    every = None if repeated is None else max(1, repeated // 4)
+    every = max(1, repeated // 4)
     BULK_CADENCE = (" In the bulk phase a settle point comes after "
-                    + ("every quarter of a case's commits and after its last." if every is None else
-                       "every commit." if every == 1 else f"every {every} commits of a case and after its last."))
+                    + ("every commit." if every == 1 else f"every {every} commits of a case and after its last."))
 
 
 def table(title, key, scale, digits, explain):
@@ -294,7 +293,7 @@ if bulk:
     modes = [m for m in present if any((m, *case) in commits for case in changed)]
     both = "peerless-changes" in modes and "peerless" in modes
     repeated = next(iter(bulk_updates))
-    each = "the same number of commits each" if repeated is None else f"{repeated} commits each (`bulkUpdates`)"
+    each = f"{repeated} commits each (`bulkUpdates`)"
     lines += ["## Bulk changes: mean cost per commit", "",
               "What one commit of a bulk case costs on average: the mean over every callback of the case in all runs "
               "of the mode, the ones straight after a settle point included. *callbacks* is how many that is, and one "
