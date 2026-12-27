@@ -89,7 +89,7 @@ never read. In a document-listener phase there are no `DocumentChanges`, so `pee
 
 ## A failed Pixel run
 
-The first Pixel run (`peered`, [20261225-011835](android/20261225-011835-peered-device-r1/)) failed before measuring
+The first Pixel run (`peered`, [20261225-011835](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/tree/benchmark-runs/results/changes-only/android/20261225-011835-peered-device-r1)) failed before measuring
 anything: the dispose-race check threw `TimeoutException` (60 s without the frames it waits for). `verify` had
 passed. That check exercises Peerless's own listener in every mode, so it is not specific to `peered` or to the new
 mode. The host's 1-minute load went from 35 to 107 during the run. Its `pending/` files are kept, and its logcat is
@@ -101,15 +101,29 @@ run that failed the same way was traced to
 
 ## Reproduction
 
+To measure it again, run each mode into a new folder and compare those runs. Without `RESULTS_DIR` the launchers
+write under `results/android` and `results/ios`, where the commands for the archived tables below do not look.
+
 ```bash
 firebase emulators:start --only firestore --project demo-peerless
-ALLOW_DEVICE=1 scripts/run-android-benchmark.sh <adb-serial> peered-changes   # or peered / peerless-direct
-scripts/compare-android.py results/changes-only/android/COMPARISON-devices.md results/changes-only/android/*-device-r*
+export RESULTS_DIR="$(mktemp -d)"
+for mode in peered peered-changes peerless-direct; do
+  ALLOW_DEVICE=1 scripts/run-android-benchmark.sh <adb-serial> $mode
+done
+scripts/compare-android.py "$RESULTS_DIR/COMPARISON.md" "$RESULTS_DIR"/*
 ```
 
-For the iPhone, start the emulator with `--config firebase.lan.json` and use
-`scripts/run-ios-device-benchmark.sh <udid> peered-changes` (see that script for signing), then
-`scripts/compare-ios.py results/changes-only/ios/COMPARISON-devices.md results/changes-only/ios/*-device-r*`.
+For the iPhone, start the emulator with `--config firebase.lan.json`, run
+`scripts/run-ios-device-benchmark.sh <udid> <mode>` for each mode with `RESULTS_DIR` set the same way (see that script
+for signing), then `scripts/compare-ios.py "$RESULTS_DIR/COMPARISON.md" "$RESULTS_DIR"/*`.
+
+The archived tables come from the published runs, which `scripts/fetch-benchmark-runs.sh` puts under `results/`
+(see [results/README.md](../README.md)). These commands write the tables again from those runs, and read no new one:
+
+```bash
+scripts/compare-android.py results/changes-only/android/COMPARISON-devices.md results/changes-only/android/*-device-r*
+scripts/compare-ios.py results/changes-only/ios/COMPARISON-devices.md results/changes-only/ios/*-device-r*
+```
 
 The run files name commit 2aa3435, the parent of the change that adds this mode: the apps were built from that
 commit plus this change, uncommitted at the time.

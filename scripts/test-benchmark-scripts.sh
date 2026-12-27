@@ -2,7 +2,8 @@
 # Tests the benchmark runner scripts' device-free parts: the shared checks (scripts/lib/benchmark-checks.sh), the
 # logcat buffer-size helpers (scripts/lib/logcat-buffers.sh), and run-android-benchmark.sh end to end against a fake
 # adb (with dotnet, curl and the APK lookup stubbed), to see which logcat buffers it enlarges and that it puts each one
-# back; then the summarizers and comparisons over committed and made-up runs. Needs only bash and python3.
+# back; then the summarizers and comparisons over committed and made-up runs, and over the published runs when
+# scripts/fetch-benchmark-runs.sh has put them under results/. Needs only bash, git and python3.
 #
 # Usage: scripts/test-benchmark-scripts.sh
 set -euo pipefail
@@ -1548,13 +1549,23 @@ local,200,10,ack-80,\1/'
 done
 
 # The published comparisons come out of their run folders as they were published: no mode or phase added since
-# changes a comparison of runs that don't have it.
+# changes a comparison of runs that don't have it. Those run folders are on the benchmark-runs branch, and
+# scripts/fetch-benchmark-runs.sh puts the ones results/runs.ref names under results/. Without them this part is
+# skipped, and says so, unless REQUIRE_BENCHMARK_RUNS is set (CI sets it).
 republished() { # <comparison script> <published comparison> <its run folders...>
   local script="$1" published="$2"
   shift 2
   python3 -I "$root/scripts/$script" "$work/republished.md" "$@" > /dev/null || fail "$script failed for $published"
   cmp -s "$work/republished.md" "$published" || fail "$published no longer regenerates as published with $script"
 }
+runs_ref="$(tr -d '[:space:]' < "$root/results/runs.ref")"
+if [ "$(cat "$root/results/.runs-fetched" 2>/dev/null || true)" != "$runs_ref" ]; then
+  if [ -n "${REQUIRE_BENCHMARK_RUNS:-}" ]; then
+    fail "the published runs ($runs_ref) are not under results/: run scripts/fetch-benchmark-runs.sh"
+  else
+    echo "Skipped: the published comparisons were not written again, because the published runs are not under results/. scripts/fetch-benchmark-runs.sh fetches them."
+  fi
+else
 republished compare-android.py "$root/results/android/COMPARISON.md" "$root"/results/android/20261103-*-r[12]
 republished compare-android.py "$root/results/android/COMPARISON-devices.md" "$root"/results/android/*-device-r*
 if [ -d "$root/results/changes-only/android" ]; then
@@ -1578,6 +1589,7 @@ if [ -d "$root/results/changes-only/ios" ]; then
   republished compare-ios.py "$root/results/changes-only/ios/COMPARISON-default-devices.md" "$root"/results/changes-only/ios/*-default-phone-r*
   republished compare-ios.py "$root/results/changes-only/ios/COMPARISON-sizes-devices.md" "$root"/results/changes-only/ios/*-sizes-phone-r*
 fi
+fi
 pending="$work/py/ios/rejected-peerless-r2"
 mkdir -p "$pending/pending"
 cp "$work/py/ios/20261103-155704-peerless-r1/peerless-samples.csv" "$pending/pending/"
@@ -1589,6 +1601,28 @@ error="$(python3 -I "$root/scripts/compare-ios.py" "$work/empty.md" "$pending" 2
 expect "all pending status" 1 "$status"
 expect "all pending error" "No run folders (with a *-samples.csv) given." "$error"
 [ ! -e "$work/empty.md" ] || fail "all pending produced a report"
+# --- fetch-benchmark-runs.sh ---------------------------------------------------------------------------------------
+# A run folder that is tracked as well as published keeps a change made here, and one that is only published arrives,
+# on a first fetch and on a second.
+fetched="$work/fetch"
+tracked_run="$fetched/results/android/20990101-000000-tracked-r1"
+published_run="$fetched/results/android/20990101-000001-published-r1"
+mkdir -p "$fetched/scripts" "$tracked_run" "$published_run"
+cp "$root/scripts/fetch-benchmark-runs.sh" "$fetched/scripts/"
+echo published > "$tracked_run/host.txt"
+echo published > "$published_run/host.txt"
+fetch_git() { git -C "$fetched" -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false "$@"; }
+fetch_git init --quiet
+fetch_git add results
+fetch_git commit --quiet -m "The published runs"
+fetch_git rev-parse HEAD > "$fetched/results/runs.ref"
+fetch_git rm -r --quiet results/android/20990101-000001-published-r1
+echo "changed here" > "$tracked_run/host.txt"
+for fetch in first second; do
+  "$fetched/scripts/fetch-benchmark-runs.sh" > /dev/null || fail "fetch-benchmark-runs.sh failed on the $fetch fetch"
+  expect "the $fetch fetch keeps a change to a tracked run file" "changed here" "$(cat "$tracked_run/host.txt")"
+  expect "the $fetch fetch brings a published run file" "published" "$(cat "$published_run/host.txt" 2>/dev/null || true)"
+done
 [ ! -d "$root/scripts/__pycache__" ] || fail "a script left scripts/__pycache__ behind"
 
 if [ "$failures" -gt 0 ]; then echo "$failures check(s) failed" >&2; exit 1; fi

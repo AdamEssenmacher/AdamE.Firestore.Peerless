@@ -51,8 +51,11 @@ jobs:
       - name: Offline consumer cancellation tests
         run: python3 -B scripts/test-consumer-runner.py
       - name: Benchmark runner script tests (fake adb, no device)
+        env:
+          REQUIRE_BENCHMARK_RUNS: "1" # the published comparisons are written again from the runs fetched below
         run: |
           python3 -B scripts/test-android-memory.py
+          scripts/fetch-benchmark-runs.sh
           scripts/test-benchmark-scripts.sh
           python3 -B scripts/test-workload.py
 

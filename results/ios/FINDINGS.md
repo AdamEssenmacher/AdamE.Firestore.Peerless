@@ -2,8 +2,8 @@
 
 > Newer results, on phones and .NET 11: [../FINDINGS-devices.md](../FINDINGS-devices.md).
 
-Date: 2026-11-03. Two runs, back to back on one simulator: [`20261103-150923-peered-r1`](20261103-150923-peered-r1/summary.md)
-and [`20261103-151049-peered-r2`](20261103-151049-peered-r2/summary.md). The tables below are medians over both. The
+Date: 2026-11-03. Two runs, back to back on one simulator: [`20261103-150923-peered-r1`](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/blob/benchmark-runs/results/ios/20261103-150923-peered-r1/summary.md)
+and [`20261103-151049-peered-r2`](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/blob/benchmark-runs/results/ios/20261103-151049-peered-r2/summary.md). The tables below are medians over both. The
 Android counterpart is [../android-peered/FINDINGS.md](../android-peered/FINDINGS.md) (step 1).
 
 **These are simulator numbers.** The simulator runs the app as a native arm64 macOS process on the Mac's cores, with
@@ -144,7 +144,7 @@ The two runs above were made with the step 4 code as first committed (429db5f). 
 - the script waits for the app's last line, and refuses runs without a verify check;
 - updates build their document reference before the latency timestamp.
 
-[`20261104-130631-peered-tip-check`](20261104-130631-peered-tip-check/summary.md) is a short run of the code as
+[`20261104-130631-peered-tip-check`](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/blob/benchmark-runs/results/ios/20261104-130631-peered-tip-check/summary.md) is a short run of the code as
 committed with it, at 10 and 100 docs, with 10 updates per size (so it settles every 2 updates, not 5) and 12
 single-document updates, at a host load of 41–47. It passed every check: NativeAOT, calibration `+100/+100,
 -100/+0`, and `read back as written (465 values)`. Its counts match the full runs exactly where the cadence doesn't

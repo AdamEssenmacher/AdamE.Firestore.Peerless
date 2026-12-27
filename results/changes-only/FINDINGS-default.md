@@ -132,10 +132,10 @@ Six Pixel runs of this set failed. Their files are kept in the folders ending in
 - **Two in the dispose-race check**: no frame for 60 s, the timeout already seen in
   [#72](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/72) and in
   [an earlier set](FINDINGS.md#a-failed-pixel-run). In one of them
-  ([20261226-005853](android/20261226-005853-peerless-changes-default-phone-failed/)) the phone's screen had gone off and
+  ([20261226-005853](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/tree/benchmark-runs/results/changes-only/android/20261226-005853-peerless-changes-default-phone-failed)) the phone's screen had gone off and
   locked before the app started, which may have been the cause. The phone was kept awake for the runs after it; the
   benchmark script doesn't do that itself. In the other
-  ([20261226-005216](android/20261226-005216-peered-changes-default-phone-failed/)) the phone was awake. Neither run was
+  ([20261226-005216](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/tree/benchmark-runs/results/changes-only/android/20261226-005216-peered-changes-default-phone-failed)) the phone was awake. Neither run was
   traced, but a later one that failed the same way was.
 
 ### What the dispose-race timeout was
