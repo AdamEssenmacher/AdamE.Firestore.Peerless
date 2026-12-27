@@ -1,0 +1,8 @@
+launchId: 74706d284e264dacb25fc13b92896287
+commit: 2aa34355ce5db489cf8fd0ae55325cb99aee53bb
+mode: peered
+emulator: 10.0.2.2:8181
+outcome: done
+build args: -m:1
+host load before:  1:07  up 6 days,  4:28, 2 users, load averages: 9.11 29.07 43.49
+host load after:  1:08  up 6 days,  4:29, 2 users, load averages: 17.78 27.01 41.46

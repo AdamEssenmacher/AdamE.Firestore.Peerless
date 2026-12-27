@@ -1,0 +1,86 @@
+mode: peerless-changes
+launchId: c1ffe56501c04074851637922b2b61ad
+traceRace: False
+project: demo-peerless
+emulator: 10.0.2.2:8181
+runtime: .NET 11.0.1
+nativeAot: True
+device: sdk_gphone64_arm64 API 36 arm64-v8a
+byteArrayCopy: counted
+sizes: 10,100,500,1000
+updatesPerSize: 20
+singleUpdates: 50
+bulkUpdates: 20 per case; one commit changes 250 then 750 then 1000 of 1000 documents
+stopwatchFrequency: 1000000000
+gc: server=False latency=NoGCRegion available=2592632832
+verify: identical (11 documents, 465 values)
+verifyChanges: same as the full frames (4 snapshots, 3 compared; 1 full and 3 changes-only frames; 1 added, 1 removed, 1 moved, 1 replaced, 0 rewrapped; 12 documents kept as the same object)
+disposeRace: ok (20 disposals from the thread pool while frames arrived, 11 of them while a callback was running; one from inside a callback)
+refusedListen: ok (IllegalStateException: The client has already been terminated); settled GREFs before 76, after 10 refused listens 78
+frames: warmup 10: full 1, changes 0 at the initial snapshot; 3 update callbacks: full +0, changes +3
+frames: query 10: full 1, changes 0 at the initial snapshot; 20 update callbacks: full +0, changes +20
+frames: query 100: full 1, changes 0 at the initial snapshot; 20 update callbacks: full +0, changes +20
+frames: query 500: full 1, changes 0 at the initial snapshot; 20 update callbacks: full +0, changes +20
+frames: query 1000: full 1, changes 0 at the initial snapshot; 20 update callbacks: full +0, changes +20
+bulk: update-250 1: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 183332 bytes
+bulk: update-250 2: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 183337 bytes
+bulk: update-250 3: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 184089 bytes
+bulk: update-250 4: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 183582 bytes
+bulk: update-250 5: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 183332 bytes
+bulk: update-250 6: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 183337 bytes
+bulk: update-250 7: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 184089 bytes
+bulk: update-250 8: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 183582 bytes
+bulk: update-250 9: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 183332 bytes
+bulk: update-250 10: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 183337 bytes
+bulk: update-250 11: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 184089 bytes
+bulk: update-250 12: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 183582 bytes
+bulk: update-250 13: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 183332 bytes
+bulk: update-250 14: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 183337 bytes
+bulk: update-250 15: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 184089 bytes
+bulk: update-250 16: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 183582 bytes
+bulk: update-250 17: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 183332 bytes
+bulk: update-250 18: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 183337 bytes
+bulk: update-250 19: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 184089 bytes
+bulk: update-250 20: 250 of 1000 documents changed in the callback; changes-only frame listing 250 changes; 183582 bytes
+bulk: update-750 21: 750 of 1000 documents changed in the callback; changes-only frame listing 750 changes; 550686 bytes
+bulk: update-750 22: 750 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-750 23: 750 of 1000 documents changed in the callback; changes-only frame listing 750 changes; 550931 bytes
+bulk: update-750 24: 750 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-750 25: 750 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-750 26: 750 of 1000 documents changed in the callback; changes-only frame listing 750 changes; 550936 bytes
+bulk: update-750 27: 750 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-750 28: 750 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-750 29: 750 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-750 30: 750 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-750 31: 750 of 1000 documents changed in the callback; changes-only frame listing 750 changes; 550931 bytes
+bulk: update-750 32: 750 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-750 33: 750 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-750 34: 750 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-750 35: 750 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-750 36: 750 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-750 37: 750 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-750 38: 750 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-750 39: 750 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-750 40: 750 of 1000 documents changed in the callback; changes-only frame listing 750 changes; 550179 bytes
+bulk: update-1000 41: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-1000 42: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-1000 43: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-1000 44: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-1000 45: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-1000 46: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-1000 47: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-1000 48: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-1000 49: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-1000 50: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-1000 51: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-1000 52: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-1000 53: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-1000 54: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-1000 55: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-1000 56: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-1000 57: 1000 of 1000 documents changed in the callback; changes-only frame listing 1000 changes; 734232 bytes
+bulk: update-1000 58: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-1000 59: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+bulk: update-1000 60: 1000 of 1000 documents changed in the callback; full frame (backing off); 729480 bytes
+frames: bulk 1000: full 1, changes 0 at the initial snapshot; 60 update callbacks: full +34, changes +26
+outcome: completed

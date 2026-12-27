@@ -1,0 +1,8 @@
+launchId: bc248b8e78a54ccbbb4b0029f06376a3
+commit: 2aa34355ce5db489cf8fd0ae55325cb99aee53bb
+mode: peerless-direct
+emulator: 127.0.0.1:8181
+outcome: done
+build args: -m:1
+host load before:  1:23  up 6 days,  4:45, 2 users, load averages: 81.25 70.82 56.91
+host load after:  1:25  up 6 days,  4:46, 2 users, load averages: 35.87 59.58 53.71
