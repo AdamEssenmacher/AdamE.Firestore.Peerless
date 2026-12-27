@@ -22,6 +22,8 @@ if ! git -C "$root" cat-file -e "$ref^{commit}" 2>/dev/null; then
 fi
 # The note goes first and comes back last, so a fetch that stopped halfway does not pass for a whole one.
 rm -f "$root/results/.runs-fetched"
-git -C "$root" archive "$ref" results | tar -x -C "$root"
+# Four run folders are tracked here as well as published there (results/README.md). A file that git tracks is left as
+# the checkout has it, so a change made to one here is not undone.
+git -C "$root" archive "$ref" results | tar -x -C "$root" -X <(git -C "$root" ls-files results)
 echo "$ref" > "$root/results/.runs-fetched"
 echo "The benchmark runs of ${ref:0:7} are under results/."
