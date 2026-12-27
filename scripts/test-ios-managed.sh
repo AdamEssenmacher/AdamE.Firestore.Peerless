@@ -82,11 +82,23 @@ xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
 simctl install "$udid" "$app"
 
 summary() { grep -aoE 'MANAGED_TESTS passed=[0-9]+ failed=[0-9]+' "$log" | tail -n 1 || true; }
+# True once simctl lists the simulator as anything but booted. The state can lag behind the launcher's end by a moment,
+# so it is asked again; a call that fails says nothing about the simulator and doesn't count as down.
+simulator_down() {
+  local attempt devices
+  for attempt in 1 2 3; do
+    if devices="$(xcrun simctl list devices)" && [[ "$devices" != *"($udid) (Booted)"* ]]; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
 launch_tests() {
-local restart="$1"
+local restart="$1" dropped
 # --console-pty keeps the app's stdout attached until it exits; the app exits by itself once the summary is printed.
 # Polls until the summary appears, the launcher exits (the app ended, perhaps crashing), or the timeout. A launch that
-# CoreSimulatorService dropped (see simctl above) is tried once more.
+# CoreSimulatorService dropped (see simctl above) is tried once more, and so is one whose simulator shut down before the
+# app wrote its first line (PEERLESS_IDIOM). simctl reports that like an app that ended: exit code 0 and only the app's
+# process id. An app that ends by itself leaves the simulator booted, so a crash at launch is never tried again.
 for launch in 1 2; do
   : >"$log" # Never read the previous process summary while the new launcher starts.
   SIMCTL_CHILD_PEERLESS_FIXTURE="$fixture" SIMCTL_CHILD_PEERLESS_RESTART="$restart" \
@@ -100,9 +112,16 @@ for launch in 1 2; do
   result="$(summary)"
   xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
   wait "$launcher" 2>/dev/null || true
-  [[ -z "$result" && "$launch" == 1 ]] && grep -q 'NSMachErrorDomain' "$log" || break
+  [[ -z "$result" && "$launch" == 1 ]] || break
+  if grep -q 'NSMachErrorDomain' "$log"; then
+    dropped="The launch failed in CoreSimulator"
+  elif ! grep -a 'PEERLESS_IDIOM' "$log" >/dev/null && simulator_down; then
+    dropped="The simulator shut down during the launch"
+  else
+    break
+  fi
   tr -d '\r' <"$log"
-  echo "The launch failed in CoreSimulator; trying once more." >&2
+  echo "$dropped; trying once more." >&2
   sleep 10
   xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1 || true
 done
@@ -110,11 +129,12 @@ tr -d '\r' <"$log"
 
 if [[ -z "$result" ]]; then
   echo "No MANAGED_TESTS line within ${timeout_seconds}s (the app crashed, hung or failed to launch)." >&2
-  # UIKit and the runtime report launch failures (such as a missing scene life cycle) only to the unified log.
+  # UIKit and the runtime report launch failures (such as a missing scene life cycle) only to the unified log. The
+  # query's own error is shown too: it names a simulator that is no longer booted.
   echo "The app's errors and faults from the simulator's log:" >&2
   xcrun simctl spawn "$udid" log show --last 5m --style compact \
     --predicate 'process == "AdamE.Firestore.Peerless.Tests.iOS" AND (messageType == error OR messageType == fault)' \
-    2>/dev/null | tail -n 20 >&2 || true
+    2>&1 | tail -n 20 >&2 || true
   exit 1
 fi
 if [[ "$model" == iPad* ]] && ! tr -d '\r' < "$log" | grep -aE '(^|[[:space:]])PEERLESS_IDIOM Pad$' >/dev/null; then
