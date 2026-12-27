@@ -125,7 +125,7 @@ The table's highest entry count during the callback (sampled per document in pee
 
 ## NSObject peer table at peak, over the last settle
 
-The absolute peak minus the table's count at the last settle point (always the app's own 7), as Android's GREF figure subtracts its settled count.
+The absolute peak minus the table's count at the last settle point before the callback (what the app itself held then), as Android's GREF figure subtracts its settled count.
 
 | docs | kind | peered | peered-changes | peerless | peered ÷ peerless | peered-changes ÷ peerless |
 |---:|---|---:|---:|---:|---:|---:|

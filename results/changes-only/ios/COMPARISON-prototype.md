@@ -160,7 +160,7 @@ The table's highest entry count during the callback (sampled per document in pee
 
 ## NSObject peer table at peak, over the last settle
 
-The absolute peak minus the table's count at the last settle point (always the app's own 7), as Android's GREF figure subtracts its settled count. In the bulk phase a settle point comes after every 5 commits of a case and after its last.
+The absolute peak minus the table's count at the last settle point before the callback (what the app itself held then), as Android's GREF figure subtracts its settled count. In the bulk phase a settle point comes after every 5 commits of a case and after its last.
 
 | docs | kind | peered-changes | peerless | peerless-changes | peered-changes ÷ peerless | peered-changes ÷ peerless-changes |
 |---:|---|---:|---:|---:|---:|---:|
