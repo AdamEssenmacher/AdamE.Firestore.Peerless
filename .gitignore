@@ -1,0 +1,12 @@
+# What a run folder holds on a Mac that is not published. The same rules are in .gitignore on main, which this
+# branch does not have, so a run folder copied here whole would otherwise bring them along.
+
+# Raw logcat captured by scripts/run-android-benchmark.sh (large; summaries keep what matters)
+results/**/logcat.txt
+results/**/launch.txt
+
+# The iOS app's raw console output, captured by scripts/run-ios-benchmark.sh (summaries keep what matters)
+results/**/ios-console.txt
+results/**/native-race.txt
+
+.DS_Store
