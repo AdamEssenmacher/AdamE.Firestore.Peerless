@@ -219,7 +219,9 @@ FIRESTORE_PORT=8181 scripts/run-android-benchmark.sh emulator-5650 peered   # or
 scripts/compare-android.py results/android/COMPARISON.md results/android/20261103-*-r[12]   # the published emulator runs
 ```
 
-The comparison pools every run it is given by mode, so never mix phone and emulator runs. The phone tables come from:
+The published runs are on the `benchmark-runs` branch, and `scripts/fetch-benchmark-runs.sh` puts them under
+`results/` (see [results/README.md](results/README.md)). The comparison pools every run it is given by mode, so never
+mix phone and emulator runs. The phone tables come from:
 
 ```bash
 scripts/compare-android.py results/android/COMPARISON-devices.md results/android/*-device-r*

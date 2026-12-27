@@ -960,19 +960,30 @@ rm -rf "$work/py/android/peered-failed"
 python3 -I "$root/scripts/summarize-benchmark.py" "$work/py/android/frames-r1" > /dev/null || fail "summarize-benchmark.py failed with bulk rows"
 contains "summary bulk rows" "| bulk | 1000 | update-250 | 3 |" "$(cat "$work/py/android/frames-r1/summary.md")"
 # The published comparisons come out of their run folders as they were published: no mode or phase added since
-# changes a comparison of runs that don't have it.
+# changes a comparison of runs that don't have it. Those run folders are on the benchmark-runs branch, and
+# scripts/fetch-benchmark-runs.sh puts the ones results/runs.ref names under results/. Without them this part is
+# skipped, and says so, unless REQUIRE_BENCHMARK_RUNS is set (CI sets it).
 republished() { # <published comparison> <its run folders...>
   local published="$1"
   shift
   python3 -I "$root/scripts/compare-android.py" "$work/republished.md" "$@" > /dev/null || fail "compare-android.py failed for $published"
   cmp -s "$work/republished.md" "$published" || fail "$published no longer regenerates as published"
 }
+runs_ref="$(tr -d '[:space:]' < "$root/results/runs.ref")"
+if [ "$(cat "$root/results/.runs-fetched" 2>/dev/null || true)" != "$runs_ref" ]; then
+  if [ -n "${REQUIRE_BENCHMARK_RUNS:-}" ]; then
+    fail "the published runs ($runs_ref) are not under results/: run scripts/fetch-benchmark-runs.sh"
+  else
+    echo "Skipped: the published comparisons were not written again, because the published runs are not under results/. scripts/fetch-benchmark-runs.sh fetches them."
+  fi
+else
 republished "$root/results/android/COMPARISON.md" "$root"/results/android/20261103-*-r[12]
 republished "$root/results/android/COMPARISON-devices.md" "$root"/results/android/*-device-r*
 if [ -d "$root/results/changes-only/android" ]; then
   republished "$root/results/changes-only/android/COMPARISON-devices.md" "$root"/results/changes-only/android/*-device-r*
   republished "$root/results/changes-only/android/COMPARISON-prototype.md" "$root"/results/changes-only/android/*-backoff-r*
   republished "$root/results/changes-only/android/COMPARISON-prototype-pixel.md" "$root"/results/changes-only/android/*-backoff-pixel-r*
+fi
 fi
 pending="$work/py/ios/rejected-peerless-r2"
 mkdir -p "$pending/pending"

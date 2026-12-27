@@ -8,6 +8,11 @@ obj/
 # Firebase emulator logs
 *-debug.log
 
+# Benchmark run folders, named by the time they started. The published ones are on the benchmark-runs branch
+# (results/README.md); scripts/fetch-benchmark-runs.sh puts them here and notes the commit they came from.
+results/**/20[0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]*/
+results/.runs-fetched
+
 # Raw logcat captured by scripts/run-android-benchmark.sh (large; summaries keep what matters)
 results/**/logcat.txt
 results/**/launch.txt
