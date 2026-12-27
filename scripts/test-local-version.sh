@@ -9,6 +9,11 @@ fail() { echo "test-local-version: $1" >&2; exit 1; }
 # A rewritten commit is newer but no further along: the count stays at 2 through an amend and drops in a squash.
 repo="$scratch/repo"
 git init -q "$repo"
+# A developer may hide untracked files in git status, but the SDK still compiles new source files.
+git -C "$repo" config status.showUntrackedFiles no
+mkdir "$repo/scripts"
+cp "$root/scripts/"{pack-local.sh,local_version.py} "$repo/scripts/"
+git -C "$repo" add scripts
 # Only the commit made with -S below is signed, and by the stand-in: not whatever this machine's own git config signs
 # with (commit.gpgsign), nor through another format's signer (gpg.format=ssh), which gpg.program doesn't replace.
 git -C "$repo" config commit.gpgsign false
@@ -72,6 +77,17 @@ version="${5#-p:Version=}"
 touch "$7/$project.${version%%+*}.nupkg"
 STUB
 chmod +x "$bin/dotnet"
+# The default pack must refuse the same tree that local_version marks dirty.
+pack_default() { PATH="$bin:$PATH" NUGET_PACKAGES="$scratch/cache" "$repo/scripts/pack-local.sh" "$scratch/default" 2>&1; }
+touch "$repo/Extra.cs"
+if log="$(pack_default)"; then
+  fail "packed a default version with untracked source: $log"
+fi
+[[ "$log" == *"uncommitted changes"* ]] || fail "unexpected reason for refusing the pack: $log"
+rm "$repo/Extra.cs"
+pack_default > /dev/null
+[[ -f "$scratch/default/AdamE.Firestore.Peerless.$signed.nupkg" ]] || fail "clean pack did not use $signed"
+
 pack() { PATH="$bin:$PATH" NUGET_PACKAGES="$scratch/cache" "$root/scripts/pack-local.sh" "$scratch/feed" "$1" 2>&1; }
 log="$(pack 0.1.0-local.1)"
 [[ "$log" != *warning* ]] || fail "warned about a feed with nothing old in it: $log"

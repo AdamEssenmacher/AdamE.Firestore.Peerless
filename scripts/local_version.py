@@ -25,7 +25,7 @@ def local_version(root=ROOT):
                                        env=dict(os.environ, TZ="UTC")).strip()
     # With log.showSignature set, git writes the verifier's output for a signed commit before the formatted line.
     stamp = git("log", "-1", "--no-show-signature", "--format=%cd", "--date=format-local:%Y%m%d%H%M%S", "HEAD")
-    dirty = ".dirty" if git("status", "--porcelain") else ""
+    dirty = ".dirty" if git("status", "--porcelain", "--untracked-files=normal") else ""
     return f"0.1.0-local.{stamp}.g{git('rev-parse', '--short=8', 'HEAD')}{dirty}"
 
 

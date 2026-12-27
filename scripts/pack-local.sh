@@ -33,7 +33,7 @@ commit_version=false
 if [[ $# -eq 2 ]]; then
   version="$2"
 else
-  if [[ -n "$(git -C "$root" status --porcelain)" ]]; then
+  if [[ -n "$(git -C "$root" status --porcelain --untracked-files=normal)" ]]; then
     echo "pack-local: the tree has uncommitted changes; commit them or pass a version" >&2
     exit 2
   fi
