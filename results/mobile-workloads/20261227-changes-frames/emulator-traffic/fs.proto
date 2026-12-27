@@ -1,0 +1,17 @@
+syntax = "proto3";
+package google.firestore.v1;
+message Timestamp { int64 seconds = 1; int32 nanos = 2; }
+message Int32Value { int32 value = 1; }
+message FieldReference { string field_path = 2; }
+message Order { FieldReference field = 1; int32 direction = 2; }
+message CollectionSelector { string collection_id = 2; bool all_descendants = 3; }
+message StructuredQuery { repeated CollectionSelector from = 2; repeated Order order_by = 4; Int32Value limit = 5; }
+message QueryTarget { string parent = 1; StructuredQuery structured_query = 2; }
+message Target { QueryTarget query = 2; int32 target_id = 5; }
+message ListenRequest { string database = 1; Target add_target = 2; int32 remove_target = 3; }
+message Value { int64 integer_value = 2; string string_value = 17; }
+message Document { string name = 1; map<string, Value> fields = 2; Timestamp update_time = 4; }
+message DocumentChange { Document document = 1; repeated int32 target_ids = 5; repeated int32 removed_target_ids = 6; }
+message TargetChange { int32 target_change_type = 1; repeated int32 target_ids = 2; Timestamp read_time = 6; }
+message ExistenceFilter { int32 target_id = 1; int32 count = 2; }
+message ListenResponse { TargetChange target_change = 2; DocumentChange document_change = 3; ExistenceFilter filter = 5; }

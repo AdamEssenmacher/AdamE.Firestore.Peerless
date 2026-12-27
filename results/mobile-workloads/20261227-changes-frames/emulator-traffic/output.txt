@@ -1,0 +1,5 @@
+Firestore emulator v1.22.0 on a Mac with 18 logical CPUs; one-minute load at the start: 41.92
+100 docs @10/s: initial 100 docs 101 KiB | 30 writes -> 100.0 documents and 100.8 KiB sent per write | seen 30/30, latency p50 10 p95 39 ms, last 6 ms | behind  | drain -0.0 s
+1000 docs limit 5 @10/s: initial 5 docs 5 KiB | 30 writes -> 5.0 documents and 5.1 KiB sent per write | seen 30/30, latency p50 10 p95 31 ms, last 10 ms | behind  | drain -0.0 s
+1000 docs @10/s: initial 1000 docs 1013 KiB | 300 writes -> 1000.0 documents and 1013.2 KiB sent per write | seen 300/300, latency p50 17 p95 65 ms, last 14 ms | behind 0/0/0/0/0/0 | drain 0.0 s
+One-minute load at the end: 37.12
