@@ -296,8 +296,8 @@ python3 scripts/test-compatibility.py android emulator-5650   # both passes; sto
 python3 scripts/test-compatibility.py ios <simulator-udid>    # both passes; stop the emulator above first
 ```
 
-The archived tables come from the runs kept here. These commands write them again from those runs, and read no new
-one:
+The archived tables come from the published runs, which `scripts/fetch-benchmark-runs.sh` puts under `results/`
+(see [results/README.md](../README.md)). These commands write the tables again from those runs, and read no new one:
 
 ```bash
 scripts/compare-android.py results/changes-only/android/COMPARISON-prototype.md results/changes-only/android/*-backoff-r*

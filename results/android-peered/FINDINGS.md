@@ -1,6 +1,6 @@
 # Step 1 findings: Android peered baseline under NativeAOT
 
-Date: 2026-11-03. Canonical run: [`20261103-134726`](20261103-134726/summary.md).
+Date: 2026-11-03. Canonical run: [`20261103-134726`](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/blob/benchmark-runs/results/android-peered/20261103-134726/summary.md).
 
 ## NativeAOT status: works
 
@@ -42,7 +42,7 @@ snapshot, so the two stayed comparable. Changes-only frames came later and are t
 | 1000 | update, other | 16 | 1,211 | 719 | 26 | 147 MB | 9,121 (max 10,658) | 5,003 (max 6,540) |
 | 1 (doc listener) | update ×50 | 50 | 8 | 1.6 | 0–1 | 213 KB | 273 | 150 |
 
-Medians (the per-size split for every row is in [the run's summary](20261103-134726/summary.md)).
+Medians (the per-size split for every row is in [the run's summary](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/blob/benchmark-runs/results/android-peered/20261103-134726/summary.md)).
 
 **Read the absolute peak first: it is what an app sees.** An app never forces the full .NET and Java GCs this
 benchmark runs at its settle points, so nothing ever brings its count back down to the settled level. *Peak over

@@ -2,7 +2,8 @@
 # Tests the benchmark runner scripts' device-free parts: the shared checks (scripts/lib/benchmark-checks.sh), the
 # logcat buffer-size helpers (scripts/lib/logcat-buffers.sh), and run-android-benchmark.sh end to end against a fake
 # adb (with dotnet, curl and the APK lookup stubbed), to see which logcat buffers it enlarges and that it puts each one
-# back; then the summarizers and comparisons over committed and made-up runs. Needs only bash and python3.
+# back; then the summarizers and comparisons over committed and made-up runs, and over the published runs when
+# scripts/fetch-benchmark-runs.sh has put them under results/. Needs only bash and python3.
 #
 # Usage: scripts/test-benchmark-scripts.sh
 set -euo pipefail
@@ -1548,13 +1549,23 @@ local,200,10,ack-80,\1/'
 done
 
 # The published comparisons come out of their run folders as they were published: no mode or phase added since
-# changes a comparison of runs that don't have it.
+# changes a comparison of runs that don't have it. Those run folders are on the benchmark-runs branch, and
+# scripts/fetch-benchmark-runs.sh puts the ones results/runs.ref names under results/. Without them this part is
+# skipped, and says so, unless REQUIRE_BENCHMARK_RUNS is set (CI sets it).
 republished() { # <comparison script> <published comparison> <its run folders...>
   local script="$1" published="$2"
   shift 2
   python3 -I "$root/scripts/$script" "$work/republished.md" "$@" > /dev/null || fail "$script failed for $published"
   cmp -s "$work/republished.md" "$published" || fail "$published no longer regenerates as published with $script"
 }
+runs_ref="$(tr -d '[:space:]' < "$root/results/runs.ref")"
+if [ "$(cat "$root/results/.runs-fetched" 2>/dev/null || true)" != "$runs_ref" ]; then
+  if [ -n "${REQUIRE_BENCHMARK_RUNS:-}" ]; then
+    fail "the published runs ($runs_ref) are not under results/: run scripts/fetch-benchmark-runs.sh"
+  else
+    echo "Skipped: the published comparisons were not written again, because the published runs are not under results/. scripts/fetch-benchmark-runs.sh fetches them."
+  fi
+else
 republished compare-android.py "$root/results/android/COMPARISON.md" "$root"/results/android/20261103-*-r[12]
 republished compare-android.py "$root/results/android/COMPARISON-devices.md" "$root"/results/android/*-device-r*
 if [ -d "$root/results/changes-only/android" ]; then
@@ -1577,6 +1588,7 @@ if [ -d "$root/results/changes-only/ios" ]; then
   republished compare-ios.py "$root/results/changes-only/ios/COMPARISON-prototype.md" "$root"/results/changes-only/ios/20261225-1[67]*-backoff-r[12]
   republished compare-ios.py "$root/results/changes-only/ios/COMPARISON-default-devices.md" "$root"/results/changes-only/ios/*-default-phone-r*
   republished compare-ios.py "$root/results/changes-only/ios/COMPARISON-sizes-devices.md" "$root"/results/changes-only/ios/*-sizes-phone-r*
+fi
 fi
 pending="$work/py/ios/rejected-peerless-r2"
 mkdir -p "$pending/pending"

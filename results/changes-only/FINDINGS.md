@@ -89,7 +89,7 @@ never read. In a document-listener phase there are no `DocumentChanges`, so `pee
 
 ## A failed Pixel run
 
-The first Pixel run (`peered`, [20261225-011835](android/20261225-011835-peered-device-r1/)) failed before measuring
+The first Pixel run (`peered`, [20261225-011835](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/tree/benchmark-runs/results/changes-only/android/20261225-011835-peered-device-r1)) failed before measuring
 anything: the dispose-race check threw `TimeoutException` (60 s without the frames it waits for). `verify` had
 passed. That check exercises Peerless's own listener in every mode, so it is not specific to `peered` or to the new
 mode. The host's 1-minute load went from 35 to 107 during the run. Its `pending/` files are kept, and its logcat is
@@ -117,8 +117,8 @@ For the iPhone, start the emulator with `--config firebase.lan.json`, run
 `scripts/run-ios-device-benchmark.sh <udid> <mode>` for each mode with `RESULTS_DIR` set the same way (see that script
 for signing), then `scripts/compare-ios.py "$RESULTS_DIR/COMPARISON.md" "$RESULTS_DIR"/*`.
 
-The archived tables come from the runs kept here. These commands write them again from those runs, and read no new
-one:
+The archived tables come from the published runs, which `scripts/fetch-benchmark-runs.sh` puts under `results/`
+(see [results/README.md](../README.md)). These commands write the tables again from those runs, and read no new one:
 
 ```bash
 scripts/compare-android.py results/changes-only/android/COMPARISON-devices.md results/changes-only/android/*-device-r*
