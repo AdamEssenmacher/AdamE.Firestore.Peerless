@@ -702,6 +702,21 @@ contains "android changes column" "| docs | kind | peered | peered-changes | pee
 python3 -I "$root/scripts/compare-ios.py" "$work/changes-ios.md" "$work/py/ios/"{20261103-155704-peerless-r1,20261103-155839-peered-r2,changes-r1} > /dev/null ||
   fail "compare-ios.py failed with peered-changes"
 contains "ios changes column" "| docs | kind | peered | peered-changes | peerless | peered ÷ peerless | peered-changes ÷ peerless |" "$(cat "$work/changes-ios.md")"
+# The peers a run had at its settle points are its app's own, and not the same number in every run: this one had two
+# fewer than the 7 of the run it is a copy of, so its callbacks' peaks are two more over it.
+own_five="$work/py/ios/own-five-r1"
+cp -R "$work/py/ios/20261103-155704-peerless-r1" "$own_five"
+awk -F, -v OFS=, 'NR > 1 { $4 -= 2 } 1' "$own_five/peerless-settled.csv" > "$own_five/settled" && mv "$own_five/settled" "$own_five/peerless-settled.csv"
+over_settle() { # <run dir>: the caption and the first case of its peaks over the last settle, compared alone
+  python3 -I "$root/scripts/compare-ios.py" "$work/over-settle.md" "$1" > /dev/null || fail "compare-ios.py failed with $1"
+  awk '/^## /{on = /over the last settle/} on && (/^The absolute peak/ || /^\| 10 \| initial /)' "$work/over-settle.md"
+}
+of_seven="$(over_settle "$work/py/ios/20261103-155704-peerless-r1")"
+of_five="$(over_settle "$own_five")"
+contains "ios peers over a settle of 7" "| 10 | initial | 2 |" "$of_seven"
+contains "ios peers over a settle of 5" "| 10 | initial | 4 |" "$of_five"
+expect "ios peers over a settle: one caption for both" "$(head -1 <<<"$of_seven")" "$(head -1 <<<"$of_five")"
+lacks "ios peers over a settle: no count in the caption" "own 7" "$of_five"
 lacks "android: no bulk rows without the bulk phase" "(bulk)" "$(cat "$work/changes-android.md")"
 lacks "android: no mean section without the bulk phase" "## Bulk changes" "$(cat "$work/changes-android.md")"
 lacks "android: no changes-frames caption without the mode" "peerless-changes" "$(cat "$work/changes-android.md")"

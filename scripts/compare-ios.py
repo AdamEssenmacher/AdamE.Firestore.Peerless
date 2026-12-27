@@ -236,8 +236,8 @@ table("NSObject peer table at peak during a snapshot, absolute", "peers_peak", 1
       "Entries are native retains held; a GC can't remove one while the main-queue callback runs (NSObject_Disposer "
       "drains on the main queue). Peerless's figure is the app's own entries.")
 table("NSObject peer table at peak, over the last settle", "peers_over_settled", 1, 0,
-      "The absolute peak minus the table's count at the last settle point (always the app's own 7), as Android's GREF "
-      "figure subtracts its settled count." + BULK_CADENCE)
+      "The absolute peak minus the table's count at the last settle point before the callback (what the app itself held "
+      "then), as Android's GREF figure subtracts its settled count." + BULK_CADENCE)
 table("GCs during a snapshot", "gen0", 1, 0, "Collections of any generation that started inside the callback.")
 
 lines += ["## Settled peers (after forced GC, finalizers and a main-queue turn)", "",
