@@ -60,6 +60,24 @@ internal static class FirestoreRequest
         ArgumentNullException.ThrowIfNull(value, paramName);
         if (value.Contains('\0'))
             throw new ArgumentException("The value contains a NUL character (U+0000).", paramName);
+        ThrowIfMalformed(value, paramName);
+    }
+
+    // Firestore text is UTF-8, which has no form for half of a surrogate pair. Encoding one writes U+FFFD in its place,
+    // so two different .NET strings would name the same document or field, and a write could land on the wrong one.
+    public static void ThrowIfMalformed(string value,
+        [CallerArgumentExpression(nameof(value))] string? paramName = null)
+    {
+        ArgumentNullException.ThrowIfNull(value, paramName);
+        for (int i = 0; i < value.Length; i++)
+        {
+            if (char.IsHighSurrogate(value[i]) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
+                i++;
+            else if (char.IsSurrogate(value[i]))
+                throw new ArgumentException(
+                    $"The value has an unpaired surrogate (U+{(int)value[i]:X4}) at index {i}, which Firestore can't store.",
+                    paramName);
+        }
     }
 
     public static string Query(FirestoreQuery query) => Encode(writer =>
@@ -73,6 +91,7 @@ internal static class FirestoreRequest
         writer.WriteStartArray("filters");
         foreach (var (field, value) in query.Filters)
         {
+            ThrowIfMalformed(field, nameof(query));
             writer.WriteStartArray();
             writer.WriteStringValue(field);
             WriteValue(writer, value);
@@ -81,6 +100,7 @@ internal static class FirestoreRequest
         writer.WriteEndArray();
         if (query.OrderBy is { } order)
         {
+            ThrowIfMalformed(order, nameof(query));
             writer.WriteString("order", order);
             writer.WriteBoolean("descending", query.Descending);
         }
@@ -137,6 +157,7 @@ internal static class FirestoreRequest
         {
             if (write.Kind == FirestoreWriteKind.Delete)
                 throw new ArgumentException("A delete cannot include fields or transforms.", nameof(write));
+            ThrowIfMalformed(name, nameof(write));
             if (!names.Add(name))
                 throw new ArgumentException($"Field '{name}' is supplied more than once.", nameof(write));
         }
@@ -171,13 +192,17 @@ internal static class FirestoreRequest
                 writer.WriteNumberValue(value.AsInteger());
                 break;
             case FirestoreValueKind.String:
-                writer.WriteStringValue(value.AsString());
+                var text = value.AsString();
+                ThrowIfMalformed(text, nameof(value));
+                writer.WriteStringValue(text);
                 break;
             case FirestoreValueKind.Double:
                 TaggedText(writer, "double", value.AsDouble().ToString("R", CultureInfo.InvariantCulture));
                 break;
             case FirestoreValueKind.Reference:
-                TaggedText(writer, "reference", value.AsReferencePath());
+                var path = value.AsReferencePath();
+                ThrowIfMalformed(path, nameof(value));
+                TaggedText(writer, "reference", path);
                 break;
             case FirestoreValueKind.Timestamp:
                 var timestamp = value.AsTimestamp();

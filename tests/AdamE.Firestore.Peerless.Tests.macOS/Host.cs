@@ -46,6 +46,13 @@ internal static unsafe class Host
         Marshal.FreeCoTaskMem(messageBytes);
     }
 
+    /// <summary>Sets the whole process's C locale for reading and writing numbers. False if the Mac doesn't have
+    /// it.</summary>
+    public static bool SetNumericLocale(string name) => setlocale(4 /* LC_NUMERIC */, name) != 0;
+
+    [DllImport("libSystem.dylib", CharSet = CharSet.Ansi)]
+    private static extern nint setlocale(int category, string locale);
+
     /// <summary>Bytes of native heap in use by the whole process.</summary>
     public static long NativeBytes()
     {
