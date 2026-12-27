@@ -163,7 +163,7 @@ jobs:
             python3 scripts/build-consumers.py Android "$RUNNER_TEMP/consumer/$graph" --emulator x64 --dependencies "$graph"
           done
           df -h "$RUNNER_TEMP"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: consumer-android
           path: ${{ runner.temp }}/consumer/
@@ -212,7 +212,7 @@ jobs:
           for graph in minimum latest; do
             python3 scripts/build-consumers.py iOS "$RUNNER_TEMP/consumer/$graph" --dependencies "$graph"
           done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: consumer-ios
           path: ${{ runner.temp }}/consumer/
