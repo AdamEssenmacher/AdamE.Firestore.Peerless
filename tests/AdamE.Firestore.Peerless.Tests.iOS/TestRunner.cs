@@ -66,4 +66,7 @@ internal static class TestRunner
         Console.WriteLine($"MANAGED_TESTS passed={passed} failed={failed}");
         return failed;
     }
+
+    /// <summary>A line of a test's own, on the console the script reads (the Android runner's goes to logcat).</summary>
+    public static void Write(string line) => Console.WriteLine(line);
 }

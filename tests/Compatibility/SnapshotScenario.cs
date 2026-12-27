@@ -49,6 +49,42 @@ internal abstract partial class MetadataScenario
     /// </summary>
     protected Task PublishOutside(string id, int? rank, bool rich = false) => Publish(id, rank, rich);
 
+    /// <summary>
+    /// For cases one platform adds: writes a document from outside the SDK with exactly these fields, given as a
+    /// REST document's "fields" object (<c>{"rank":{"integerValue":"1"},"stamp":{"nullValue":null}}</c>).
+    /// </summary>
+    protected async Task PublishFieldsOutside(string id, string fields)
+    {
+        using var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false })
+            { Timeout = TimeSpan.FromSeconds(8) };
+        var uri = new Uri($"http://{Host}:{Port}/v1/projects/{Project}/databases/(default)/documents/{Collection}/{id}");
+        using var content = new StringContent("""{"fields":FIELDS}""".Replace("FIELDS", fields), Encoding.UTF8, "application/json");
+        using var response = await client.PatchAsync(uri, content);
+        response.EnsureSuccessStatusCode();
+    }
+
+    /// <summary>
+    /// For cases one platform adds: several writes from outside the SDK in one commit, which Firestore applies
+    /// together, so a listener is told of them in one snapshot. Each document is left with its rank alone; a null
+    /// rank deletes it.
+    /// </summary>
+    protected async Task CommitOutside(IEnumerable<(string Id, int? Rank)> writes)
+    {
+        using var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false })
+            { Timeout = TimeSpan.FromSeconds(8) };
+        string root = $"projects/{Project}/databases/(default)/documents";
+        const string update = """{"update":{"name":"NAME","fields":{"rank":{"integerValue":"RANK"}}}}""";
+        const string delete = """{"delete":"NAME"}""";
+        IEnumerable<string> each = writes.Select(write =>
+            (write.Rank is int rank
+                ? update.Replace("RANK", rank.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                : delete).Replace("NAME", $"{root}/{Collection}/{write.Id}"));
+        string json = """{"writes":[WRITES]}""".Replace("WRITES", string.Join(",", each));
+        using var content = new StringContent(json, Encoding.UTF8, "application/json");
+        using var response = await client.PostAsync(new Uri($"http://{Host}:{Port}/v1/{root}:commit"), content);
+        response.EnsureSuccessStatusCode();
+    }
+
     private async Task Publish(string id, int? rank, bool rich = false)
     {
         using var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false })

@@ -95,7 +95,9 @@ public sealed class MainActivity : Activity
 
     protected override void OnStop()
     {
-        ListenerLifecycle.SetBackground(true);
+        // An activity that another launch replaced stops after its successor has started: the app is still in front.
+        if (!IsFinishing)
+            ListenerLifecycle.SetBackground(true);
         base.OnStop();
     }
 

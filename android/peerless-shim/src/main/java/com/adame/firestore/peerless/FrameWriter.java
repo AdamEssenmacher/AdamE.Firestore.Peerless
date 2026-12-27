@@ -16,12 +16,13 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Encodes Firestore snapshots into Peerless wire format 1.0 frames (docs/wire-format.md). One writer is reused for
+ * Encodes Firestore snapshots into Peerless wire format frames (docs/wire-format.md). One writer is reused for
  * every snapshot of a listener: {@link #reset()} keeps the buffer, so steady-state encoding allocates nothing here.
  * Not thread-safe; a listener's callbacks are serialized on its executor.
  *
- * <p>A listener in changes mode (an internal prototype, off by default) gets 1.1 frames instead: each carries a
- * sequence, and a snapshot may be sent as only its changes since the previous frame.
+ * <p>A document listener, and a query listener that sends full frames only, gets version 1.0 frames. A query
+ * listener in changes mode, which is what .NET asks for by default, gets 1.1 frames: each carries a sequence, and a
+ * snapshot may be sent as only its changes since the previous frame.
  */
 public final class FrameWriter {
     static final byte MAJOR_VERSION = 1;
@@ -39,8 +40,17 @@ public final class FrameWriter {
     static final byte SECTION_METADATA = 1;
     static final byte SECTION_DOCUMENTS = 2;
 
-    /** In a changes frame, the sequence and the change list; in a full frame of changes mode, the sequence alone. */
+    /**
+     * In a changes-only frame, the sequence, the flags and the change list; in a full frame of changes mode, the
+     * sequence alone.
+     */
     static final byte SECTION_CHANGES = 3;
+
+    /**
+     * In a changes-only frame's flags: the snapshot is one the app isn't shown. The decoder applies the frame to the
+     * result it keeps and calls nobody. No other bit has a meaning, and a decoder refuses a frame that sets one.
+     */
+    static final byte CHANGES_NOT_RAISED = 0x01;
 
     static final byte CHANGE_ADDED = 0;
     static final byte CHANGE_MODIFIED = 1;
@@ -66,8 +76,12 @@ public final class FrameWriter {
     /** The largest frame a writer produces: about the largest array a JVM allocates. */
     public static final int MAX_FRAME_LENGTH = Integer.MAX_VALUE - 8;
 
-    /** A changes frame with more changes than this is refused by decoders; such a snapshot is sent in full instead. */
-    public static final int MAX_CHANGES = 1024;
+    /**
+     * A changes-only frame with more structural changes than this (removals, additions, and modifications that move
+     * their document) is refused by decoders; such a snapshot is sent in full instead. A document replaced where it
+     * is doesn't count, and a frame may hold any number of those.
+     */
+    public static final int MAX_STRUCTURAL_CHANGES = 1024;
 
     private final int maxLength;
     private byte[] buffer;
@@ -117,21 +131,24 @@ public final class FrameWriter {
     }
 
     /**
-     * Encodes a query snapshot as its changes since the listener's previous frame: only the added and modified
-     * documents, in change order, then where each change takes a document from and puts it. The decoder rebuilds the
-     * whole result from the previous one, so the caller must know that frame was sent and held {@code baseCount}
-     * documents, and that neither snapshot has pending writes (the frame always says this one has none).
+     * Encodes a query snapshot as its changes since the listener's previous frame: the snapshot's own metadata, only
+     * the added and modified documents, in change order and each with its own pending writes, then where each change
+     * takes a document from and puts it. The decoder rebuilds the whole result from the previous one, and a document
+     * the frame doesn't carry keeps the fields and the pending writes it had there. So the caller must know that
+     * frame was sent and held {@code baseCount} documents, and the list must name every document the SDK replaced
+     * since, including one whose pending state alone changed.
      *
-     * @param changes   {@code snapshot.getDocumentChanges()}
+     * @param changes   {@code snapshot.getDocumentChanges(MetadataChanges.INCLUDE)}
      * @param carried   how many of the changes are not removals: the documents this frame carries
      * @param sequence  how many frames the listener sent before this one
      * @param baseCount the size of the previous frame's result
+     * @param notRaised whether the snapshot is one the app isn't shown, which the decoder applies and tells nobody of
      */
     public void writeQueryChanges(@NonNull QuerySnapshot snapshot, @NonNull List<DocumentChange> changes, int carried,
-                                  int sequence, int baseCount) {
+                                  int sequence, int baseCount, boolean notRaised) {
         reset();
         writeHeader(KIND_QUERY_CHANGES, MINOR_CHANGES);
-        writeMetadataSection(snapshot.getMetadata().isFromCache(), false);
+        writeMetadataSection(snapshot.getMetadata());
         beginSection(SECTION_DOCUMENTS);
         writeVarint(carried);
         for (int index = 0; index < changes.size(); index++) {
@@ -141,7 +158,7 @@ public final class FrameWriter {
         }
         endSection();
         beginSection(SECTION_CHANGES);
-        writeChangesPrefix(sequence, baseCount, snapshot.size(), changes.size());
+        writeChangesPrefix(sequence, notRaised, baseCount, snapshot.size(), changes.size());
         for (int index = 0; index < changes.size(); index++) {
             DocumentChange change = changes.get(index);
             writeChange(change.getOldIndex(), change.getNewIndex());
@@ -210,9 +227,13 @@ public final class FrameWriter {
         endSection();
     }
 
-    /** The start of a changes section's content, written inside the section; {@code changeCount} changes follow. */
-    public void writeChangesPrefix(int sequence, int baseCount, int newCount, int changeCount) {
+    /**
+     * The start of a changes section's content, written inside the section; {@code changeCount} changes follow. After
+     * the sequence comes the flags byte, whose one bit says the snapshot isn't shown to the app.
+     */
+    public void writeChangesPrefix(int sequence, boolean notRaised, int baseCount, int newCount, int changeCount) {
         writeInt(sequence);
+        writeByte(notRaised ? CHANGES_NOT_RAISED : 0);
         writeVarint(baseCount);
         writeVarint(newCount);
         writeVarint(changeCount);

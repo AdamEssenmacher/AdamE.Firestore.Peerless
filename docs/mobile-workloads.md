@@ -33,6 +33,10 @@ scripts/run-workload.sh iphone "$IPHONE_UDID" repeat peerless
 
 The final argument selects `peerless` (default, direct buffer on Android), `peered` (ordinary binding),
 or `both` (two sequential independent runs, Peerless first). Alternate order across replicas using separate commands.
+Peerless query listeners listen as an app's do, with
+[changes-only frames](mobile-api.md#how-query-snapshots-are-delivered). Set `PEERLESS_FULL_QUERY_FRAMES=1` to run the
+same workload with full frames. The `queryFrames: workload:` line of the run file says which frames the listeners got
+and how many. Compare only runs with the same setting.
 Use a clean checkout at the same candidate commit on both platforms. Compare results from equivalent devices and
 build settings. Simulator smoke runs do not qualify a release or substitute for phone runs.
 
@@ -91,10 +95,12 @@ The normal runner validates the emulator, launch ID, verification and NativeAOT 
   networking, observes the unchanged cached result and reconnects for server confirmation. Both callbacks must
   retain the original size and version. Compare the cache and confirm costs to the initial result, especially the
   frame byte column. Ordinary bindings have no encoded frame. This measures network transitions, not local write acknowledgments.
-- Every ordinary update increments the version on the first document, preserving other payload fields. Write start
-  and completed conversion use the same process stopwatch. The callback captures its own version before another
-  frame can replace it. In the samples CSV, `seq` is that version, starting at 1. Both the main and the overlapping
-  limited query must converge on the last version. A replacement must observe current data before the next write.
+- Every ordinary update increments the version on the first document, preserving other payload fields. Every
+  Peerless callback also checks that the other documents are all there, in order and still at the seeded version.
+  It doesn't compare their other fields. Write start and completed conversion use the same process stopwatch. The
+  callback captures its own version before another frame can replace it. In the samples CSV, `seq` is that version,
+  starting at 1. Both the main and the overlapping limited query must converge on the last version. A replacement
+  must observe current data before the next write.
 - REST requests are serialized to avoid late writes overwriting newer versions. Writes are paced independently of
   callbacks between replacement barriers. Slow acknowledgments reduce actual Hz. There is no catch-up burst.
   Latency percentiles only cover observed versions. Fewer updates than writes may indicate coalescing. Check
@@ -135,10 +141,17 @@ count and latency for each 50-write block together.
 
 ## Exploratory measurements
 
+Except for the December 26 soaks, the published results linked from this section to the end of the guide, and the
+Pixel diagnosis above, were measured with full frames, before changes-only frames became the default for query
+listeners. Their callback costs, query sizes and backlogs do not describe the default.
+
 See the [virtual matrix results](../results/mobile-workloads/20261219-virtual/README.md) for the full Peerless summaries,
 diagnostics from the incomplete ordinary binding controls and guidance on choosing an initial query size.
 
 ## Physical device results
+
+The [December 26 soaks](../results/mobile-workloads/20261226-phones/README.md) ran both phones for an hour with
+changes-only frames, the default for query listeners, and compares them with the earlier soaks.
 
 See the [physical matrices and hour-long soaks](../results/mobile-workloads/20261223-phones/README.md)
 for measured callback costs, query sizing, latency and resource trends. The Pixel accumulated a

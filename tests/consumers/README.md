@@ -36,10 +36,13 @@ the artifacts and corresponding NuGet packages for seven days.
 The runner installs and then removes `com.adame.firestore.peerless.consumer` on
 the selected test target. It starts its own Firestore emulator JVM on loopback port
 8383, uses temporary rules for project `demo-peerless-consumer`, and shuts the JVM
-down at the end. It exercises both listener overloads, waits for server metadata
-and a changed field after query disposal, and verifies permission denial on a
-separate document. Each launch must return its own pass token. No cloud project,
-physical device or Firebase CLI is required.
+down at the end. It exercises both listener overloads. The query listener sees one
+of its two documents change, and the other must stay the same object, which only a
+changes-only frame gives. After its disposal another write must reach the document
+listener and not the query's. Permission denial is verified on a separate document.
+The app seeds its documents with the emulator's owner token, which the rules do not
+bind. Each launch must return its own pass token. No cloud project, physical device
+or Firebase CLI is required.
 
 ## Mobile dependency matrix
 
@@ -154,7 +157,7 @@ python3 -B scripts/qualify_apple_consumer.py ipad "$FEED" "$VERSION" "$COMMIT" "
 
 Allow Local Network access when prompted on each fresh install. The first
 idempotent write retries transport failures for up to 20 seconds within the
-60-second smoke budget. HTTP errors and subsequent writes fail immediately.
+60-second smoke budget. HTTP errors and failures of later writes are not retried.
 The runner uses a unique application
 identifier and attempts to uninstall that app on exit. Check the device manually
 after a hard interruption. Use `iphone` for a phone or `--dependencies latest` for

@@ -10,6 +10,23 @@ covers compatibility, qualification and rollback.
 - Listen to Firestore documents and queries through Android and iOS bindings and receive managed snapshots.
 - Read field values and metadata. Every callback delivers the full current result. Opt in to metadata-only
   notifications.
+- Changes-only frames, the default for query listeners on Android, and on iOS when Firestore calls back on the main
+  queue. After the first snapshot usually only the documents that changed are encoded and decoded, and .NET builds the
+  complete result from the previous one. Documents that did not change are then usually the same objects in both
+  snapshots. Document listeners, and query listeners of an iOS instance with a custom callback queue, always use full frames. See
+  [how query snapshots are delivered](docs/mobile-api.md#how-query-snapshots-are-delivered).
+  - To use full frames everywhere, call `AppContext.SetSwitch("AdamE.Firestore.Peerless.FullQueryFrames", true)` before
+    registering listeners.
+  - These query listeners are registered with Firestore with metadata changes, whatever the app asks for. The app is
+    called for the same snapshots as before, but Firestore's snapshots-in-sync event also fires for the query's
+    metadata-only updates, and each of those costs one native callback on the main thread.
+  - Each of these listeners keeps the documents of its last result in memory until it is disposed or fails, even when
+    the app no longer holds that snapshot.
+  - One pattern costs clearly more than full frames: an app that listens without metadata changes and repeatedly
+    writes a large part of a result in one batch. With 1,000 documents such a write cost 1.3 times as much on a Pixel 9
+    Pro XL when 250 were written, and 1.6 times (1.5 on an iPhone SE) when 750 were. The
+    [wire format](docs/wire-format.md#where-changes-only-frames-cost-more-than-full-frames) explains this and the
+    smaller cases, such as repeated changes to most of a result.
 - Detect unsupported values explicitly. Handle terminal errors by creating a new registration after recovery.
 - Validate exact core versions and compatible Firestore binding majors during a standard NuGet build.
 
@@ -28,10 +45,16 @@ before enabling the replacement. Review [listener ownership and threading](docs/
 - Vector values arrive as `Unsupported`, with only their type name.
 - On Android, encoding a very large result can run out of memory where the ordinary listener would not. A
   failure caught during encoding stops the listener with an error.
-- Metadata-only callbacks still transfer full snapshots. Query size and update rate affect callback cost.
+- Document listeners, and query listeners that use full frames, transfer the full snapshot on every callback,
+  metadata-only ones included. Other query listeners usually transfer only the changed documents after the first
+  snapshot, and the full result again after large changes. Query size and update rate still affect callback cost.
   The [workload guide](docs/mobile-workloads.md) describes how to measure this in your environment.
+- Changes-only frames have not been measured on results of more than 10,000 documents. Each update allocates at least
+  8 bytes per document of the result, however little changed.
 - The mobile shims and managed assemblies must match. Manually substituted binaries or excluded NuGet
   build targets can bypass dependency checks.
 - Physical background/resume evidence does not establish a guaranteed suspension duration. Two historical
-  [Pixel timeouts](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/72) remain unexplained.
+  [Pixel timeouts](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/72) can no longer be explained for
+  certain. A later one was traced to
+  [the benchmark flooding the Firestore emulator](results/changes-only/FINDINGS-default.md#what-the-dispose-race-timeout-was).
 - The mobile preview excludes macOS. Internal rehearsal identifiers do not denote public releases.

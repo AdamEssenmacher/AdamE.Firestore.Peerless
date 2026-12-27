@@ -10,8 +10,16 @@
 # Firestore compatibility tests: python3 scripts/test-compatibility.py android emulator-5554
 # The wrapper starts its own Firestore emulator on port 8181 and invokes this script with
 # --compat before the Android emulator serial. The test reaches the host at 10.0.2.2:8181.
-# It runs them twice: as an app gets them, then with PEERLESS_COMPAT_FRAMES=changes, where query
-# listeners receive changes-only frames (an internal prototype) and the cases only those need run too.
+# It runs them three times and says which pass this is in PEERLESS_COMPAT_FRAMES, which the app is
+# handed as its "frames" extra:
+#   default         nothing is set, so query listeners are what an app gets: changes-only frames. The
+#                   cases only those need run too.
+#   full            the app sets the AdamE.Firestore.Peerless.FullQueryFrames switch, as an app would
+#                   to have full frames only, and no changes-only frame may be decoded. The seeded run of
+#                   mixed writes (changes-mixed-writes) runs too.
+#   changes-always  the app sets the tests' override: a changes-only frame wherever the shim would
+#                   consider one, with no back-off.
+# The receiver tests run once, with nothing set, and ask for each kind of frames themselves.
 #
 # Both modes leave logcat intact and read only lines after the app's run token. The app is built for
 # the device's ABI (arm64-v8a or x86_64, so an x86_64 CI emulator runs it natively).
@@ -38,22 +46,24 @@ elif (( $# > 1 )) || [[ $# == 1 && ( -z "$1" || "$1" == -* ) ]]; then
 fi
 
 fixture=unused
-frames=full
+frames=default
 if [[ "$compat" == true ]]; then
-  # Five cases allow 290 seconds, plus startup and logging.
-  timeout_seconds=330
+  # Five cases allow 290 seconds and the seeded run of mixed writes 180, plus the two checks of the pass itself,
+  # startup and logging.
+  timeout_seconds=510
   fixture="${PEERLESS_COMPAT_FIXTURE:-}"
   if [[ ! "$fixture" =~ ^[0-9a-f]{32}$ ]]; then
     echo "Use scripts/test-compatibility.py to provision the emulator and its isolated access rules." >&2
     exit 2
   fi
-  frames="${PEERLESS_COMPAT_FRAMES:-full}"
-  if [[ "$frames" != full && "$frames" != changes ]]; then
-    echo "PEERLESS_COMPAT_FRAMES must be full or changes." >&2
+  frames="${PEERLESS_COMPAT_FRAMES:-default}"
+  if [[ "$frames" != default && "$frames" != full && "$frames" != changes-always ]]; then
+    echo "PEERLESS_COMPAT_FRAMES must be default, full or changes-always." >&2
     exit 2
   fi
-  # The changes pass adds a count check (10 seconds) and four cases of 90 seconds each.
-  if [[ "$frames" == changes ]]; then timeout_seconds=700; fi
+  # Over changes-only frames the launch also runs the cases only those need: sixteen that allow 90 seconds each, with
+  # two more count checks. A green launch takes a fraction of that.
+  if [[ "$frames" != full ]]; then timeout_seconds=1990; fi
 fi
 
 if [[ $# -ge 1 ]]; then
@@ -116,18 +126,39 @@ disown "$reader" # no "Terminated" notice when the trap stops it
 trap 'kill "$reader" 2>/dev/null || true; rm -f "$log"' EXIT
 adb -s "$serial" shell am start -n "$activity" --es run "$run" --ez compat "$compat" --es fixture "$fixture" --ez restart "$restart" --es frames "$frames" >/dev/null
 
-# This run's lines: everything the app logged under its tag after its own begin marker.
-lines() { tr -d '\r' <"$log" | awk -v begin="MANAGED_TESTS_BEGIN $run" '$0 == begin { on = 1; next } on'; }
+# This run's lines of a log: everything the app logged under its tag after its own begin marker.
+lines() { tr -d '\r' | awk -v begin="MANAGED_TESTS_BEGIN $run" '$0 == begin { on = 1; next } on'; }
 summary() { grep -o 'MANAGED_TESTS passed=[0-9]* failed=[0-9]*' <<<"$1" | tail -n 1 || true; }
-# Polls until the summary appears, the process dies (a crash), or the timeout.
+# The app's process ID, "gone" when the device says it has none, or nothing when adb could not ask the device.
+process() { adb -s "$serial" shell "pidof $package || echo gone" 2>/dev/null | tr -d '\r' || true; }
+# This run's lines so far. The reader ends with the connection it had, and then the device's own log has the rest, by
+# way of "adb shell", because "adb logcat" waits forever for a device that is gone.
+output_now() {
+  local kept=""
+  if ! kill -0 "$reader" 2>/dev/null; then
+    kept="$(adb -s "$serial" shell "logcat -d -v raw -s '$tag:I' -T '$since'" 2>/dev/null | lines || true)"
+  fi
+  if [[ -n "$kept" ]]; then printf '%s\n' "$kept"; else lines <"$log"; fi
+}
+# Polls until the summary appears, the process dies (a crash), or the timeout. A connection that failed once is no
+# sign of a crash, but a device adb has not reached 30 times in a row isn't coming back.
 output=""
+state=""
+unreached=0
 for ((waited = 0; waited < timeout_seconds; waited++)); do
-  output="$(lines)"
+  output="$(output_now)"
   [[ -n "$(summary "$output")" ]] && break
-  if ((waited > 5)) && ! adb -s "$serial" shell pidof "$package" >/dev/null; then
-    sleep 1 # let the reader catch up with a summary logged just before exiting
-    output="$(lines)"
-    break
+  if ((waited > 5)); then
+    state="$(process)"
+    if [[ "$state" == gone ]]; then
+      sleep 1 # let the reader catch up with a summary logged just before exiting
+      output="$(output_now)"
+      break
+    elif [[ -n "$state" ]]; then
+      unreached=0
+    elif ((++unreached == 30)); then
+      break
+    fi
   fi
   sleep 1
 done
@@ -135,7 +166,22 @@ result="$(summary "$output")"
 
 [[ -z "$output" ]] || printf '%s\n' "$output"
 if [[ -z "$result" ]]; then
-  echo "No MANAGED_TESTS line within ${timeout_seconds}s (the app crashed or hung; see adb -s $serial logcat)." >&2
+  if [[ "$state" == gone ]]; then
+    echo "The app ended after about ${waited}s without its MANAGED_TESTS line." >&2
+  elif [[ -n "$state" ]]; then
+    echo "No MANAGED_TESTS line within ${timeout_seconds}s, and the app hasn't ended." >&2
+  else
+    echo "No MANAGED_TESTS line after about ${waited}s, and adb can't reach $serial to ask about the app." >&2
+  fi
+  # A CI emulator is gone by the time anyone reads this, so say here what Android knows: why the app's processes ended
+  # (the force-stop before this launch is one of them), what a crash logged, on .NET's side too, and the last warnings
+  # of the system.
+  {
+    echo "--- exit reasons"; adb -s "$serial" shell dumpsys activity exit-info "$package" | head -n 60
+    echo "--- crash log"; adb -s "$serial" shell "logcat -d -b crash -v threadtime -T '$since'" | tail -n 200
+    echo "--- .NET"; adb -s "$serial" shell "logcat -d -v threadtime -T '$since' -s DOTNET:V" | tail -n 100
+    echo "--- warnings"; adb -s "$serial" shell "logcat -d -b main,system -v threadtime -T '$since' '*:W'" | tail -n 100
+  } >&2 || true
   exit 1
 fi
 passed="$(sed 's/.*passed=\([0-9]*\).*/\1/' <<<"$result")"
@@ -146,13 +192,23 @@ if [[ "$failed" != 0 || "$passed" -eq 0 ]]; then
 fi
 
 if [[ "$compat" == true ]]; then
-  required=(metadata-mismatch-diagnostics metadata-reconnect batch-rejection-filter terminal-recovery snapshot-semantics)
-  if [[ "$restart" == true ]]; then required=(offline-restart); fi
-  if [[ "$frames" == changes ]]; then
+  # pass-$frames is the app saying which pass it was launched for, and that the public query overloads resolve to
+  # what the pass means: a launch that lost its frames extra would otherwise run as the default pass and be green.
+  required=("pass-$frames" metadata-mismatch-diagnostics metadata-reconnect batch-rejection-filter terminal-recovery snapshot-semantics)
+  if [[ "$restart" == true ]]; then required=("pass-$frames" offline-restart); fi
+  if [[ "$frames" == full ]]; then
+    # Without full-frames-only the switch could be ignored and the pass still be green.
+    required+=(full-frames-only)
+    if [[ "$restart" != true ]]; then required+=(changes-mixed-writes); fi
+  else
     # Without changes-frames-used the pass could be green without one changes-only frame decoded.
     required+=(changes-frames-used)
     if [[ "$restart" != true ]]; then
-      required+=(changes-exclude-retention changes-ordered-limit changes-ordered-limit-metadata changes-write-then-outside)
+      required+=(changes-exclude-retention changes-ordered-limit changes-ordered-limit-metadata changes-write-then-outside
+        changes-local-write changes-local-write-metadata changes-equal-data-write changes-equal-data-write-metadata
+        changes-server-timestamp changes-server-timestamp-metadata changes-batch-write changes-batch-write-metadata
+        changes-offline-pending changes-offline-pending-metadata changes-limit-deletes changes-limit-deletes-metadata
+        changes-mixed-writes not-raised-frames-used)
     fi
   fi
   for expected in "${required[@]}"; do

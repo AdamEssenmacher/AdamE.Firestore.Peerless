@@ -1,10 +1,61 @@
 using AdamE.Firestore.Peerless.Benchmarks;
 
+// The rule the benchmark apps check their changes-only frames against, held to its hand-worked vectors.
+Console.WriteLine($"The restated rule for changes-only frames gave all {ChangesBackoffVectors.Run(Path.Combine(AppContext.BaseDirectory, "ChangesBackoff.vectors.txt"))} expected answers.");
+
+// The pattern phases, run on a platform made of nothing: what they write is what the comparison scripts' tests read.
+int patternFiles = await PatternRunFixtures.RunAsync(
+    Path.Combine(AppContext.BaseDirectory, "PatternRuns"), Environment.GetEnvironmentVariable("PEERLESS_WRITE_PATTERN_RUNS"));
+Console.WriteLine(Environment.GetEnvironmentVariable("PEERLESS_WRITE_PATTERN_RUNS") is { } written
+    ? $"Wrote the pattern phases' {patternFiles} run files to {written}."
+    : $"The pattern phases wrote their {patternFiles} committed run files again, byte for byte.");
+
+// What the stress run and the lifecycle check hold every callback's result to.
+(string Id, string Name, long Version)[] ResultAt(long version) =>
+    [.. Enumerable.Range(0, ListenerResult.Documents).Select(index => (BenchmarkPlan.DocumentId(index), $"Item {index:D5}",
+        Enumerable.Range(2, (int)version - 1).Select(write => (long)write)
+            .LastOrDefault(write => ListenerResult.Index(write) == index, 1)))];
+foreach (long version in new long[] { 1, 2, 7, 99, 100, 101, 250, 2001 })
+{
+    if (ListenerResult.Version(ResultAt(version)) != version)
+        throw new InvalidOperationException($"A correct result was not taken for version {version}.");
+}
+var wrongResults = new (string Fault, Func<(string Id, string Name, long Version)[]> Result)[]
+{
+    ("a lost change", () => { var result = ResultAt(250); result[ListenerResult.Index(249)].Version = 149; return result; }),
+    ("a change on the wrong document", () =>
+    {
+        var result = ResultAt(250);
+        result[ListenerResult.Index(250)].Version = 150;
+        result[3].Version = 250;
+        return result;
+    }),
+    ("another document's fields", () => { var result = ResultAt(250); result[8].Name = result[9].Name; return result; }),
+    ("two documents swapped", () => { var result = ResultAt(1); (result[4], result[5]) = (result[5], result[4]); return result; }),
+    ("a missing document", () => ResultAt(250)[1..]),
+    ("an empty result", () => []),
+};
+foreach ((string fault, Func<(string Id, string Name, long Version)[]> result) in wrongResults)
+{
+    try
+    {
+        ListenerResult.Version(result());
+    }
+    catch (InvalidDataException)
+    {
+        continue;
+    }
+    throw new InvalidOperationException($"Missed {fault}.");
+}
+Console.WriteLine($"Results with {string.Join(", ", wrongResults.Select(wrong => wrong.Fault))} were refused.");
+
 // A serial callback queue keeps the coordinator test device-free. The mobile runners use the real SDKs.
 static async Task<string[]> Exercise(int seed, bool broken = false, Exception? writeFailure = null)
 {
     List<string> log = [];
     List<Subscription> listeners = [];
+    int started = 0;
+    long current = 1;
     object sync = new();
     IDisposable Listen(int _, Action<long> callback, Action<Exception> error)
     {
@@ -17,13 +68,27 @@ static async Task<string[]> Exercise(int seed, bool broken = false, Exception? w
     {
         if (version == 2 && writeFailure is not null)
             throw writeFailure;
-        Subscription[] current;
-        lock (sync) current = listeners.ToArray();
-        foreach (Subscription listener in current)
+        Subscription[] all;
+        lock (sync)
+        {
+            all = listeners.ToArray();
+            current = version;
+        }
+        foreach (Subscription listener in all)
             listener.Deliver(version);
     });
 
-    var stress = new ListenerStress(action => { action(); return Task.CompletedTask; }, Listen, Write,
+    // As on a main queue, a listener's first result comes after the action that registered it.
+    Task OnMain(Action action)
+    {
+        action();
+        foreach (Subscription listener in listeners[started..])
+            listener.Deliver(current);
+        started = listeners.Count;
+        return Task.CompletedTask;
+    }
+
+    var stress = new ListenerStress(OnMain, Listen, Write,
         _ => { GC.Collect(); return Task.CompletedTask; }, log.Add);
     await stress.Run(12, seed);
     if (!log.Last().StartsWith($"passed seed={seed} cycles=12 registered=24 disposed=24", StringComparison.Ordinal))

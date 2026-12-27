@@ -155,7 +155,8 @@ public readonly struct FirestoreValue : IEquatable<FirestoreValue>
     /// <remarks>
     /// The memory is the value's own, not a copy, as is usual for <see cref="ReadOnlyMemory{T}"/>: code that recovers
     /// the array (for example with <c>MemoryMarshal.TryGetArray</c>) and writes to it changes this value, its
-    /// <see cref="Equals(FirestoreValue)"/> and its hash code. Copy it (<c>ToArray()</c>) to keep or change it.
+    /// <see cref="Equals(FirestoreValue)"/> and its hash code, and the same value in later snapshots: a query
+    /// listener's snapshots share the documents that did not change. Copy it (<c>ToArray()</c>) to keep or change it.
     /// </remarks>
     public ReadOnlyMemory<byte> AsBytes() => (byte[])Expect(FirestoreValueKind.Bytes).Reference();
 

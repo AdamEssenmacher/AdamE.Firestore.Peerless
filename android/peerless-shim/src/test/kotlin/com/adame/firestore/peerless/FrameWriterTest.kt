@@ -45,12 +45,22 @@ class FrameWriterTest {
         assertEquals(bytes(0x03, 0x04, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF), section(-1))
     }
 
+    // The flags byte says whether the app is shown the snapshot: 0 when it is, bit 0x01 when it isn't.
     @Test
-    fun aChangesPrefixIsTheSequenceThenThreeCounts() {
+    fun aChangesPrefixIsTheSequenceTheFlagsThenThreeCounts() {
         assertEquals(
-            bytes(0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0x01, 0x00, 0xE8, 0x07),
-            encode { it.writeChangesPrefix(-1, 128, 0, 1000) }.toList(),
+            bytes(0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x80, 0x01, 0x00, 0xE8, 0x07),
+            encode { it.writeChangesPrefix(-1, false, 128, 0, 1000) }.toList(),
         )
+        assertEquals(
+            bytes(0xFF, 0xFF, 0xFF, 0xFF, 0x01, 0x80, 0x01, 0x00, 0xE8, 0x07),
+            encode { it.writeChangesPrefix(-1, true, 128, 0, 1000) }.toList(),
+        )
+        assertEquals(
+            bytes(0x02, 0x00, 0x00, 0x00, 0x01, 0x02, 0x02, 0x01),
+            encode { it.writeChangesPrefix(2, true, 2, 2, 1) }.toList(),
+        )
+        assertEquals(0x01, FrameWriter.CHANGES_NOT_RAISED.toInt())
     }
 
     // Type 0 added, 1 modified, 2 removed; each index is stored plus one, with 0 for none.

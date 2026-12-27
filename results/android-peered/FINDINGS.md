@@ -24,8 +24,9 @@ workload 36.1.118, ILCompiler 10.0.14, NDK r28c). The APK carries a single nativ
 
 Each document has 16 top-level fields, which come to 44 converted values. **Every snapshot, including an update
 that changed one document, is converted in full**: the listener converts all of `QuerySnapshot.getDocuments()`, as an
-ordinary app's listener does. Peerless (PR #3) does the same on both sides, encoding and decoding the whole snapshot,
-so the two stay comparable; a changes-only variant is planned but not built.
+ordinary app's listener does. Peerless (PR #3) did the same on both sides at the time, encoding and decoding the whole
+snapshot, so the two stayed comparable. Changes-only frames came later and are the default for query listeners now: see
+[their findings](../changes-only/FINDINGS-default.md).
 
 | docs | kind | n | wall ms | main-thread CPU ms | gen0 GCs in callback | managed alloc | GREF peak (absolute) | GREF peak over settled |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|

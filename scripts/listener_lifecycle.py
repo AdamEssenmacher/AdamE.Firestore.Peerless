@@ -10,6 +10,9 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 BUNDLE = "com.adame.firestore.peerless.benchmarks"
+# benchmarks/Shared/ListenerResult.cs: version v writes the document at v modulo this. The app checks the whole result
+# in every callback, so a write of any other document fails the run.
+DOCUMENTS = 100
 
 
 def command(*args):
@@ -169,7 +172,7 @@ def run(platform, target, launch, port, path, out, host):
     def write(version):
         # Use the same checked emulator as the runner. Never follow redirects or consult a system proxy.
         url = ("/v1/projects/demo-peerless/databases/(default)/documents/"
-               f"lifecycle-{launch}/doc-00000?updateMask.fieldPaths=version&currentDocument.exists=true")
+               f"lifecycle-{launch}/doc-{version % DOCUMENTS:05d}?updateMask.fieldPaths=version&currentDocument.exists=true")
         body = json.dumps({"fields": {"version": {"integerValue": str(version)}}})
         connection = HTTPConnection(host, int(port), timeout=10)
         try:

@@ -22,14 +22,27 @@ internal readonly record struct FrameArrival(
     long ArrivedTimestamp);
 
 /// <summary>
-/// Sees each frame on arrival (before decoding) and after the snapshot callback returns. Internal, for the benchmark:
-/// the timings travel through the Java shim's <c>FrameSink.onFrame</c> arguments, which are not public .NET API.
+/// Sees each frame on arrival (before decoding) and once it has been dealt with. Internal, for the benchmark: the
+/// timings travel through the Java shim's <c>FrameSink.onFrame</c> arguments, which are not public .NET API.
 /// </summary>
+/// <remarks>
+/// Each frame that decodes ends in exactly one of <see cref="Completed"/> and <see cref="Skipped"/>; a frame that
+/// fails to decode ends in neither (the listener's <c>onError</c> runs instead). A snapshot the shim sends no frame
+/// for (a query listener on changes-only frames, for some of the snapshots the app isn't shown) reaches no method.
+/// </remarks>
 internal interface IFrameObserver
 {
     void Arrived(in FrameArrival arrival);
 
+    /// <summary>The frame was decoded and the snapshot callback has returned.</summary>
     void Completed();
+
+    /// <summary>
+    /// The frame was decoded and applied to the result the listener keeps, and the snapshot callback was not called:
+    /// a changes-only frame marked "not raised", for a snapshot Firestore would not have raised to a listener
+    /// registered the way the app asked.
+    /// </summary>
+    void Skipped();
 }
 
 /// <summary>
@@ -39,7 +52,12 @@ internal interface IFrameObserver
 /// </summary>
 internal sealed class FrameReceiver : Java.Lang.Object, IFrameSink
 {
-    public delegate FirestoreSnapshot FrameDecoder(ReadOnlySpan<byte> frame);
+    /// <summary>
+    /// Decodes one frame. <paramref name="raised"/> says whether the listener is shown the snapshot: always true for
+    /// a document listener and for full frames, false for a changes-only frame marked "not raised", whose result the
+    /// decoder keeps for the next frame to build on.
+    /// </summary>
+    public delegate FirestoreSnapshot FrameDecoder(ReadOnlySpan<byte> frame, out bool raised);
 
     private readonly ListenerGate gate;
 
@@ -152,9 +170,10 @@ internal sealed class FrameReceiver : Java.Lang.Object, IFrameSink
         // failure. Any decode failure (a bad frame, or OutOfMemoryException on a huge one) fails the listener rather
         // than escaping into the Java callback, where it would crash the process.
         FirestoreSnapshot snapshot;
+        bool raised;
         try
         {
-            snapshot = Decode(frame, length);
+            snapshot = Decode(frame, length, out raised);
         }
         catch (Exception exception)
         {
@@ -162,11 +181,20 @@ internal sealed class FrameReceiver : Java.Lang.Object, IFrameSink
             return;
         }
 
+        // A frame that is not raised has done its work by being decoded: the decoder now holds the result the next
+        // frame builds on. Firestore would not have called a listener registered the way the app asked, so the app's
+        // callback is not called either.
+        if (!raised)
+        {
+            observer?.Skipped();
+            return;
+        }
+
         onSnapshot!(snapshot);
         observer?.Completed();
     }
 
-    private unsafe FirestoreSnapshot Decode(Java.Lang.Object? frame, int length)
+    private unsafe FirestoreSnapshot Decode(Java.Lang.Object? frame, int length, out bool raised)
     {
         if (frame is not null)
         {
@@ -185,12 +213,12 @@ internal sealed class FrameReceiver : Java.Lang.Object, IFrameSink
 
             if (length < 0 || length > bytes.Length)
                 throw new PeerlessFormatException($"The shim delivered a {bytes.Length}-byte array for a {length}-byte frame.", 0);
-            return decode!(bytes.AsSpan(0, length));
+            return decode!(bytes.AsSpan(0, length), out raised);
         }
 
         if (address == 0 || length < 0 || length > capacity)
             throw new PeerlessFormatException("The shim delivered a frame outside its buffer.", 0);
-        return decode!(new ReadOnlySpan<byte>((void*)address, length));
+        return decode!(new ReadOnlySpan<byte>((void*)address, length), out raised);
     }
 
     // Inside the gate. A buffer .NET can't read fails the listener like any other bad frame, rather than throwing

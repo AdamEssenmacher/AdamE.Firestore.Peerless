@@ -49,6 +49,8 @@ internal sealed partial class BenchmarkRunner
                 await MemorySettle(plan, $"removed-{i}", 0, writer);
             }
         }
+        // The study's listeners are registered as an app's are: which frames that gave them, and how many.
+        writer.Note("queryFrames", workloadFrames.Describe("memoryStudy"));
         writer.Note("memoryPassed", profile);
     }
 

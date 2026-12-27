@@ -91,6 +91,16 @@ internal sealed class ListenerStress(
                     subject.Stop();
             }).WaitAsync(Deadline).ConfigureAwait(false);
 
+            // A listener's first result often holds this write already, and the subject then stops in or after a full
+            // frame. In every other group of four cycles, from the first, the listeners have their first results
+            // before the write, so it reaches them as an update: a changes-only frame, unless the app asked for full ones.
+            if (index / Enum.GetValues<Timing>().Length % 2 == 0)
+            {
+                await witness.First.Task.WaitAsync(Deadline).ConfigureAwait(false);
+                if (timing != Timing.BeforeFirst)
+                    await subject.First.Task.WaitAsync(Deadline).ConfigureAwait(false);
+            }
+
             Task update = write(target);
             if (collect)
                 GC.Collect();
@@ -135,6 +145,7 @@ internal sealed class ListenerStress(
         private int stopped;
         private int terminal;
         private readonly TaskCompletionSource disposing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource First { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public void Start()
@@ -151,6 +162,8 @@ internal sealed class ListenerStress(
                 owner.violations.Enqueue($"listener={id} unexpected callback version={version}");
             try
             {
+                if (version > 0) // -1 is an empty result from the cache
+                    First.TrySetResult();
                 if (version != expected)
                     return;
                 if (timing == Timing.Inside)
@@ -170,7 +183,8 @@ internal sealed class ListenerStress(
         {
             Interlocked.Increment(ref owner.errors);
             int count = Interlocked.Increment(ref terminal);
-            owner.violations.Enqueue($"listener={id} terminal={count} {error.GetType().Name}");
+            owner.violations.Enqueue($"listener={id} terminal={count} {error.GetType().Name}: {error.Message}");
+            First.TrySetException(error);
             Reached.TrySetException(error);
         }
 

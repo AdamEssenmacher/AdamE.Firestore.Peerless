@@ -22,6 +22,45 @@ def one(lines, name):
     return values[0]
 
 
+def query_frames(lines, phase, listeners):
+    """What the run file says the phase's listeners were sent, or None for a run from before it said. They are
+    registered as an app registers them: changes-only frames, or full frames when the run set the app's switch."""
+    said = [line for line in lines if line.startswith(f"queryFrames: {phase}: ")]
+    if not said:
+        return None
+    require(len(said) == 1, "Repeated query frames record.")
+    match = re.fullmatch(rf"queryFrames: {phase}: (changes|full)(?:; full (\d+), changes-only (\d+), not raised (\d+), "
+                         r"skipped callbacks (\d+)|; frames not counted); (\d+) listeners", said[0])
+    switch = [line for line in lines if line.startswith("fullQueryFramesSwitch: ")] == ["fullQueryFramesSwitch: set"]
+    require(match and match[1] == ("full" if switch else "changes") and int(match[6]) == listeners,
+            "Listeners did not get an app's query frames.")
+    if match[2] is None:
+        require(match[1] == "full", "Uncounted changes-only query frames.")
+        return dict(frames=match[1])
+    require(match[4] == match[5] and (match[1] == "changes" or match[3] == "0"), "Inconsistent query frame counts.")
+    return dict(frames=match[1], full=int(match[2]), changes_only=int(match[3]), not_raised=int(match[4]))
+
+
+def listener_result(lines, phase, frames):
+    """How many documents the phase's listeners listened to, all of them checked in every callback, or None for a run
+    from before it said: those listened to one. Only a larger result shows that changes-only frames were put into the
+    result .NET keeps, so a run that says it had one must have been sent some."""
+    said = [line for line in lines if line.startswith(f"listenerResult: {phase}: ")]
+    if not said:
+        return None
+    match = re.fullmatch(rf"listenerResult: {phase}: ([1-9]\d*) documents, all checked in every callback", said[0])
+    require(len(said) == 1 and match and frames, "Malformed or repeated listener result.")
+    # The updates that no timing can fold into a listener's first result, each of one document. Stress: in the 125
+    # groups of four cycles that wait for the first results, three subjects get one, and so do the witnesses beside
+    # them, and every witness gets the later write. In the other 125 the later write follows a result that three of
+    # the witnesses already have. Lifecycle: six versions reach the persistent listener, and each of the three pages
+    # attached after a resume has the even version before the odd one is written.
+    least = {"stress": 125 * (3 + 3 + 4) + 125 * 3, "lifecycle": 6 + 3}[phase]
+    require(frames["frames"] == "full" or frames["changes_only"] >= least,
+            "Listeners were sent too few changes-only query frames.")
+    return int(match[1])
+
+
 def stress(lines, seed):
     cases = Counter()
     group = set()
@@ -211,6 +250,13 @@ def validate_phases(folder, meta, phases):
                 result[phase] = lifecycle(lines, driver, launch, android, strict)
                 points = [result[phase]]
                 names = ["after"]
+            # Fixed labels and counts only, like the rest of the record.
+            frames = query_frames(lines, phase, 2000 if phase == "stress" else 5)
+            if frames:
+                result[phase]["query_frames"] = frames
+            documents = listener_result(lines, phase, frames)
+            if documents:
+                result[phase]["documents"] = documents
             require([row["point"] for row in rows] == names, "Missing settle measurements.")
             expected_size = "1000" if phase == "stress" else "1"
             for row, point in zip(rows, points):

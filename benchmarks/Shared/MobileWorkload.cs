@@ -35,6 +35,8 @@ internal sealed partial class BenchmarkRunner
             await SettleAsync(plan.Phase, plan.Size, "after-remove");
             Resource(writer, plan, "settled", 0);
         }
+        // The workload's listeners are registered as an app's are: which frames that gave them, and how many.
+        writer.Note("queryFrames", workloadFrames.Describe("workload"));
         failures.ThrowIfFailed();
         writer.Note("workloadPassed", profile);
     }
@@ -204,8 +206,7 @@ internal sealed partial class BenchmarkRunner
                     throw new BenchmarkCheckException(error);
                 long version = latest switch
                 {
-                    FirestoreQuerySnapshot { Documents.Count: > 0 } snapshot =>
-                        snapshot.Documents[0].Fields["version"].AsInteger(),
+                    FirestoreQuerySnapshot { Documents.Count: > 0 } snapshot => Version(snapshot),
                     IReadOnlyList<PlainDocument> { Count: > 0 } docs => (long)docs[0].Fields["version"]!,
                     _ when metric.FromCache => 0,
                     _ => throw new BenchmarkCheckException("Missing workload document."),
@@ -217,6 +218,23 @@ internal sealed partial class BenchmarkRunner
             {
                 events.Writer.TryComplete(failure);
             }
+        }
+
+        // Every write is of the first document, so the others stay at the version they were seeded with. A changes-only
+        // frame leaves them to the result .NET keeps, through all the updates of a run: hence the look at the ID and
+        // version of each of them. ListenerResult, for the runs that aren't timed, compares their names too.
+        private static long Version(FirestoreQuerySnapshot snapshot)
+        {
+            for (int index = 0; index < snapshot.Documents.Count; index++)
+            {
+                FirestoreDocument document = snapshot.Documents[index];
+                if (document.Id != BenchmarkPlan.DocumentId(index) ||
+                    (index > 0 && document.Fields["version"].AsInteger() != 1))
+                    throw new BenchmarkCheckException(
+                        $"Document {index} of a workload result is {document.Path} at version {document.Fields["version"]}.");
+            }
+
+            return snapshot.Documents[0].Fields["version"].AsInteger();
         }
 
         public async Task Initial(int version)

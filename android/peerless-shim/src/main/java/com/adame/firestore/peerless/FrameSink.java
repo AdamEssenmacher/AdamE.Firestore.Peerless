@@ -6,8 +6,11 @@ import androidx.annotation.Nullable;
 import java.nio.ByteBuffer;
 
 /**
- * Receives encoded frames. .NET implements this once per listener; each snapshot costs exactly one call into .NET,
- * on the listener's thread (the main thread by default).
+ * Receives encoded frames. .NET implements this once per listener; each frame costs exactly one call into .NET, on
+ * the listener's thread (the main thread by default). A frame is one snapshot, but not every snapshot is a frame the
+ * app is to hear of: a query listener in a changes mode sends no frame for some of the snapshots the app isn't
+ * shown, and for others a frame marked as not raised, which .NET applies to the result it keeps without calling the
+ * app (see {@link PeerlessListeners#FRAMES_CHANGES} and docs/wire-format.md).
  */
 public interface FrameSink {
     /**
@@ -17,7 +20,8 @@ public interface FrameSink {
     void onBuffer(@NonNull ByteBuffer buffer);
 
     /**
-     * One encoded snapshot.
+     * One encoded snapshot. For a query listener in a changes mode it may be one the app isn't shown, which the
+     * frame itself says.
      *
      * @param frame  the frame as a {@code byte[]}, in byte-array delivery; {@code null} in direct delivery, where the
      *               frame is bytes {@code [0, length)} of the last buffer passed to {@link #onBuffer}. Typed as

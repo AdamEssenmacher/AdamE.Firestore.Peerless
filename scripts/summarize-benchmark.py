@@ -5,12 +5,14 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.append(str(Path(__file__).resolve().parent))  # python3 -I leaves scripts/ off sys.path
+from frames_proof import frames_told, kinds_apart
 from settle_points import f, group_samples, is_partial, last_settled as settled_before, med, rng, settle_points
 
 run = Path(sys.argv[1])
 mode = next(p.name[: -len("-samples.csv")] for p in run.glob("*-samples.csv"))
 rows = list(csv.DictReader(open(run / f"{mode}-samples.csv")))
 settled = list(csv.DictReader(open(run / f"{mode}-settled.csv")))
+run_text = (run / f"{mode}-run.txt").read_text()
 
 # Write to snapshot fully converted. Runs before the column was renamed call it write_to_callback_ms; step-1 runs
 # (results/android-peered) measured only to callback entry, so their figures are not comparable with this one.
@@ -41,7 +43,25 @@ def cadence_text():
              if (n := cadence(phase)) is not None]
     return "after " + "; ".join(parts) if parts else "no settles after updates"
 
-lines = [f"# {mode} summary", "", (run / f"{mode}-run.txt").read_text().strip().replace("\n", "  \n"), "",
+# The opt-in pattern phases (pattern local,churn,...) have rows of their own. A run without them has the caption it
+# always had.
+PATTERNS = ("local", "local-metadata", "churn", "network", "network-metadata", "limit")
+pattern_caption = [
+    "The *" + "*, *".join(phase for phase in PATTERNS if any(r["phase"] == phase for r in rows)) + "* rows are the",
+    "opt-in pattern phases, their kinds the steps a snapshot came from (the run file's `patterns:` line says what",
+    "each did, and its `event:` lines how each snapshot of the query reached the listener). A *not-raised* row is of",
+    "frames the app was not shown: Peerless applied them to the result it keeps and called nobody. A callback straight",
+    "after a settle point is counted with the rest of its kind here; `scripts/compare-android.py` keeps those apart.",
+] if any(r["phase"] in PATTERNS for r in rows) else []
+
+# A kind of row can hold both kinds of frame in a peerless-changes run, which cost nothing alike. A run from before the
+# run file said which frames its listeners used has the caption and the rows it always had.
+frames_caption = [
+    "A bulk or pattern kind whose callbacks arrived as both kinds of frame has a row for each, named for it",
+    "(*trickle, changes-only* and *trickle, full*), by the run file's `bulk:` and `event:` lines.",
+] if frames_told(mode, run_text, rows) else []
+
+lines = [f"# {mode} summary", "", run_text.strip().replace("\n", "  \n"), "",
          "Per callback, medians with [min–max]. Wall and CPU in ms; alloc in KB.", "",
          "*GREF peak* is the highest .NET-side JNI global reference count seen during the callback (sampled after each",
          "document), as an absolute count: **what an app sees**, since an app never forces the settles this benchmark",
@@ -51,11 +71,12 @@ lines = [f"# {mode} summary", "", (run / f"{mode}-run.txt").read_text().strip().
          f"Cadence: a settle before listening, after the initial snapshot, and {cadence_text()}. *Update, after a settle* rows are the updates that come",
          "straight after a settle point; *update* rows are the rest. The .NET counter excludes ~435 cached",
          "java.lang.Class references that ART's own table (below) includes."
-         + ("" if has_peak else " n/a: this run predates peak sampling."), "",
+         + ("" if has_peak else " n/a: this run predates peak sampling."), *pattern_caption, *frames_caption, "",
          "| phase | docs | kind | n | values | wall ms | main-thread CPU ms | GC pause ms | gen0 GCs | alloc KB | GREF peak | peak over settled | write→done ms |",
          "|---|---:|---|---:|---:|---|---|---|---:|---:|---|---|---:|"]
 # Updates straight after a settle point are their own kind; partial snapshots are left out (listed below).
-groups = group_samples(rows, settles)
+groups = {(phase, size, f"{kind}, {words}" if words else kind): of_kind
+          for (phase, size, kind), group in group_samples(rows, settles).items() for words, of_kind in kinds_apart(group)}
 for (phase, size, kind), group in groups.items():
     lines.append("| " + " | ".join([
         phase, str(size), kind, str(len(group)), str(int(med([f(r, "values") for r in group]))),

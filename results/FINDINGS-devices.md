@@ -1,5 +1,9 @@
 # Peered vs Peerless on phones, .NET 11
 
+Status: these runs measured a build from before changes-only frames became the default for query listeners. "Peerless"
+here means full frames throughout. [What the default costs](changes-only/FINDINGS-default.md) was measured later on the
+same kinds of phone.
+
 Date: 2026-11-29. Pixel 9 Pro XL (Android 17, API 37; 6 runs) and iPhone SE 2nd gen (iOS 27.2.1; 4 runs), NativeAOT,
 two runs per mode. Tables: [Android](android/COMPARISON-devices.md), [iOS](ios/COMPARISON-devices.md). These are a new
 baseline: don't compare their timings with the November 3 emulator and simulator results.
@@ -16,9 +20,10 @@ baseline: don't compare their timings with the November 3 emulator and simulator
 Initial rows are medians of only two samples per mode. Every published run passed its checks.
 
 Each update changes one document, but both modes convert all 1000. An app that reads only `DocumentChanges` from the
-ordinary listener converts just the changed ones. That case wasn't measured. Converting one document through the
+ordinary listener converts just the changed ones. That case wasn't measured here. Converting one document through the
 ordinary binding took a median of 4.2 ms (Pixel) and 4.9 ms (iPhone) in these runs, so such an app would probably beat
-Peerless here.
+these full frames. [Later runs](changes-only/FINDINGS.md) confirmed that, and
+[today's default](changes-only/FINDINGS-default.md) takes less time than such an app when one document changes.
 
 ## What changed in the harness
 
@@ -61,7 +66,9 @@ set from one build.
   Android relaunched the app after a force-stop; `--activity-clear-task` fixed it.
 - **Two peered runs in a row failed the dispose race: no frames for 60 s. Unexplained.** Both used a build from
   between the two launch fixes. The check passed in all six published runs, but it exercises the library's own
-  listener, so an intermittent bug isn't ruled out.
+  listener, so an intermittent bug isn't ruled out. Later: a run that failed the same way was traced to
+  [a backlog in the Firestore emulator](changes-only/FINDINGS-default.md#what-the-dispose-race-timeout-was) that the
+  check itself caused. These two runs' logs are gone, so it can't be confirmed for them.
 
 ## Limits
 

@@ -24,7 +24,7 @@ without affecting signatures.
 | Public API or behavior | Review [the contract and analyzer inventory](mobile-api.md#reviewing-an-api-change), compare against the last shipped baseline and run compatibility scenarios. Move accepted declarations into the shipped baseline in the reviewed release commit. |
 | Firebase, gRPC, SDK or workload update | Refresh [the dependency matrix](../tests/consumers/README.md) and pinned versions. Build minimum and latest consumers on each platform. Verify incompatible overrides, mixed core versions, native linking and startup. |
 | Native boundary | Review callback ownership, thread use, JNI descriptors, exported symbols and layout. Change matching native and managed ABI versions together for incompatible changes. Exercise mismatch and cleanup paths. |
-| Wire format | Follow [the wire specification](wire-format.md). Reserve major changes for incompatibilities. Demonstrate forward skipping for new optional sections. Update fixtures and run both native writers, managed decoding, malformed-input and size-boundary tests. |
+| Wire format | Follow [the wire specification](wire-format.md). Reserve major changes for incompatibilities. Demonstrate forward skipping for new optional sections. Update fixtures and run both native writers, managed decoding by the stateless and the listener's own decoder, malformed-input and size-boundary tests. A change to changes-only frames also needs all three passes of `scripts/test-compatibility.py` on each platform: default, full and changes-only wherever possible. |
 
 ## Hosted CI
 

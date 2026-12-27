@@ -1,5 +1,9 @@
 # An ordinary listener that reads only `DocumentChanges`, against Peerless
 
+Status: this measured a build from before changes-only frames became the default for query listeners. "Peerless" here
+means full frames throughout. [What the default costs now](FINDINGS-default.md) has been measured on the same phones.
+[The wire format](../../docs/wire-format.md#version-11-changes-only-frames) has both kinds.
+
 Date: 2026-12-25. Pixel 9 Pro XL (Android 17, API 37) and iPhone SE 2nd gen (iOS 27.2.1), Release NativeAOT on
 .NET 11, two passing runs per mode per phone, modes alternated. The same plan also ran on an Android emulator and an
 iOS simulator. Tables: [Pixel](android/COMPARISON-devices.md), [iPhone](ios/COMPARISON-devices.md),
@@ -67,8 +71,10 @@ Firestore emulator was loaded (1-minute load 13–190 during the phone runs), so
 
 An internal, off-by-default [prototype](PROTOTYPE.md) has the Android shim send only the changed documents. In
 later runs on the Pixel it took 0.94 ms for a one-document change to 1,000 documents, against 47.6 ms for Peerless
-today and 2.61 ms for the changes-only listener (Android emulator: 0.09, 10.2 and 0.26 ms). It was not built for
-iOS.
+today and 2.61 ms for the changes-only listener (Android emulator: 0.09, 10.2 and 0.26 ms). It was then ported to
+iOS, where it has been run on a simulator but not on an iPhone: 0.08 ms on the simulator, against 11.7 ms for
+Peerless today and 0.96 ms for the changes-only listener. One way for it to keep an out-of-date number is known and
+not closed; it is wider on iOS than on Android (see the prototype's write-up).
 
 ## How the mode is checked
 
@@ -89,7 +95,9 @@ passed. That check exercises Peerless's own listener in every mode, so it is not
 mode. The host's 1-minute load went from 35 to 107 during the run. Its `pending/` files are kept, and its logcat is
 kept locally (not committed). The six runs after it, and a repeat of the failed one (`-r3`), passed the check. This
 matches the two unexplained Pixel timeouts in
-[#72](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/72); its cause was not found here either.
+[#72](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/72); its cause was not found here either. A later
+run that failed the same way was traced to
+[a backlog in the Firestore emulator](FINDINGS-default.md#what-the-dispose-race-timeout-was) that the check itself caused.
 
 ## Reproduction
 

@@ -24,13 +24,26 @@ internal readonly record struct FrameArrival(
     long ArrivedNanos);
 
 /// <summary>
-/// Sees each frame on arrival (before decoding) and after the snapshot callback returns. Internal, for the benchmark.
+/// Sees each frame on arrival (before decoding) and once it has been dealt with. Internal, for the benchmark.
 /// </summary>
+/// <remarks>
+/// Each frame that decodes ends in exactly one of <see cref="Completed"/> and <see cref="Skipped"/>; a frame that
+/// fails to decode ends in neither (the listener's <c>onError</c> runs instead). A snapshot the shim sends no frame
+/// for (a query listener on changes-only frames, for some of the snapshots the app isn't shown) reaches no method.
+/// </remarks>
 internal interface IFrameObserver
 {
     void Arrived(in FrameArrival arrival);
 
+    /// <summary>The frame was decoded and the snapshot callback has returned.</summary>
     void Completed();
+
+    /// <summary>
+    /// The frame was decoded and applied to the result the listener keeps, and the snapshot callback was not called:
+    /// a changes-only frame marked "not raised", for a snapshot Firestore would not have raised to a listener
+    /// registered the way the app asked.
+    /// </summary>
+    void Skipped();
 }
 
 /// <summary>
@@ -50,17 +63,23 @@ internal interface IFrameObserver
 /// The gate's "remove the registration" is <c>adame_peerless_listener_remove</c>. <see cref="ListenerGate.Stop"/> calls
 /// it after leaving the gate's lock, so it never holds the gate while waiting for the shim's. From inside a callback
 /// (<see cref="ListenerGate.Fail"/>), the shim sees its own thread and doesn't wait. What the gate
-/// releases is only the app's snapshot callback and the observer: the handle is the shim's to free.
+/// releases is the decoder, the app's snapshot callback and the observer: the handle is the shim's to free.
 /// </para>
 /// </remarks>
 internal sealed unsafe class FrameReceiver : IDisposable
 {
-    public delegate FirestoreSnapshot FrameDecoder(ReadOnlySpan<byte> frame);
+    /// <summary>
+    /// Decodes one frame. <paramref name="raised"/> says whether the listener is shown the snapshot: always true for
+    /// a document listener and for full frames, false for a changes-only frame marked "not raised", whose result the
+    /// decoder keeps for the next frame to build on.
+    /// </summary>
+    public delegate FirestoreSnapshot FrameDecoder(ReadOnlySpan<byte> frame, out bool raised);
 
     private readonly ListenerGate gate;
-    private readonly FrameDecoder decode;
 
-    // Used only inside the gate, which clears them through ReleaseCallbacks once the listener has stopped.
+    // Used only inside the gate, which clears them through ReleaseCallbacks once the listener has stopped. The decoder
+    // goes too: in changes mode it holds the listener's last result (its QueryFrameState).
+    private FrameDecoder? decode;
     private Action<FirestoreSnapshot>? onSnapshot;
     private IFrameObserver? observer;
 
@@ -80,7 +99,10 @@ internal sealed unsafe class FrameReceiver : IDisposable
 
     // callbackQueue returns the queue Firestore delivers target's callbacks on. It is called only when an early error
     // is posted, after the native listen has started the client (which fixes its settings). Only Start's stack holds
-    // it, so a live listener doesn't keep target alive through it.
+    // it, so a live listener doesn't keep target alive through it. frames is one of Native's Frames values and is
+    // read for a query only: anything but full frames needs a decoder that keeps the listener's last result.
+    // includeMetadataChanges is always what the app asked for: in a changes mode the shim registers with metadata
+    // changes whatever it says, and uses it to decide which snapshots the app is shown.
     public static FrameReceiver Start(
         NSObject target,
         Func<DispatchQueue> callbackQueue,
@@ -89,7 +111,8 @@ internal sealed unsafe class FrameReceiver : IDisposable
         Action<Exception> onError,
         IFrameObserver? observer,
         bool isDocument,
-        bool includeMetadataChanges = false)
+        bool includeMetadataChanges = false,
+        int frames = Native.FramesFull)
     {
         var receiver = new FrameReceiver(decode, onSnapshot, onError, observer);
         GCHandle self = GCHandle.Alloc(receiver);
@@ -99,11 +122,16 @@ internal sealed unsafe class FrameReceiver : IDisposable
         byte* error = stackalloc byte[ErrorCapacity];
         error[0] = 0;
         nint raised = 0;
+        // Full frames go through the entry point every released binding has called; only the changes modes use the
+        // one that takes frames.
         nint created = isDocument
             ? Native.ListenDocument(target.Handle, context, &OnFrame, &OnError, timed, includeMetadataChanges ? 1 : 0,
                 error, ErrorCapacity, &raised)
-            : Native.ListenQuery(target.Handle, context, &OnFrame, &OnError, timed, includeMetadataChanges ? 1 : 0,
-                error, ErrorCapacity, &raised);
+            : frames == Native.FramesFull
+                ? Native.ListenQuery(target.Handle, context, &OnFrame, &OnError, timed, includeMetadataChanges ? 1 : 0,
+                    error, ErrorCapacity, &raised)
+                : Native.ListenQueryFrames(target.Handle, context, &OnFrame, &OnError, timed,
+                    includeMetadataChanges ? 1 : 0, frames, error, ErrorCapacity, &raised);
         GC.KeepAlive(target);
         if (created == 0)
         {
@@ -257,8 +285,8 @@ internal sealed unsafe class FrameReceiver : IDisposable
 
     private void Deliver(nint data, nuint length, FrameTiming? frameTiming)
     {
-        // Completed is reported only for a frame whose Arrived was, so the observer never pairs one frame's arrival
-        // with another's completion.
+        // Completed or Skipped is reported only for a frame whose Arrived was, so the observer never pairs one frame's
+        // arrival with another's end.
         bool arrived = false;
         if (observer is not null && frameTiming is { } timing)
         {
@@ -277,15 +305,26 @@ internal sealed unsafe class FrameReceiver : IDisposable
         // failure. Any decode failure (a bad frame, or OutOfMemoryException on a huge one) fails the listener rather
         // than escaping into the native callback, where it would end the process.
         FirestoreSnapshot snapshot;
+        bool raised;
         try
         {
             if (length > int.MaxValue)
                 throw new PeerlessFormatException("The shim delivered a frame over 2 GB.", 0);
-            snapshot = decode(new ReadOnlySpan<byte>((void*)data, (int)length));
+            snapshot = decode!(new ReadOnlySpan<byte>((void*)data, (int)length), out raised);
         }
         catch (Exception exception)
         {
             gate.Fail(exception);
+            return;
+        }
+
+        // A frame that is not raised has done its work by being decoded: the decoder now holds the result the next
+        // frame builds on. Firestore would not have called a listener registered the way the app asked, so the app's
+        // callback is not called either.
+        if (!raised)
+        {
+            if (arrived)
+                observer!.Skipped();
             return;
         }
 
@@ -294,9 +333,12 @@ internal sealed unsafe class FrameReceiver : IDisposable
             observer!.Completed();
     }
 
-    // The app may keep its handle long after disposing it; that must not keep what the callbacks captured alive.
+    // The callbacks and the decoder too: the app may keep its handle long after disposing it, and that must not keep
+    // what they captured alive, or the last result a changes-mode decoder holds. Nothing decodes afterwards, since the
+    // gate turns every later frame away.
     private void ReleaseCallbacks()
     {
+        decode = null;
         onSnapshot = null;
         observer = null;
     }

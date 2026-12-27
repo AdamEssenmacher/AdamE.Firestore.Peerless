@@ -17,6 +17,7 @@ internal sealed partial class BenchmarkRunner
 
     private IDisposable SubscribeLoad(string collection, bool limited, bool metadata, Action<Sample, object?> receive)
     {
+        checksItself = true;
         using var target = Listening.Collection(collection);
         using var subset = limited ? target.Limit(5) : null;
         Query query = subset ?? target;
@@ -27,12 +28,19 @@ internal sealed partial class BenchmarkRunner
                                         : query.AddSnapshotListener(sampler);
             return new PeeredRegistration(registration, sampler);
         }
+        // A workload is what an app gets: the frames the public overloads choose, which the run file then names.
+        QueryFrames frames = PeerlessListener.ResolveQueryFrames();
+        QueryFrameState? state = frames == QueryFrames.Full ? null : new QueryFrameState();
         var direct = new PeerlessSampler
         {
             WorkloadSink = receive,
-            TimeDispatch = options.Workload is "backlog" or "backlog-reverse"
+            TimeDispatch = options.Workload is "backlog" or "backlog-reverse",
+            Frames = state,
         };
-        return PeerlessListener.Listen(query, direct.OnSnapshot, direct.OnError, Delivery, direct, metadata, direct.TimeDispatch);
+        IDisposable listener = PeerlessListener.Listen(query, direct.OnSnapshot, direct.OnError, Delivery, direct, metadata,
+            direct.TimeDispatch, frames, state);
+        return new NotedRegistration(listener,
+            () => workloadFrames.Add(FramesName(frames), state, direct.FramesArrived, direct.SkippedCallbacks));
     }
 
     private async Task<DisplayWatch> WatchDisplay(DisplayIntervals ticks)

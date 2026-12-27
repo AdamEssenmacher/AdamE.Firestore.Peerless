@@ -54,10 +54,11 @@ internal sealed class TestFrameEncoder
     /// <summary>
     /// A changes-only frame (kind 3). <paramref name="carried"/> holds the added and modified documents in the order
     /// the changes use them; an index of -1 means none, and a change's type follows from which index is missing.
+    /// With <paramref name="raised"/> false the frame's "not raised" flag is set.
     /// </summary>
     public static byte[] Changes(
         FirestoreSnapshotMetadata metadata, IReadOnlyList<FirestoreDocument> carried, uint sequence, int baseCount,
-        int newCount, IReadOnlyList<(int OldIndex, int NewIndex)> changes)
+        int newCount, IReadOnlyList<(int OldIndex, int NewIndex)> changes, bool raised = true)
     {
         var encoder = new TestFrameEncoder();
         encoder.Header(Wire.FrameKind.QueryChanges, minor: Wire.ChangesMinorVersion);
@@ -70,7 +71,7 @@ internal sealed class TestFrameEncoder
         });
         encoder.Section(Wire.Section.Changes, section =>
         {
-            section.ChangesPrefix(sequence, baseCount, newCount, changes.Count);
+            section.ChangesPrefix(sequence, baseCount, newCount, changes.Count, raised ? (byte)0 : Wire.ChangesFlags.NotRaised);
             foreach ((int oldIndex, int newIndex) in changes)
                 section.Change(oldIndex, newIndex);
         });
@@ -107,9 +108,12 @@ internal sealed class TestFrameEncoder
     public TestFrameEncoder Sequence(uint sequence) =>
         Section(Wire.Section.Changes, section => section.Int32(unchecked((int)sequence)));
 
-    /// <summary>The start of a changes section's content, before its changes.</summary>
-    public TestFrameEncoder ChangesPrefix(uint sequence, int baseCount, int newCount, int changeCount) =>
-        Int32(unchecked((int)sequence)).Varint(baseCount).Varint(newCount).Varint(changeCount);
+    /// <summary>
+    /// The start of a changes section's content, before its changes: the sequence, the flags byte (0 unless the frame
+    /// is not raised) and the three counts.
+    /// </summary>
+    public TestFrameEncoder ChangesPrefix(uint sequence, int baseCount, int newCount, int changeCount, byte flags = 0) =>
+        Int32(unchecked((int)sequence)).Byte(flags).Varint(baseCount).Varint(newCount).Varint(changeCount);
 
     /// <summary>One change. An index of -1 means none: no old index is an addition, no new index a removal.</summary>
     public TestFrameEncoder Change(int oldIndex, int newIndex)
