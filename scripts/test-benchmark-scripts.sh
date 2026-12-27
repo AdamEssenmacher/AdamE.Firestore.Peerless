@@ -2,7 +2,7 @@
 # Tests the benchmark runner scripts' device-free parts: the shared checks (scripts/lib/benchmark-checks.sh), the
 # logcat buffer-size helpers (scripts/lib/logcat-buffers.sh), and run-android-benchmark.sh end to end against a fake
 # adb (with dotnet, curl and the APK lookup stubbed), to see which logcat buffers it enlarges and that it puts each one
-# back. Needs only bash and python3; runs in about a second.
+# back. Needs only bash, git and python3; runs in about a second.
 #
 # Usage: scripts/test-benchmark-scripts.sh
 set -euo pipefail
@@ -996,6 +996,28 @@ error="$(python3 -I "$root/scripts/compare-ios.py" "$work/empty.md" "$pending" 2
 expect "all pending status" 1 "$status"
 expect "all pending error" "No run folders (with a *-samples.csv) given." "$error"
 [ ! -e "$work/empty.md" ] || fail "all pending produced a report"
+# --- fetch-benchmark-runs.sh ---------------------------------------------------------------------------------------
+# A run folder that is tracked as well as published keeps a change made here, and one that is only published arrives,
+# on a first fetch and on a second.
+fetched="$work/fetch"
+tracked_run="$fetched/results/android/20990101-000000-tracked-r1"
+published_run="$fetched/results/android/20990101-000001-published-r1"
+mkdir -p "$fetched/scripts" "$tracked_run" "$published_run"
+cp "$root/scripts/fetch-benchmark-runs.sh" "$fetched/scripts/"
+echo published > "$tracked_run/host.txt"
+echo published > "$published_run/host.txt"
+fetch_git() { git -C "$fetched" -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false "$@"; }
+fetch_git init --quiet
+fetch_git add results
+fetch_git commit --quiet -m "The published runs"
+fetch_git rev-parse HEAD > "$fetched/results/runs.ref"
+fetch_git rm -r --quiet results/android/20990101-000001-published-r1
+echo "changed here" > "$tracked_run/host.txt"
+for fetch in first second; do
+  "$fetched/scripts/fetch-benchmark-runs.sh" > /dev/null || fail "fetch-benchmark-runs.sh failed on the $fetch fetch"
+  expect "the $fetch fetch keeps a change to a tracked run file" "changed here" "$(cat "$tracked_run/host.txt")"
+  expect "the $fetch fetch brings a published run file" "published" "$(cat "$published_run/host.txt" 2>/dev/null || true)"
+done
 [ ! -d "$root/scripts/__pycache__" ] || fail "a script left scripts/__pycache__ behind"
 
 if [ "$failures" -gt 0 ]; then echo "$failures check(s) failed" >&2; exit 1; fi
