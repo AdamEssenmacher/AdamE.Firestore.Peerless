@@ -1,0 +1,22 @@
+mode: peerless-direct
+launchId: 735d18403afd474ca29a02ae6d209609
+traceRace: False
+project: demo-peerless
+emulator: 127.0.0.1:8381
+runtime: .NET 11.0.1
+nativeAot: True
+device: Pixel 9 Pro XL API 37 arm64-v8a
+byteArrayCopy: counted
+sizes: 1000,5000,10000
+updatesPerSize: 20
+singleUpdates: 50
+stopwatchFrequency: 1000000000
+gc: server=False latency=NoGCRegion available=16340099072
+verify: identical (11 documents, 465 values)
+disposeRace: ok (20 disposals from the thread pool while frames arrived, 10 of them while a callback was running; one from inside a callback)
+refusedListen: ok (IllegalStateException: The client has already been terminated); settled GREFs before 74, after 10 refused listens 76
+queryFrames: warmup-10: full; full 4, changes-only 0, not raised 0, skipped callbacks 0
+queryFrames: query-1000: full; full 21, changes-only 0, not raised 0, skipped callbacks 0
+queryFrames: query-5000: full; full 21, changes-only 0, not raised 0, skipped callbacks 0
+queryFrames: query-10000: full; full 21, changes-only 0, not raised 0, skipped callbacks 0
+outcome: completed

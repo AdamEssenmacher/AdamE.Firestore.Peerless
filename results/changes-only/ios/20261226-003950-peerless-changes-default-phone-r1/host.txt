@@ -1,0 +1,9 @@
+launchId: a7ab2275834640c3b55398a38e91b99a
+commit: ec769abc28f28e00523412be1c3e9e40b20abac6
+mode: peerless-changes
+emulator: 192.168.0.102:8281
+device: iPhone SE (iPhone12,8), iOS 27.2.1
+outcome: done
+build args: none
+host load before:  0:40  up 7 days,  4:01, 1 user, load averages: 12.33 12.00 35.70
+host load after:  0:42  up 7 days,  4:04, 1 user, load averages: 98.46 39.20 42.19

@@ -1,0 +1,9 @@
+launchId: 2dc29064462b4c39a239236af58f6d5a
+commit: 3b0e2a5de8b0859fd2af85e4baf3d0f20eccfe1e
+mode: peerless-changes
+emulator: 127.0.0.1:8181
+simulator: iPhone17,3, iOS 27.2
+outcome: done
+build args: -m:1
+host load before: 17:02  up 6 days, 20:24, 1 user, load averages: 37.56 38.33 41.52
+host load after: 17:03  up 6 days, 20:25, 1 user, load averages: 92.64 53.14 46.74
