@@ -43,6 +43,47 @@ public sealed class FirestoreRequestTests
         Assert.Empty(json.RootElement[1].GetProperty("fields").EnumerateObject());
     }
 
+    // The exact JSON that Convert in PeerlessMacNative.m reads: a tag it doesn't know is refused there, and an untagged
+    // value is stored as the plain number, text or list it looks like.
+    public static TheoryData<FirestoreValue, string> EncodedValues => new()
+    {
+        { FirestoreValue.Null, "null" },
+        { FirestoreValue.FromBoolean(true), "true" },
+        { FirestoreValue.FromBoolean(false), "false" },
+        { FirestoreValue.FromInteger(long.MinValue), "-9223372036854775808" },
+        { FirestoreValue.FromInteger(long.MaxValue), "9223372036854775807" },
+        { FirestoreValue.FromString("open"), "\"open\"" },
+        { FirestoreValue.FromDouble(1.75), """{"double":"1.75"}""" },
+        // Untagged, a whole double would be stored as an integer.
+        { FirestoreValue.FromDouble(2), """{"double":"2"}""" },
+        { FirestoreValue.FromDouble(-0.0), """{"double":"-0"}""" },
+        { FirestoreValue.FromDouble(double.Epsilon), """{"double":"5E-324"}""" },
+        { FirestoreValue.FromDouble(double.NaN), """{"double":"NaN"}""" },
+        { FirestoreValue.FromDouble(double.NegativeInfinity), """{"double":"-Infinity"}""" },
+        { FirestoreValue.FromReference("rooms/lobby"), """{"reference":"rooms/lobby"}""" },
+        // Before 1970 the seconds are negative and the nanoseconds still count up.
+        { FirestoreValue.FromTimestamp(new FirestoreTimestamp(-1, 999_999_999)), """{"timestamp":[-1,999999999]}""" },
+        { FirestoreValue.FromArray(new FirestoreArray([])), "[]" },
+        {
+            FirestoreValue.FromArray(new FirestoreArray([FirestoreValue.FromInteger(1),
+                FirestoreValue.FromTimestamp(new FirestoreTimestamp(5, 6)), FirestoreValue.Null])),
+            """[1,{"timestamp":[5,6]},null]"""
+        },
+    };
+
+    [Theory]
+    [MemberData(nameof(EncodedValues), DisableDiscoveryEnumeration = true)]
+    public void Encodes_each_kind_of_value_the_same_in_a_write_and_a_filter(FirestoreValue value, string expected)
+    {
+        var field = KeyValuePair.Create("value", value);
+        using var batch = JsonDocument.Parse(
+            FirestoreRequest.Batch([new FirestoreWrite("items/a", FirestoreWriteKind.Set, [field])]));
+        using var query = JsonDocument.Parse(FirestoreRequest.Query(new FirestoreQuery([field])));
+
+        Assert.Equal(expected, batch.RootElement[0].GetProperty("fields").GetProperty("value").GetRawText());
+        Assert.Equal(expected, query.RootElement.GetProperty("filters")[0][1].GetRawText());
+    }
+
     [Fact]
     public void Rejects_descending_order_without_an_order_field() =>
         Assert.Throws<ArgumentException>(() => FirestoreRequest.Query(new FirestoreQuery([], Descending: true)));
