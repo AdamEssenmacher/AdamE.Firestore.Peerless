@@ -1,0 +1,42 @@
+phase,size,point,peers,peers_alive,heap_bytes,largest_kinds
+warmup,10,before-listen,5,5,707392,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+warmup,10,after-initial,6,6,831472,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+warmup,10,after-update-1,6,6,694864,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+warmup,10,after-update-2,6,6,779040,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+warmup,10,after-update-3,6,6,863656,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+warmup,10,after-remove,5,5,866184,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+query,10,before-listen,5,5,648688,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+query,10,after-initial,6,6,788568,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+query,10,after-update-5,6,6,681176,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+query,10,after-update-10,6,6,688504,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+query,10,after-update-15,6,6,703704,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+query,10,after-update-20,6,6,687968,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+query,10,after-remove,5,5,690264,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+query,100,before-listen,5,5,811384,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+query,100,after-initial,6,6,1609592,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+query,100,after-update-5,6,6,1319464,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+query,100,after-update-10,6,6,1311520,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+query,100,after-update-15,6,6,1309080,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+query,100,after-update-20,6,6,1325296,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+query,100,after-remove,5,5,1335816,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+query,500,before-listen,5,5,840984,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+query,500,after-initial,6,6,4686336,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+query,500,after-update-5,6,6,4181888,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+query,500,after-update-10,6,6,4175072,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+query,500,after-update-15,6,6,4166392,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+query,500,after-update-20,6,6,4166624,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+query,500,after-remove,5,5,4168920,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+query,1000,before-listen,5,5,1028768,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+query,1000,after-initial,6,6,8691296,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+query,1000,after-update-5,6,6,7704880,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+query,1000,after-update-10,6,6,7704472,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+query,1000,after-update-15,6,6,7712672,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+query,1000,after-update-20,6,6,7703936,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 CollectionReference
+query,1000,after-remove,5,5,7730904,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+document,1,before-listen,5,5,645696,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+document,1,after-initial,6,6,717248,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 DocumentReference
+document,1,after-update-12,6,6,664920,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 DocumentReference
+document,1,after-update-24,6,6,667688,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 DocumentReference
+document,1,after-update-36,6,6,649056,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 DocumentReference
+document,1,after-update-48,6,6,649768,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore; 1 DocumentReference
+document,1,after-remove,5,5,701760,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore

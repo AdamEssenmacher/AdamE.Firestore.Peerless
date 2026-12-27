@@ -1,0 +1,6 @@
+outcome: done
+device: iPhone SE (iPhone12,8), iOS 27.2.1
+emulator: 192.168.0.76:8181 (over Wi-Fi)
+build args: none
+host load before: 16:01  up 1 day,  6:04, 1 user, load averages: 73.81 184.24 183.47
+host load after: 16:03  up 1 day,  6:06, 1 user, load averages: 117.40 166.22 176.45
