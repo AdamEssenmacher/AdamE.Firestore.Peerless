@@ -61,8 +61,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      # 12266719 is command-line tools 16.0, which the macOS image has. The action downloads any other version on every
+      # run (its own default is 22.0), so change this when the image's version changes.
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
+          cmdline-tools-version: '12266719'
           packages: 'platform-tools platforms;android-36 platforms;android-37.0 build-tools;36.0.0 ndk;28.2.13676358'
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
         with:
