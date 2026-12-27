@@ -106,13 +106,11 @@ static FIRFieldPath *FieldPath(NSString *name) {
     return [[FIRFieldPath alloc] initWithFields:[name componentsSeparatedByString:@"."]];
 }
 
+// Runs `callback` later on Firestore's callback queue, where a caller on that (serial) queue has returned first. It
+// doesn't go through the main queue, because a host with a queue of its own may never run the main loop.
 MacExport void adame_peerless_mac_post(void *context, void (*callback)(void *)) {
     @autoreleasepool {
-        dispatch_queue_t queue = [FIRFirestore firestore].settings.dispatchQueue;
-        dispatch_queue_t main = dispatch_get_main_queue();
-        dispatch_block_t deliver = ^{ callback(context); };
-        if (queue == main) dispatch_async(main, deliver);
-        else dispatch_async(main, ^{ dispatch_async(queue, deliver); });
+        dispatch_async([FIRFirestore firestore].settings.dispatchQueue, ^{ callback(context); });
     }
 }
 

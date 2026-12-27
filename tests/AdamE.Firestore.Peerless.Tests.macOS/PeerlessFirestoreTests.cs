@@ -79,6 +79,33 @@ public sealed class PeerlessFirestoreTests
         AssertNativeError(reported, domain, code, codeName);
     }
 
+    // Nothing here runs the main loop, as in a console host that gives Firestore a queue of its own.
+    [Fact]
+    public void A_failure_from_before_listening_returned_arrives_on_the_callback_queue()
+    {
+        Exception? reported = null;
+        Host.FailNextListenerEarly(FirestoreDomain, 7, "Refusé.");
+        using var listener = Host.Client.ListenToDocument("rooms/lobby", static _ => { }, error => reported = error);
+        var early = reported;
+
+        Host.ResumeCallbacks();
+
+        Assert.Null(early);
+        AssertNativeError(reported, FirestoreDomain, FirestoreListenErrorCode.PermissionDenied, "PermissionDenied");
+    }
+
+    [Fact]
+    public void Disposing_first_cancels_a_failure_from_before_listening_returned()
+    {
+        Exception? reported = null;
+        Host.FailNextListenerEarly(FirestoreDomain, 7, "Refusé.");
+        Host.Client.ListenToDocument("rooms/lobby", static _ => { }, error => reported = error).Dispose();
+
+        Host.ResumeCallbacks();
+
+        Assert.Null(reported);
+    }
+
     [Theory]
     [MemberData(nameof(NativeErrors))]
     public async Task A_rejected_batch_reports_the_native_error(string domain, long nativeCode,

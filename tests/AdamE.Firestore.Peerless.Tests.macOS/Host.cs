@@ -31,6 +31,14 @@ internal static unsafe class Host
     public static void FailCapturedListener(string domain, long code, string message) =>
         SendError("fail_captured_listener", domain, code, message);
 
+    /// <summary>The next listener fails before its native registration returns, and the callback queue then stands still
+    /// until <see cref="ResumeCallbacks"/>.</summary>
+    public static void FailNextListenerEarly(string domain, long code, string message) =>
+        SendError("fail_next_listener_early", domain, code, message);
+
+    /// <summary>Returns once everything already posted to the callback queue has run.</summary>
+    public static void ResumeCallbacks() => ((delegate* unmanaged<void>)Export("resume_callbacks"))();
+
     public static void RejectNextBatch(string domain, long code, string message) =>
         SendError("reject_next_batch", domain, code, message);
 
