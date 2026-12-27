@@ -41,10 +41,10 @@ kotlin {
 }
 
 dependencies {
-    // Matches the native SDK inside Xamarin.Firebase.Firestore 126.0.2.4; the app supplies it at runtime.
-    compileOnly("com.google.firebase:firebase-firestore:26.0.2")
+    // Matches the native SDK inside AdamE.Firebase.Android.Firestore 127.3.0-preview.1; the app supplies it at runtime.
+    compileOnly("com.google.firebase:firebase-firestore:27.3.0")
 
-    testImplementation("com.google.firebase:firebase-firestore:26.0.2")
+    testImplementation("com.google.firebase:firebase-firestore:27.3.0")
     testImplementation("junit:junit:4.13.2")
 }
 

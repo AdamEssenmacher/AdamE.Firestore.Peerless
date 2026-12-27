@@ -15,7 +15,7 @@ from package_assets import AAR, XC, validate
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = "AdamE.Firestore.Peerless"
-FIRESTORE = "Xamarin.Firebase.Firestore"
+FIRESTORE = "AdamE.Firebase.Android.Firestore"
 VERSION = "0.1.0-preview.dependencytest"
 
 
@@ -147,8 +147,8 @@ def check(root, platform, feed):
     expected = {CORE: f"[{VERSION}]"}
     conflicts = {CORE: "1.0.0"}
     if platform == "Android":
-        expected[FIRESTORE] = "[126.0.2.4,127.0.0)"
-        conflicts[FIRESTORE] = "127.0.0"
+        expected[FIRESTORE] = "[127.3.0-preview.1,128.0.0)"
+        conflicts[FIRESTORE] = "128.0.0"
         expected["Xamarin.Grpc.Core"] = "1.82.0.2"
     elif platform == "iOS":
         expected["AdamE.Firebase.iOS.CloudFirestore"] = "12.18.0"
@@ -231,6 +231,23 @@ def check(root, platform, feed):
             if not result.returncode or not any(diagnostic in line and version in line
                                                  for line in result.stdout.splitlines()):
                 sys.exit(f"Expected {diagnostic} for a direct reference to {name} {version}")
+
+    if platform == "Android":
+        # Microsoft's bindings hold the same Java classes. Either one next to ours must stop the build here, with its
+        # name, and one kept out of the app the way the README says must not.
+        for name in ("Xamarin.Firebase.Firestore", "Xamarin.Firebase.ProtoliteWellKnownTypes"):
+            with ZipFile(feed / f"{name}.99.0.0.nupkg", "w") as archive:
+                archive.writestr(f"lib/net11.0/{name}.dll", b"metadata-only test asset")
+                archive.writestr(f"{name}.nuspec", f"""<package><metadata>
+<id>{name}</id><version>99.0.0</version><authors>test</authors>
+<description>Duplicate binding fixture</description></metadata></package>""")
+            restore(f'<PackageReference Include="{name}" Version="99.0.0" />').check_returncode()
+            result = resolve()
+            if not result.returncode or not any("PEERLESS004" in line and f"{name} 99.0.0" in line
+                                                 for line in result.stdout.splitlines()):
+                sys.exit(f"Expected PEERLESS004 with {name} in the app")
+            restore(f'<PackageReference Include="{name}" Version="99.0.0" ExcludeAssets="all" />').check_returncode()
+            resolve().check_returncode()
 
 
 if __name__ == "__main__":

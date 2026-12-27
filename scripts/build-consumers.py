@@ -20,7 +20,7 @@ CORE = "AdamE.Firestore.Peerless"
 # The latest row is intentionally pinned. Refresh it alongside the evidence in
 # tests/consumers/README.md so CI changes only after a reviewed binding update.
 BINDINGS = {
-    "Android": ("Xamarin.Firebase.Firestore", "126.0.2.4", "126.0.2.5"),
+    "Android": ("AdamE.Firebase.Android.Firestore", "127.3.0-preview.1", "127.3.0-preview.1"),
     "iOS": ("AdamE.Firebase.iOS.CloudFirestore", "12.18.0", "12.19.3.1"),
 }
 

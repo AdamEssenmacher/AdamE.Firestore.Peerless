@@ -1,5 +1,13 @@
 package com.adame.firestore.peerless
 
+import com.google.firebase.firestore.Blob
+import com.google.firebase.firestore.BsonObjectId
+import com.google.firebase.firestore.BsonTimestamp
+import com.google.firebase.firestore.Decimal128Value
+import com.google.firebase.firestore.Int32Value
+import com.google.firebase.firestore.MaxKey
+import com.google.firebase.firestore.MinKey
+import com.google.firebase.firestore.RegexValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -95,6 +103,28 @@ class FrameWriterTest {
         val frame = encode { it.writeValue(7) } // java.lang.Integer: not something getData() returns.
         assertEquals(FrameWriter.TAG_UNSUPPORTED.toInt(), frame[0].toInt())
         assertEquals("java.lang.Integer", String(frame.copyOfRange(2, frame.size), Charsets.UTF_8))
+    }
+
+    // The types Firestore 27 added. The format has no tags for them, so they must not pass for a similar kind.
+    @Test
+    fun bsonValuesAreWrittenAsUnsupportedWithTheirClassNames() {
+        val values = listOf(MinKey.instance(), MaxKey.instance(), RegexValue("a", "i"), Int32Value(7),
+            BsonObjectId("507f191e810c19729de860ea"), BsonTimestamp(1, 2), Decimal128Value("1.5"))
+        for (value in values) {
+            val frame = encode { it.writeValue(value) }
+            assertEquals(FrameWriter.TAG_UNSUPPORTED.toInt(), frame[0].toInt())
+            assertEquals(value.javaClass.name, String(frame.copyOfRange(2, frame.size), Charsets.UTF_8))
+        }
+    }
+
+    @Test
+    fun onlyABlobWithoutABsonSubtypeIsWrittenAsBytes() {
+        val plain = encode { it.writeValue(Blob.fromBytes(byteArrayOf(5, 6))) }
+        assertEquals(bytes(FrameWriter.TAG_BYTES.toInt(), 2, 5, 6), plain.toList())
+        val subtyped = encode { it.writeValue(Blob.createBsonBinary(128, byteArrayOf(5, 6))) }
+        assertEquals(FrameWriter.TAG_UNSUPPORTED.toInt(), subtyped[0].toInt())
+        assertEquals("com.google.firebase.firestore.Blob",
+            String(subtyped.copyOfRange(2, subtyped.size), Charsets.UTF_8))
     }
 
     @Test

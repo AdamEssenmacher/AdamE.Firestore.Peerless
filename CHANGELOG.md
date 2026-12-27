@@ -30,6 +30,10 @@ covers compatibility, qualification and rollback.
 - Detect unsupported values explicitly. Handle terminal errors by creating a new registration after recovery.
 - Validate exact core versions and compatible Firestore binding majors during a standard NuGet build.
 
+- The Android package uses Firestore 27.3, through `AdamE.Firebase.Android.Firestore`, an unofficial fork of Microsoft's
+  binding. An app can't also contain Microsoft's `Xamarin.Firebase.Firestore`: the build stops with PEERLESS004. See
+  [what to do when another package brings it in](src/MobileREADME.md#if-another-package-uses-microsofts-firestore-binding).
+
 ### Adoption
 
 Start with a single listener and retain a switch back to the ordinary binding. Dispose the old registration
@@ -42,7 +46,8 @@ before enabling the replacement. Review [listener ownership and threading](docs/
 - There is no equivalent of `DocumentChanges`, `ListenSource`, `ServerTimestampBehavior`, or Android's executor and
   activity-scoped listeners. The [migration guide](src/MobileREADME.md#what-peerless-does-not-support) lists the
   alternatives.
-- Vector values arrive as `Unsupported`, with only their type name.
+- Vector values arrive as `Unsupported`, with only their type name. So do the BSON types that Firestore 27 adds on
+  Android, and bytes that carry a BSON subtype.
 - On Android, encoding a very large result can run out of memory where the ordinary listener would not. A
   failure caught during encoding stops the listener with an error.
 - Document listeners, and query listeners that use full frames, transfer the full snapshot on every callback,

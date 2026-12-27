@@ -155,7 +155,8 @@ map-body = count:varint (key:string value)*count
   **doubles** are what it reports as a double. Neither is ever converted into the other. An unsigned `NSNumber` above
   the `i64` range (which Firestore doesn't produce) is written as unsupported rather than wrapped.
 - Anything else, for example `VectorValue` or a future SDK type, is written as **unsupported** with the platform's
-  class name (on Android, `getClass().getName()`).
+  class name (on Android, `getClass().getName()`). That includes the BSON types Firestore 27 added on Android, and a
+  `Blob` with a nonzero BSON subtype, which the bytes tag can't carry.
 
 ## Version 1.1: changes-only frames
 

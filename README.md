@@ -2,7 +2,7 @@
 
 Firestore snapshot listening for .NET on Android, iOS, and macOS, without a managed peer per value.
 
-With the ordinary bindings (`Xamarin.Firebase.Firestore`, `AdamE.Firebase.iOS.CloudFirestore`), every document, map,
+With the ordinary bindings (`AdamE.Firebase.Android.Firestore`, `AdamE.Firebase.iOS.CloudFirestore`), every document, map,
 boxed number and list item that crosses into .NET becomes a peer object: a JNI global reference held until GC on
 Android, and an `NSObject` peer plus an `objc_msgSend` per call on iOS. Peerless moves that walk into small native shims
 (a Kotlin/Java AAR on Android, an Objective-C/Swift xcframework on iOS). Each shim owns the Firestore listener,
@@ -67,10 +67,11 @@ Use `GeneratePackageOnBuild=true` only with `dotnet build`, since it skips the b
 `dotnet pack`. Ordinary builds keep the incremental shim build.
 
 The Android, iOS and macOS packages require the exact same core version because they use internal core APIs.
-The Android shim targets Firestore 26 and the package constrains `Xamarin.Firebase.Firestore` to
-`[126.0.2.4,127)`. A direct package reference in your app can override these constraints. NuGet normally
+The Android shim targets Firestore 27 and the package constrains `AdamE.Firebase.Android.Firestore` to
+`[127.3.0-preview.1,128)`. That binding is an unofficial fork of Microsoft's `Xamarin.Firebase.Firestore`, which stays
+at Firestore 26, and an app [can't contain both](src/MobileREADME.md#if-another-package-uses-microsofts-firestore-binding). A direct package reference in your app can override these constraints. NuGet normally
 reports NU1608 as a warning. On Android and iOS, Peerless also checks the resolved packages during the
-build and rejects a mismatched core or Firebase binding major before compilation. See the
+build and rejects a mismatched core, a mismatched Firebase binding major or both Android bindings before compilation. See the
 [mobile dependency matrix](tests/consumers/README.md#mobile-dependency-matrix) for tested versions,
 diagnostics and reproduction. To fail restore on NU1608, add the following to your app project.
 
@@ -207,6 +208,9 @@ starts an isolated demo emulator with temporary test rules for one random fixtur
 access changes without authentication and are unsuitable for deployment.
 
 ## Benchmarks (Android)
+
+The published Android results were measured with Firestore 26.0.2, through Microsoft's `Xamarin.Firebase.Firestore`.
+Peerless has since moved to Firestore 27.3.
 
 The benchmark app seeds collections of 10, 100, 500 and 1000 realistic documents (16 fields: strings, longs, doubles, a
 bool, timestamps, a reference, arrays, and maps nested two deep). It listens to each collection and converts its

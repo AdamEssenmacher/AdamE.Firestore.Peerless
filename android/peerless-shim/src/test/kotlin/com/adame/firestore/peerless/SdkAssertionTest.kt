@@ -1,11 +1,10 @@
 package com.adame.firestore.peerless
 
 import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentSnapshots
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.RecordingDocument
 import com.google.firebase.firestore.RecordingQuery
 import com.google.firebase.firestore.UserDataReader
-import com.google.firebase.firestore.core.View
 import com.google.firebase.firestore.model.DatabaseId
 import com.google.firebase.firestore.model.DocumentCollections
 import com.google.firebase.firestore.model.DocumentKey
@@ -32,16 +31,16 @@ import com.google.firebase.firestore.core.Query as CoreQuery
 class SdkAssertionTest {
     @Test
     fun aDocumentListenerReportsAnAssertionOfTheSdk() {
-        val document = RecordingDocument(DocumentKey.fromPathString("items/a"), FIRESTORE)
         val sink = Sink()
-        PeerlessListeners.listen(document, sink, PeerlessListeners.DELIVERY_BYTE_ARRAY, false, false)
+        val listener = PeerlessListeners.documentListener(sink, PeerlessListeners.DELIVERY_BYTE_ARRAY, false)
+        fun raise(document: MutableDocument) = listener.onEvent(DocumentSnapshots.of(document, FIRESTORE), null)
 
-        document.raise(unreadable("a"))
+        raise(unreadable("a"))
         sink.assertOneAssertionReported()
         assertEquals(0, sink.frames.size)
 
         // .NET has stopped the listener by now. If a snapshot did follow, nothing of the failed one would be in it.
-        document.raise(doc("a", "readable"))
+        raise(doc("a", "readable"))
         val fresh = FrameWriter().apply {
             writeHeader(FrameWriter.KIND_DOCUMENT)
             writeMetadataSection(false, false)
@@ -62,7 +61,7 @@ class SdkAssertionTest {
         for (frames in modes) {
             val core = CoreQuery.atPath(ResourcePath.fromString("items"))
             val query = RecordingQuery(core, FIRESTORE)
-            val view = View(core, DocumentKey.emptyKeySet())
+            val view = SdkViews.of(core)
             val sink = Sink()
             PeerlessListeners.listen(query, sink, PeerlessListeners.DELIVERY_BYTE_ARRAY, false, false, frames)
             fun raise(vararg documents: MutableDocument) {
@@ -93,17 +92,17 @@ class SdkAssertionTest {
     @Test
     fun anAssertionErrorOutOfTheSinkIsNotCaught() {
         val thrown = AssertionError("the app's own")
-        val document = RecordingDocument(DocumentKey.fromPathString("items/a"), FIRESTORE)
         val documentSink = Sink(thrown)
-        PeerlessListeners.listen(document, documentSink, PeerlessListeners.DELIVERY_BYTE_ARRAY, false, false)
-        assertSame(thrown, assertThrows(AssertionError::class.java) { document.raise(doc("a", "readable")) })
+        val listener = PeerlessListeners.documentListener(documentSink, PeerlessListeners.DELIVERY_BYTE_ARRAY, false)
+        val read = DocumentSnapshots.of(doc("a", "readable"), FIRESTORE)
+        assertSame(thrown, assertThrows(AssertionError::class.java) { listener.onEvent(read, null) })
         assertEquals(0, documentSink.errors.size)
 
         val core = CoreQuery.atPath(ResourcePath.fromString("items"))
         val query = RecordingQuery(core, FIRESTORE)
         val querySink = Sink(thrown)
         PeerlessListeners.listen(query, querySink, PeerlessListeners.DELIVERY_BYTE_ARRAY, false, false)
-        val view = View(core, DocumentKey.emptyKeySet())
+        val view = SdkViews.of(core)
         val a = doc("a", "readable")
         val changes = view.computeDocChanges(DocumentCollections.emptyDocumentMap().insert(a.key, a))
         val snapshot = checkNotNull(view.applyChanges(changes).snapshot)
@@ -165,7 +164,7 @@ class SdkAssertionTest {
         // tests' runtime classpath only, so its classes can't be named here.
         fun unreadable(id: String): MutableDocument {
             val fields = READER.parseSetData(mapOf("text" to "v")).data
-            val value = Values::class.java.getField("MAX_VALUE").get(null)
+            val value = Values::class.java.getField("INTERNAL_MAX_VALUE").get(null)
             ObjectValue::class.java
                 .getMethod("set", FieldPath::class.java, Class.forName("com.google.firestore.v1.Value"))
                 .invoke(fields, FieldPath.fromSingleSegment("unknown"), value)

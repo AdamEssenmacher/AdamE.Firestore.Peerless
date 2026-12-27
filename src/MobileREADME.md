@@ -13,7 +13,7 @@ The core package alone provides the value model and decoder for shared code.
 
 | App target | Package | Minimum OS | Firebase binding |
 | --- | --- | --- | --- |
-| net11.0-android | AdamE.Firestore.Peerless.Android | API 24 | Xamarin.Firebase.Firestore 126.0.2.4 or newer 126.x |
+| net11.0-android | AdamE.Firestore.Peerless.Android | API 24 | AdamE.Firebase.Android.Firestore 127.3.0-preview.1 or newer 127.x |
 | net11.0-ios | AdamE.Firestore.Peerless.iOS | iOS 15 | AdamE.Firebase.iOS.CloudFirestore 12.18.0 or newer 12.x |
 
 Use the .NET 11 Android or iOS workload. NativeAOT is optional. The tested Release
@@ -66,9 +66,32 @@ reference, restore reports NU1608 and the Android build stops with
 `JAVA0000: Type androidx.fragment.app.FragmentKt is defined multiple times`.
 
 Fragment.Ktx must match the Fragment version your other packages need. Version 1.9.1
-works with Firestore bindings 126.0.2.4 and 126.0.2.5. If restore later fails with NU1107
+works with Firestore binding 127.3.0-preview.1. If restore later fails with NU1107
 for `Xamarin.AndroidX.Fragment`, raise Fragment.Ktx to the highest Fragment version named
 in that error.
+
+### If another package uses Microsoft's Firestore binding
+
+On Android, Peerless uses `AdamE.Firebase.Android.Firestore`, an unofficial fork of Microsoft's
+`Xamarin.Firebase.Firestore` with a newer Firestore. Both contain an assembly with the same name and
+the same Java classes, so an app can have only one. If both are there, the build stops with
+PEERLESS004. Replace your own reference to `Xamarin.Firebase.Firestore`. Your code keeps the same
+namespaces and types.
+
+If another package brings it in, keep Microsoft's copies out of the app, using the versions the
+error names:
+
+```xml
+<PackageReference Include="Xamarin.Firebase.Firestore" Version="126.0.2.5" ExcludeAssets="all" />
+<PackageReference Include="Xamarin.Firebase.ProtoliteWellKnownTypes" Version="118.0.1.7" ExcludeAssets="all" />
+```
+
+The other package then runs on Firestore 27, which it was not built for. Test the parts of the app
+that use it.
+
+If the error names only `Xamarin.Firebase.ProtoliteWellKnownTypes`, another Firebase package such as
+Performance Monitoring or In-App Messaging brings it in. Use its fork instead:
+`AdamE.Firebase.Android.Perf` or `AdamE.Firebase.Android.InAppMessaging`.
 
 If the app also targets Mac Catalyst or Windows, wrap the sample below and any other
 code that uses Peerless in `#if ANDROID || IOS`.
@@ -215,7 +238,7 @@ Keep the ordinary listener where you depend on one of these.
 | `ServerTimestampBehavior` | An unresolved server timestamp is null, the SDK default. Use `TryGetTimestamp`, because `AsTimestamp` throws. |
 | Android executor | Conversion and callbacks run on the main thread. |
 | Android activity scope | Dispose the handle yourself when the screen closes. |
-| Vector values | `Kind` is `Unsupported` and the numbers are not available. |
+| Vector values, and on Android BSON types and bytes with a BSON subtype | `Kind` is `Unsupported` and the value itself is not available. |
 
 ### Handle errors
 

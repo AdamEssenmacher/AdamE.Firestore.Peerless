@@ -20,7 +20,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Xamarin.Firebase.Firestore" />
+    <PackageReference Include="AdamE.Firebase.Android.Firestore" />
     <!-- A package rehearsal (docs/mobile-workloads.md). The package carries only the release shim, so
          PeerlessDiagnostics selects nothing here. The runners build it in obj/package and reject traceRace. -->
     <PackageReference Condition="'$(BenchmarkPeerlessVersion)' != ''" Include="AdamE.Firestore.Peerless.Android"

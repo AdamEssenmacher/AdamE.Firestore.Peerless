@@ -84,7 +84,7 @@ internal static class PeeredConversion
         Firebase.Timestamp time => FirestoreValue.FromTimestamp(new FirestoreTimestamp(time.Seconds, time.Nanoseconds)),
         DocumentReference reference => FirestoreValue.FromReference(reference.Path),
         GeoPoint point => FirestoreValue.FromGeoPoint(new FirestoreGeoPoint(point.Latitude, point.Longitude)),
-        Blob blob => FirestoreValue.FromBytes(blob.ToBytes()),
+        Blob { SubType: 0 } blob => FirestoreValue.FromBytes(blob.ToBytes()),
         Java.Util.IList list => List(list),
         Java.Util.IMap map => Map(map),
         System.Collections.IList list => FirestoreValue.FromArray(

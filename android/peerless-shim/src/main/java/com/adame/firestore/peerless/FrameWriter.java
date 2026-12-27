@@ -382,7 +382,7 @@ public final class FrameWriter {
             writeByte(TAG_GEO_POINT);
             writeLong(Double.doubleToRawLongBits(point.getLatitude()));
             writeLong(Double.doubleToRawLongBits(point.getLongitude()));
-        } else if (value instanceof Blob) {
+        } else if (value instanceof Blob && ((Blob) value).getSubType() == 0) { // bytes carry no BSON subtype
             byte[] bytes = ((Blob) value).toBytes();
             writeByte(TAG_BYTES);
             writeVarint(bytes.length);

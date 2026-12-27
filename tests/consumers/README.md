@@ -47,16 +47,17 @@ or Firebase CLI is required.
 ## Mobile dependency matrix
 
 The minimum row checks the graph that NuGet selects from the platform package alone.
-The latest row pins the newest stable Firestore binding within the supported major
-on NuGet.org as of December 18, 2026. Update the pins in `scripts/build-consumers.py`
+The latest row pins the newest Firestore binding within the supported major
+on NuGet.org: for iOS the newest stable one as of December 18, 2026, and for Android
+the only 127.x as of December 28, 2026, so both Android rows are the same. Update the pins in `scripts/build-consumers.py`
 and this table together after qualifying a new release. Other transitive packages
 follow NuGet resolution. The full resolved package list is retained per runtime
 identifier in `*-packages.txt`.
 
 | Platform | Graph | Firestore binding | Native Firestore SDK | Xamarin.Grpc.Core |
 |---|---|---|---|---|
-| Android | Minimum | Xamarin.Firebase.Firestore 126.0.2.4 | 26.0.2 | 1.82.0.2 |
-| Android | Latest | Xamarin.Firebase.Firestore 126.0.2.5 | 26.0.2 | 1.82.0.2 |
+| Android | Minimum | AdamE.Firebase.Android.Firestore 127.3.0-preview.1 | 27.3.0 | 1.82.0.2 |
+| Android | Latest | AdamE.Firebase.Android.Firestore 127.3.0-preview.1 | 27.3.0 | 1.82.0.2 |
 | iOS | Minimum | AdamE.Firebase.iOS.CloudFirestore 12.18.0 | 12.18.0 | N/A |
 | iOS | Latest | AdamE.Firebase.iOS.CloudFirestore 12.19.3.1 | 12.19.3 | N/A |
 
@@ -67,8 +68,8 @@ Both rows use .NET SDK 11.0.100 with workload set 11.0.100.1 and Release NativeA
 | Android | 37.2.31 | net11.0-android, API 37, minimum API 24 | SDK 36 for Gradle, JDK 21, NDK 28.2.13676358 |
 | iOS | 27.2.11039 | net11.0-ios, SDK 27.2, minimum iOS 15 | Xcode 27.2 |
 
-The Android package raises Xamarin.Grpc.Core from 1.82.0.1 to 1.82.0.2. The
-older version's ServerListener binding generates a Java stub without
+The Android package requires Xamarin.Grpc.Core 1.82.0.2 or newer, as its Firestore
+binding does. Version 1.82.0.1's ServerListener binding generates a Java stub without
 `transportCreated` under the .NET 11 NativeAOT typemap. The consumer checks the
 selected gRPC version and builds the app with that transitive dependency.
 
@@ -86,7 +87,8 @@ compile assets and stop before loading them.
 
 | Override | Normal restore | Build diagnostic | Fix |
 |---|---|---|---|
-| Xamarin.Firebase.Firestore 127.0.0 | NU1608 warning | PEERLESS001 | Remove the override or select a compatible 126.x binding. |
+| AdamE.Firebase.Android.Firestore 128.0.0 | NU1608 warning | PEERLESS001 | Remove the override or select a compatible 127.x binding. |
+| Microsoft's Xamarin.Firebase.Firestore, or its ProtoliteWellKnownTypes, as well | Succeeds | PEERLESS004 | [Keep Microsoft's copies out of the app](../../src/MobileREADME.md#if-another-package-uses-microsofts-firestore-binding). |
 | A newer core than the platform package | NU1608 warning | PEERLESS002 | Use the exact same Peerless version for all packages. |
 | AdamE.Firebase.iOS.CloudFirestore 13.0.0 | Satisfies the lower bound | PEERLESS003 | Use a supported 12.x binding. |
 
