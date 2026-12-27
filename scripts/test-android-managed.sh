@@ -10,6 +10,8 @@
 # Firestore compatibility tests: python3 scripts/test-compatibility.py android emulator-5554
 # The wrapper starts its own Firestore emulator on port 8181 and invokes this script with
 # --compat before the Android emulator serial. The test reaches the host at 10.0.2.2:8181.
+# It runs them twice: as an app gets them, then with PEERLESS_COMPAT_FRAMES=changes, where query
+# listeners receive changes-only frames (an internal prototype) and the cases only those need run too.
 #
 # Both modes leave logcat intact and read only lines after the app's run token. The app is built for
 # the device's ABI (arm64-v8a or x86_64, so an x86_64 CI emulator runs it natively).
@@ -36,6 +38,7 @@ elif (( $# > 1 )) || [[ $# == 1 && ( -z "$1" || "$1" == -* ) ]]; then
 fi
 
 fixture=unused
+frames=full
 if [[ "$compat" == true ]]; then
   # Five cases allow 290 seconds, plus startup and logging.
   timeout_seconds=330
@@ -44,6 +47,13 @@ if [[ "$compat" == true ]]; then
     echo "Use scripts/test-compatibility.py to provision the emulator and its isolated access rules." >&2
     exit 2
   fi
+  frames="${PEERLESS_COMPAT_FRAMES:-full}"
+  if [[ "$frames" != full && "$frames" != changes ]]; then
+    echo "PEERLESS_COMPAT_FRAMES must be full or changes." >&2
+    exit 2
+  fi
+  # The changes pass adds a count check (10 seconds) and four cases of 90 seconds each.
+  if [[ "$frames" == changes ]]; then timeout_seconds=700; fi
 fi
 
 if [[ $# -ge 1 ]]; then
@@ -104,7 +114,7 @@ adb -s "$serial" logcat -v raw -s "$tag:I" -T "$since" >"$log" 2>/dev/null &
 reader=$!
 disown "$reader" # no "Terminated" notice when the trap stops it
 trap 'kill "$reader" 2>/dev/null || true; rm -f "$log"' EXIT
-adb -s "$serial" shell am start -n "$activity" --es run "$run" --ez compat "$compat" --es fixture "$fixture" --ez restart "$restart" >/dev/null
+adb -s "$serial" shell am start -n "$activity" --es run "$run" --ez compat "$compat" --es fixture "$fixture" --ez restart "$restart" --es frames "$frames" >/dev/null
 
 # This run's lines: everything the app logged under its tag after its own begin marker.
 lines() { tr -d '\r' <"$log" | awk -v begin="MANAGED_TESTS_BEGIN $run" '$0 == begin { on = 1; next } on'; }
@@ -138,6 +148,13 @@ fi
 if [[ "$compat" == true ]]; then
   required=(metadata-mismatch-diagnostics metadata-reconnect batch-rejection-filter terminal-recovery snapshot-semantics)
   if [[ "$restart" == true ]]; then required=(offline-restart); fi
+  if [[ "$frames" == changes ]]; then
+    # Without changes-frames-used the pass could be green without one changes-only frame decoded.
+    required+=(changes-frames-used)
+    if [[ "$restart" != true ]]; then
+      required+=(changes-exclude-retention changes-ordered-limit changes-ordered-limit-metadata changes-write-then-outside)
+    fi
+  fi
   for expected in "${required[@]}"; do
     if ! grep -Fxq "PASS $expected" <<<"$output"; then
       echo "The requested $expected test did not run." >&2

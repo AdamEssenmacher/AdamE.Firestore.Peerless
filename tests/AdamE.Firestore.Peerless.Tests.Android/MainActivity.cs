@@ -1,8 +1,12 @@
+using AdamE.Firestore.Peerless.Android;
+
 namespace AdamE.Firestore.Peerless.Tests.Android;
 
 /// <summary>
 /// Starts the tests on the thread pool, so the main looper stays free for the work they wait on, then finishes.
-/// scripts/test-android-managed.sh launches it with <c>--es run &lt;token&gt;</c>.
+/// scripts/test-android-managed.sh launches it with <c>--es run &lt;token&gt;</c>. <c>--es frames changes</c> makes the
+/// public query overloads ask for changes-only frames (an internal prototype), so the compatibility cases run over
+/// them; without it, or with <c>full</c>, every listener is what an app gets.
 /// </summary>
 [Activity(Label = "Peerless Tests", MainLauncher = true, Exported = true)]
 public sealed class MainActivity : Activity
@@ -21,11 +25,28 @@ public sealed class MainActivity : Activity
         bool compatibility = Intent?.GetBooleanExtra("compat", false) == true;
         string fixture = Intent?.GetStringExtra("fixture") ?? "";
         bool restart = Intent?.GetBooleanExtra("restart", false) == true;
+        string frames = Intent?.GetStringExtra("frames") ?? "full";
         run = Task.Run(async () =>
         {
             try
             {
-                await TestRunner.RunAsync(compatibility ? MetadataTests.Cases(fixture, restart) : ReceiverTests.All, token).ConfigureAwait(false);
+                IReadOnlyList<TestCase> tests;
+                if (frames is not ("full" or "changes"))
+                {
+                    // Run as a failing test, so the script reads the reason under this run's token instead of waiting
+                    // out its timeout.
+                    tests = [new("frames", () => throw new TestFailure($"Unknown frames extra '{frames}': full or changes."))];
+                }
+                else
+                {
+                    bool changes = frames == "changes";
+                    // Before any test listens: the public query overloads read it each time they register.
+                    if (changes)
+                        PeerlessListener.DefaultQueryFrames = QueryFrames.ChangesAlways;
+                    tests = compatibility ? MetadataTests.Cases(fixture, restart, changes) : ReceiverTests.All;
+                }
+
+                await TestRunner.RunAsync(tests, token).ConfigureAwait(false);
             }
             catch (Exception exception)
             {

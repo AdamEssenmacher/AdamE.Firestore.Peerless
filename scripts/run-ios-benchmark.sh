@@ -5,7 +5,7 @@
 # Start the Firestore emulator first, from the repo root (alternate ports; see firebase.json):
 #   firebase emulators:start --only firestore --project demo-peerless
 #
-# Usage: scripts/run-ios-benchmark.sh <simulator-udid> [peered|peerless] [extra launch arguments, e.g. -sizes 10,100]
+# Usage: scripts/run-ios-benchmark.sh <simulator-udid> [peered|peered-changes|peerless] [extra launch arguments, e.g. -sizes 10,100]
 #   FIRESTORE_PORT  the Firestore emulator's port (default 8181, as in firebase.json); the simulator shares the host's
 #                   network, so the app reaches it at 127.0.0.1:<port>
 #   The runner supplies -host, -port, -runFiles and -mode. Use FIRESTORE_PORT to select a different local emulator port.
@@ -18,14 +18,14 @@
 # Add -traceRace YES to retain per-listener disposal diagnostics. This changes race timing.
 set -euo pipefail
 
-usage="usage: run-ios-benchmark.sh <simulator-udid> [peered|peerless] [launch args, e.g. -sizes 10,100]"
+usage="usage: run-ios-benchmark.sh <simulator-udid> [peered|peered-changes|peerless] [launch args, e.g. -sizes 10,100]"
 udid="${1:?$usage}"
 mode="${2:-peered}"
 # Checked before anything else (build, database clear, launch): a launch argument given in the mode's place, as in
 # `run-ios-benchmark.sh <udid> -sizes 10,100`, would otherwise become the mode and the run would wait out its timeout.
 case "$mode" in
-  peered|peerless) ;;
-  *) echo "$usage" >&2; echo "Unknown mode '$mode': the second argument is the mode (peered or peerless)." >&2; exit 2 ;;
+  peered|peered-changes|peerless) ;;
+  *) echo "$usage" >&2; echo "Unknown mode '$mode': the second argument is the mode (peered, peered-changes or peerless)." >&2; exit 2 ;;
 esac
 shift 2 || shift $# || true
 root="$(cd "$(dirname "$0")/.." && pwd)"

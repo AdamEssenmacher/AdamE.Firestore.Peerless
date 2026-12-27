@@ -27,6 +27,22 @@ internal static class PlainValues
         return documents;
     }
 
+    /// <summary>
+    /// Converts only the documents <c>DocumentChanges</c> says were added or modified, as an app that keeps its own list
+    /// does. The indexes say what kind each change is (no old index: added; no new one: removed), so the Java enum isn't
+    /// read, which would cost another call and peer per change.
+    /// </summary>
+    public static void ApplyChanges(QuerySnapshot snapshot, ChangedDocuments documents, ref int peakGlobalReferences)
+    {
+        foreach (DocumentChange change in snapshot.DocumentChanges)
+        {
+            int newIndex = change.NewIndex; // -1, ChangedDocuments.None, when there is none, as is OldIndex
+            documents.Apply(change.OldIndex, newIndex,
+                newIndex == ChangedDocuments.None ? null : Document(change.Document));
+            peakGlobalReferences = Math.Max(peakGlobalReferences, Java.Interop.JniEnvironment.Runtime.GlobalReferenceCount);
+        }
+    }
+
     public static PlainDocument Document(DocumentSnapshot snapshot) =>
         new(snapshot.Reference.Path, Fields(snapshot.Data));
 

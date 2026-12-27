@@ -9,7 +9,7 @@
 # On the first run, iOS asks on the device whether the app may find devices on the local network: tap Allow. Keep the
 # device unlocked while a run launches.
 #
-# Usage: scripts/run-ios-device-benchmark.sh <device-udid> [peered|peerless] [extra launch arguments, e.g. -sizes 10,100]
+# Usage: scripts/run-ios-device-benchmark.sh <device-udid> [peered|peered-changes|peerless] [extra launch arguments, e.g. -sizes 10,100]
 #   CODESIGN_KEY        the signing identity (e.g. "Apple Development: Name (ID)"); required
 #   CODESIGN_PROVISION  the provisioning profile's name; it must cover com.adame.firestore.peerless.benchmarks and the
 #                       device (a team wildcard development profile does); required
@@ -23,12 +23,12 @@
 # Add -traceRace YES to retain per-listener disposal diagnostics. This changes race timing.
 set -euo pipefail
 
-usage="usage: run-ios-device-benchmark.sh <device-udid> [peered|peerless] [launch args, e.g. -sizes 10,100]"
+usage="usage: run-ios-device-benchmark.sh <device-udid> [peered|peered-changes|peerless] [launch args, e.g. -sizes 10,100]"
 device="${1:?$usage}"
 mode="${2:-peered}"
 case "$mode" in
-  peered|peerless) ;;
-  *) echo "$usage" >&2; echo "Unknown mode '$mode': the second argument is the mode (peered or peerless)." >&2; exit 2 ;;
+  peered|peered-changes|peerless) ;;
+  *) echo "$usage" >&2; echo "Unknown mode '$mode': the second argument is the mode (peered, peered-changes or peerless)." >&2; exit 2 ;;
 esac
 shift 2 || shift $# || true
 root="$(cd "$(dirname "$0")/.." && pwd)"

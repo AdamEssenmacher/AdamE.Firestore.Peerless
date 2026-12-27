@@ -9,9 +9,20 @@ The scripts are run with `python3 -I`, which leaves the script's folder off sys.
 sys.path (after the standard library) before importing this, and turns off bytecode writing so no __pycache__ is left
 in scripts/.
 """
-import statistics
+import csv, statistics, sys
 
 AFTER_SETTLE = "update, after a settle"
+
+
+def whole_rows(run, name):
+    """The rows of one of a run's CSV files. Stops when the file was cut short in the middle of a row: a figure of
+    which only the first digits are left still reads as a figure."""
+    with open(run / name) as file:
+        text = file.read()
+    rows = list(csv.DictReader(text.splitlines()))
+    if not text.endswith("\n") or any(None in row or None in row.values() for row in rows):
+        sys.exit(f"{run}: {name} has a row that is not whole, so the file was cut short. Leave the run out.")
+    return rows
 
 
 def settle_key(point):

@@ -5,6 +5,7 @@ import androidx.annotation.Nullable;
 
 import com.google.firebase.Timestamp;
 import com.google.firebase.firestore.Blob;
+import com.google.firebase.firestore.DocumentChange;
 import com.google.firebase.firestore.DocumentReference;
 import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.GeoPoint;
@@ -18,16 +19,32 @@ import java.util.Map;
  * Encodes Firestore snapshots into Peerless wire format 1.0 frames (docs/wire-format.md). One writer is reused for
  * every snapshot of a listener: {@link #reset()} keeps the buffer, so steady-state encoding allocates nothing here.
  * Not thread-safe; a listener's callbacks are serialized on its executor.
+ *
+ * <p>A listener in changes mode (an internal prototype, off by default) gets 1.1 frames instead: each carries a
+ * sequence, and a snapshot may be sent as only its changes since the previous frame.
  */
 public final class FrameWriter {
     static final byte MAJOR_VERSION = 1;
     static final byte MINOR_VERSION = 0;
 
+    /** The minor version of every frame from a listener in changes mode, full frames included. */
+    static final byte MINOR_CHANGES = 1;
+
     static final byte KIND_QUERY = 1;
     static final byte KIND_DOCUMENT = 2;
 
+    /** A query snapshot as its changes since the listener's previous frame, for a decoder that holds that frame. */
+    static final byte KIND_QUERY_CHANGES = 3;
+
     static final byte SECTION_METADATA = 1;
     static final byte SECTION_DOCUMENTS = 2;
+
+    /** In a changes frame, the sequence and the change list; in a full frame of changes mode, the sequence alone. */
+    static final byte SECTION_CHANGES = 3;
+
+    static final byte CHANGE_ADDED = 0;
+    static final byte CHANGE_MODIFIED = 1;
+    static final byte CHANGE_REMOVED = 2;
 
     static final byte TAG_NULL = 0;
     static final byte TAG_FALSE = 1;
@@ -48,6 +65,9 @@ public final class FrameWriter {
 
     /** The largest frame a writer produces: about the largest array a JVM allocates. */
     public static final int MAX_FRAME_LENGTH = Integer.MAX_VALUE - 8;
+
+    /** A changes frame with more changes than this is refused by decoders; such a snapshot is sent in full instead. */
+    public static final int MAX_CHANGES = 1024;
 
     private final int maxLength;
     private byte[] buffer;
@@ -72,12 +92,60 @@ public final class FrameWriter {
     public void writeQuery(@NonNull QuerySnapshot snapshot) {
         reset();
         writeHeader(KIND_QUERY);
+        writeQuerySections(snapshot);
+    }
+
+    /**
+     * Encodes a whole query snapshot for a listener in changes mode: the same sections under a 1.1 header, then the
+     * frame's sequence, which is how many frames the listener sent before this one.
+     */
+    public void writeQuery(@NonNull QuerySnapshot snapshot, int sequence) {
+        reset();
+        writeHeader(KIND_QUERY, MINOR_CHANGES);
+        writeQuerySections(snapshot);
+        writeSequenceSection(sequence);
+    }
+
+    private void writeQuerySections(QuerySnapshot snapshot) {
         writeMetadataSection(snapshot.getMetadata());
         List<DocumentSnapshot> documents = snapshot.getDocuments();
         beginSection(SECTION_DOCUMENTS);
         writeVarint(documents.size());
         for (int index = 0; index < documents.size(); index++)
             writeDocument(documents.get(index));
+        endSection();
+    }
+
+    /**
+     * Encodes a query snapshot as its changes since the listener's previous frame: only the added and modified
+     * documents, in change order, then where each change takes a document from and puts it. The decoder rebuilds the
+     * whole result from the previous one, so the caller must know that frame was sent and held {@code baseCount}
+     * documents, and that neither snapshot has pending writes (the frame always says this one has none).
+     *
+     * @param changes   {@code snapshot.getDocumentChanges()}
+     * @param carried   how many of the changes are not removals: the documents this frame carries
+     * @param sequence  how many frames the listener sent before this one
+     * @param baseCount the size of the previous frame's result
+     */
+    public void writeQueryChanges(@NonNull QuerySnapshot snapshot, @NonNull List<DocumentChange> changes, int carried,
+                                  int sequence, int baseCount) {
+        reset();
+        writeHeader(KIND_QUERY_CHANGES, MINOR_CHANGES);
+        writeMetadataSection(snapshot.getMetadata().isFromCache(), false);
+        beginSection(SECTION_DOCUMENTS);
+        writeVarint(carried);
+        for (int index = 0; index < changes.size(); index++) {
+            DocumentChange change = changes.get(index);
+            if (change.getNewIndex() >= 0)
+                writeDocument(change.getDocument());
+        }
+        endSection();
+        beginSection(SECTION_CHANGES);
+        writeChangesPrefix(sequence, baseCount, snapshot.size(), changes.size());
+        for (int index = 0; index < changes.size(); index++) {
+            DocumentChange change = changes.get(index);
+            writeChange(change.getOldIndex(), change.getNewIndex());
+        }
         endSection();
     }
 
@@ -111,13 +179,17 @@ public final class FrameWriter {
     }
 
     public void writeHeader(byte kind) {
+        writeHeader(kind, MINOR_VERSION);
+    }
+
+    public void writeHeader(byte kind, byte minor) {
         ensure(8);
         buffer[length++] = 'P';
         buffer[length++] = 'L';
         buffer[length++] = 'S';
         buffer[length++] = 'F';
         buffer[length++] = MAJOR_VERSION;
-        buffer[length++] = MINOR_VERSION;
+        buffer[length++] = minor;
         buffer[length++] = kind;
         buffer[length++] = 0;
     }
@@ -126,6 +198,37 @@ public final class FrameWriter {
         beginSection(SECTION_METADATA);
         writeByte((fromCache ? 0x01 : 0) | (hasPendingWrites ? 0x02 : 0));
         endSection();
+    }
+
+    /**
+     * The section that ends a full frame of changes mode. The sequence is fixed-width because it wraps past
+     * Integer.MAX_VALUE, and a varint can't be negative.
+     */
+    public void writeSequenceSection(int sequence) {
+        beginSection(SECTION_CHANGES);
+        writeInt(sequence);
+        endSection();
+    }
+
+    /** The start of a changes section's content, written inside the section; {@code changeCount} changes follow. */
+    public void writeChangesPrefix(int sequence, int baseCount, int newCount, int changeCount) {
+        writeInt(sequence);
+        writeVarint(baseCount);
+        writeVarint(newCount);
+        writeVarint(changeCount);
+    }
+
+    /**
+     * One change, with indexes as the SDK's {@code DocumentChange} gives them: a negative index means none. No old
+     * index is an added document, no new index a removed one, and both a modified one (which may also have moved).
+     * The frame stores each index plus one, with 0 for none.
+     */
+    public void writeChange(int oldIndex, int newIndex) {
+        if (oldIndex < 0 && newIndex < 0)
+            throw new IllegalArgumentException("A change needs an old index, a new index or both.");
+        writeByte(oldIndex < 0 ? CHANGE_ADDED : newIndex < 0 ? CHANGE_REMOVED : CHANGE_MODIFIED);
+        writeVarint(oldIndex < 0 ? 0 : oldIndex + 1);
+        writeVarint(newIndex < 0 ? 0 : newIndex + 1);
     }
 
     /** Starts a section; its u32 length is filled in by {@link #endSection()}. */

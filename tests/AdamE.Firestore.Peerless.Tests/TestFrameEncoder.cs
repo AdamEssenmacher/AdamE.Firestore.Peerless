@@ -32,6 +32,51 @@ internal sealed class TestFrameEncoder
         return [.. encoder.bytes];
     }
 
+    /// <summary>
+    /// A query snapshot frame as an encoder in changes mode writes it (version 1.1): minor 1, and a sequence section
+    /// after the documents.
+    /// </summary>
+    public static byte[] EncodeSequenced(FirestoreQuerySnapshot snapshot, uint sequence)
+    {
+        var encoder = new TestFrameEncoder();
+        encoder.Header(Wire.FrameKind.Query, minor: Wire.ChangesMinorVersion);
+        encoder.Section(Wire.Section.Metadata, section => section.Byte(MetadataFlags(snapshot.Metadata)));
+        encoder.Section(Wire.Section.Documents, section =>
+        {
+            section.Varint(snapshot.Documents.Count);
+            foreach (FirestoreDocument document in snapshot.Documents)
+                section.Document(document);
+        });
+        encoder.Sequence(sequence);
+        return [.. encoder.bytes];
+    }
+
+    /// <summary>
+    /// A changes-only frame (kind 3). <paramref name="carried"/> holds the added and modified documents in the order
+    /// the changes use them; an index of -1 means none, and a change's type follows from which index is missing.
+    /// </summary>
+    public static byte[] Changes(
+        FirestoreSnapshotMetadata metadata, IReadOnlyList<FirestoreDocument> carried, uint sequence, int baseCount,
+        int newCount, IReadOnlyList<(int OldIndex, int NewIndex)> changes)
+    {
+        var encoder = new TestFrameEncoder();
+        encoder.Header(Wire.FrameKind.QueryChanges, minor: Wire.ChangesMinorVersion);
+        encoder.Section(Wire.Section.Metadata, section => section.Byte(MetadataFlags(metadata)));
+        encoder.Section(Wire.Section.Documents, section =>
+        {
+            section.Varint(carried.Count);
+            foreach (FirestoreDocument document in carried)
+                section.Document(document);
+        });
+        encoder.Section(Wire.Section.Changes, section =>
+        {
+            section.ChangesPrefix(sequence, baseCount, newCount, changes.Count);
+            foreach ((int oldIndex, int newIndex) in changes)
+                section.Change(oldIndex, newIndex);
+        });
+        return [.. encoder.bytes];
+    }
+
     public static byte MetadataFlags(FirestoreSnapshotMetadata metadata) => (byte)(
         (metadata.IsFromCache ? Wire.MetadataFlags.FromCache : 0)
         | (metadata.HasPendingWrites ? Wire.MetadataFlags.HasPendingWrites : 0));
@@ -56,6 +101,23 @@ internal sealed class TestFrameEncoder
         bytes.AddRange(length);
         bytes.AddRange(body.bytes);
         return this;
+    }
+
+    /// <summary>Section 3 of a query snapshot frame in changes mode: the frame's sequence number.</summary>
+    public TestFrameEncoder Sequence(uint sequence) =>
+        Section(Wire.Section.Changes, section => section.Int32(unchecked((int)sequence)));
+
+    /// <summary>The start of a changes section's content, before its changes.</summary>
+    public TestFrameEncoder ChangesPrefix(uint sequence, int baseCount, int newCount, int changeCount) =>
+        Int32(unchecked((int)sequence)).Varint(baseCount).Varint(newCount).Varint(changeCount);
+
+    /// <summary>One change. An index of -1 means none: no old index is an addition, no new index a removal.</summary>
+    public TestFrameEncoder Change(int oldIndex, int newIndex)
+    {
+        if (oldIndex < 0 && newIndex < 0)
+            throw new ArgumentException("A change needs an old index, a new index or both.");
+        byte type = oldIndex < 0 ? Wire.ChangeType.Added : newIndex < 0 ? Wire.ChangeType.Removed : Wire.ChangeType.Modified;
+        return Byte(type).Varint(oldIndex + 1).Varint(newIndex + 1);
     }
 
     public TestFrameEncoder Document(FirestoreDocument document)

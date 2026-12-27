@@ -24,7 +24,9 @@ def check_android(root, payload, assembly, scratch):
     with ZipFile(BytesIO(payload)) as aar:
         jar = scratch / "classes.jar"
         jar.write_bytes(aar.read("classes.jar"))
-    for cls, count in [("PeerlessListeners", 4), ("FrameSink", 4)]:
+    # PeerlessListeners: listen for a query and for a document, listenScheduled and dispatchStartNanos, plus the
+    # query overloads of listen and listenScheduled that take which frames to send (an internal prototype).
+    for cls, count in [("PeerlessListeners", 6), ("FrameSink", 4)]:
         name = f"com.adame.firestore.peerless.{cls}"
         listing = subprocess.check_output(["javap", "-classpath", jar, "-s", name], text=True)
         methods = re.findall(r" (listen|listenScheduled|dispatchStartNanos|on\w+)\([^\n]*\);\s+descriptor: (\S+)", listing)

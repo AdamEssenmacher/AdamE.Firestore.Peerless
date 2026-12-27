@@ -42,10 +42,11 @@ internal sealed class FrameReceiver : Java.Lang.Object, IFrameSink
     public delegate FirestoreSnapshot FrameDecoder(ReadOnlySpan<byte> frame);
 
     private readonly ListenerGate gate;
-    private readonly FrameDecoder decode;
 
     // Used only inside the gate (but for Timed, which Listen reads before registering), which clears them through
-    // Release once the listener has stopped.
+    // Release once the listener has stopped. The decoder goes too: in changes mode it holds the listener's last
+    // result (its QueryFrameState).
+    private FrameDecoder? decode;
     private Action<FirestoreSnapshot>? onSnapshot;
     private IFrameObserver? observer;
 
@@ -184,12 +185,12 @@ internal sealed class FrameReceiver : Java.Lang.Object, IFrameSink
 
             if (length < 0 || length > bytes.Length)
                 throw new PeerlessFormatException($"The shim delivered a {bytes.Length}-byte array for a {length}-byte frame.", 0);
-            return decode(bytes.AsSpan(0, length));
+            return decode!(bytes.AsSpan(0, length));
         }
 
         if (address == 0 || length < 0 || length > capacity)
             throw new PeerlessFormatException("The shim delivered a frame outside its buffer.", 0);
-        return decode(new ReadOnlySpan<byte>((void*)address, length));
+        return decode!(new ReadOnlySpan<byte>((void*)address, length));
     }
 
     // Inside the gate. A buffer .NET can't read fails the listener like any other bad frame, rather than throwing
@@ -210,10 +211,12 @@ internal sealed class FrameReceiver : Java.Lang.Object, IFrameSink
         capacity = newBuffer.Capacity();
     }
 
-    // The callbacks too: the app may keep its handle long after disposing it, and that must not keep what they captured
-    // alive.
+    // The callbacks and the decoder too: the app may keep its handle long after disposing it, and that must not keep
+    // what they captured alive, or the last result a changes-mode decoder holds. Nothing decodes afterwards, since the
+    // gate turns every later frame away.
     private void Release()
     {
+        decode = null;
         onSnapshot = null;
         observer = null;
         buffer?.Dispose();

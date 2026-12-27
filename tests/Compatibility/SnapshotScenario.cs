@@ -42,6 +42,13 @@ internal abstract partial class MetadataScenario
         catch { pair.Dispose(); throw; }
     }
 
+    /// <summary>
+    /// For cases one platform adds: a write from outside the SDK, as this scenario's own steps make them. A null
+    /// <paramref name="rank"/> deletes the document. <paramref name="rich"/> writes it with a field of every other
+    /// kind beside its rank, as the semantics case creates its document.
+    /// </summary>
+    protected Task PublishOutside(string id, int? rank, bool rich = false) => Publish(id, rank, rich);
+
     private async Task Publish(string id, int? rank, bool rich = false)
     {
         using var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false })

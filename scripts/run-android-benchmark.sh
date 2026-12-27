@@ -5,8 +5,31 @@
 # Start the Firestore emulator first, from the repo root (alternate ports; see firebase.json):
 #   firebase emulators:start --only firestore --project demo-peerless
 #
-# Usage: scripts/run-android-benchmark.sh [adb-serial] [peered|peerless-direct|peerless-bytes] [extra `am start` args,
-#        e.g. --es sizes 10,100 --ei updates 5]
+# Usage: scripts/run-android-benchmark.sh [adb-serial]
+#        [peered|peered-changes|peerless-direct|peerless-bytes|peerless-changes]
+#        [extra `am start` args, e.g. --es sizes 10,100 --ei updates 5]
+#   peered-changes is the ordinary binding converting only DocumentChanges.
+#   peerless-changes is Peerless with the internal, off-by-default changes-only frames: a query snapshot is sent as
+#   only its changed documents. After a snapshot whose change list was large (for documents changed in place: more
+#   than half of its result changed), the shim sends the next few in full without asking Firestore what changed,
+#   whatever they hold: one, then 2, 4, 8 and at most 16 each time it happens again. The first snapshot it does ask
+#   about whose list is not large ends that. Its run file has a "frames:" line per query size, and the run fails
+#   unless every one-document update arrived as a changes-only frame. Two things make the shim back off there by
+#   its own rule, and so fail the run: a size of 1 (its one document is the whole result, so the first update makes
+#   the shim send the second in full), and a partial snapshot before the initial one that held under half of the
+#   result (the initial snapshot is then a large list; the failure says a partial snapshot came first).
+#   Add --ei bulkUpdates N (peered-changes, peerless-direct and peerless-changes only) for one more phase after the
+#   usual ones: a 1,000-document query where one commit changes 250 documents, N times over, then 750, then all
+#   1,000. Its samples have phase "bulk" and kind "update-250", "update-750" or "update-1000", and its run file has a
+#   "bulk:" line per callback saying how the commit arrived. It settles after every quarter of a case's N commits,
+#   as the usual phases do, so compare runs with the same N (compare-android.py refuses a mix). In peerless-changes
+#   the app follows the rule above through the three cases, on the one listener they share, and the run fails when
+#   a commit the rule sends as a changes-only frame arrives in full, or the other way round: every 250 commit is a
+#   changes-only frame, and the 750 and 1,000 commits are both kinds (with N 20: 5 and 1 changes-only frames, the
+#   rest full; the 1,000 case has fewer only because it starts where the 750 case left the back-off). The "bulk:"
+#   line of a callback that failed the run ends "; failed the check", and compare-android.py does not read it.
+#   compare-android.py gives each bulk case's mean cost in a section of its own. Without the extra a run does
+#   exactly what it did before.
 #   Add --ez traceRace true for per-listener disposal diagnostics in logcat.txt (can perturb race timing).
 #   ALLOW_DEVICE=1  run against a physical device too: the app then reaches the Firestore emulator through
 #                   `adb reverse` at 127.0.0.1 instead of 10.0.2.2. The script changes a global setting (restored on
@@ -35,8 +58,8 @@ fi
 unset PEERLESS_ANDROID_LOCK_OWNER
 mode="${2:-peered}"
 case "$mode" in
-  peered|peerless-direct|peerless-bytes) ;;
-  *) echo "Unknown mode '$mode': the second argument is peered, peerless-direct or peerless-bytes (extra am start args follow it)." >&2; exit 1 ;;
+  peered|peered-changes|peerless-direct|peerless-bytes|peerless-changes) ;;
+  *) echo "Unknown mode '$mode': the second argument is peered, peered-changes, peerless-direct, peerless-bytes or peerless-changes (extra am start args follow it)." >&2; exit 1 ;;
 esac
 shift 2 || shift $# || true
 # shellcheck source-path=SCRIPTDIR source=lib/benchmark-checks.sh
