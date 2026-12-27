@@ -9,6 +9,7 @@
 static dispatch_queue_t callbacks;
 static BOOL captureNext;
 static FIRDocumentSnapshotBlock captured;
+static NSError *earlyFailure;
 static NSError *nextRejection;
 
 static NSError *Error(const char *domain, int64_t code, const char *message) {
@@ -31,6 +32,12 @@ static NSError *Error(const char *domain, int64_t code, const char *message) {
     if (!captureNext) return [self macHost_addSnapshotListenerWithIncludeMetadataChanges:include listener:listener];
     captureNext = NO;
     captured = listener;
+    if (earlyFailure) {
+        NSError *failure = earlyFailure;
+        earlyFailure = nil;
+        dispatch_sync(callbacks, ^{ listener(nil, failure); });
+        dispatch_suspend(callbacks);
+    }
     return [HostRegistration new];
 }
 @end
@@ -78,6 +85,19 @@ HostExport void mac_host_capture_next_listener(void) {
 
 HostExport void mac_host_fail_captured_listener(const char *domain, int64_t code, const char *message) {
     dispatch_sync(callbacks, ^{ captured(nil, Error(domain, code, message)); });
+}
+
+// Captures the next listener and fails it before its registration returns. The callback queue then stands still until
+// mac_host_resume_callbacks, so a test decides what comes before the error is delivered.
+HostExport void mac_host_fail_next_listener_early(const char *domain, int64_t code, const char *message) {
+    earlyFailure = Error(domain, code, message);
+    captureNext = YES;
+}
+
+// Returns once everything already posted to the callback queue has run.
+HostExport void mac_host_resume_callbacks(void) {
+    dispatch_resume(callbacks);
+    dispatch_sync(callbacks, ^{});
 }
 
 HostExport void mac_host_reject_next_batch(const char *domain, int64_t code, const char *message) {
