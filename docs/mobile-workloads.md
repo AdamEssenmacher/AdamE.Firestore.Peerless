@@ -130,6 +130,13 @@ Use separate launches on the same dedicated target. For Android run
 repeat with `backlog-reverse`. Pause competing builds, monitor host load during the run and repeat
 on a quiet host if the emulator stalls. See the [Pixel diagnosis](../results/mobile-workloads/20261224-backlog/README.md).
 
+**The emulator sends far more than what changed.** For every write it sends a listener the whole result again, not just
+the changed document: about 1 MiB per write at 1,000 documents. Updates can fall seconds behind before Peerless is called.
+Judge Peerless by the callback times, the dispatch times and the display gaps. A backlog at 500 or 1,000 documents in
+these runs doesn't establish a limit of Peerless or of the Firestore service, which has not been measured. Nor do the runs
+show how much of the delay comes from the emulator, the Mac's load, USB or the Firestore SDK. See
+[what the emulator sends](../results/mobile-workloads/20261227-changes-frames/README.md#what-the-emulator-sends).
+
 The writer records elapsed seconds immediately after every 50th serialized REST update returns,
 then drains queued observations and records the latest version seen. Subtract that version from
 the number of writes plus one (the seed) for the outstanding version distance. This measures
@@ -141,9 +148,9 @@ count and latency for each 50-write block together.
 
 ## Exploratory measurements
 
-Except for the December 26 soaks, the published results linked from this section to the end of the guide, and the
-Pixel diagnosis above, were measured with full frames, before changes-only frames became the default for query
-listeners. Their callback costs, query sizes and backlogs do not describe the default.
+Except for the December 26 soaks and the December 27 sweeps, the published results linked from this section to the end
+of the guide, and the Pixel diagnosis above, were measured with full frames, before changes-only frames became the
+default for query listeners. Their callback costs, query sizes and backlogs do not describe the default.
 
 See the [virtual matrix results](../results/mobile-workloads/20261219-virtual/README.md) for the full Peerless summaries,
 diagnostics from the incomplete ordinary binding controls and guidance on choosing an initial query size.
@@ -152,6 +159,10 @@ diagnostics from the incomplete ordinary binding controls and guidance on choosi
 
 The [December 26 soaks](../results/mobile-workloads/20261226-phones/README.md) ran both phones for an hour with
 changes-only frames, the default for query listeners, and compares them with the earlier soaks.
+
+The [December 27 sweeps](../results/mobile-workloads/20261227-changes-frames/README.md) repeat the Pixel's backlog runs
+with changes-only and full frames. At 1,000 documents the callback fell from 43 ms to 1.1 ms. The backlog remained, and
+nearly all of it arose before the callback. The runs don't show where.
 
 See the [physical matrices and hour-long soaks](../results/mobile-workloads/20261223-phones/README.md)
 for measured callback costs, query sizing, latency and resource trends. The Pixel accumulated a
@@ -165,7 +176,7 @@ Repeat with the intended package candidate and app workload before making releas
 
 The [paired Pixel sweeps](../results/mobile-workloads/20261224-pages/README.md)
 show the effect of limiting the live query and why a 1,000-document listener at
-ten writes/s is outside the demonstrated operating range.
+ten writes/s is outside the operating range demonstrated against the emulator.
 
 The page control seeds the same 1,000-document shape but subscribes with limit five.
 Every write targets the first document. Compare this with the full 1,000-document case
