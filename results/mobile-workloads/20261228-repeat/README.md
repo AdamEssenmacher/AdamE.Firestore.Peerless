@@ -59,7 +59,7 @@ and got the next. After every cycle the Pixel held 86 JNI global references and 
 ## What this does not show
 
 - **What holds the iPhone's memory.** Only a trace can say.
-- **Whether the growth levels off.** Neither phone ran for more than an hour.
+- **Whether the growth levels off.** No run lasted much more than an hour.
 - **The ordinary binding on a phone.** With one-minute cycles on an iOS simulator it grew as much as Peerless did, by 2.16 MB
   with new documents and 0.02 MB with the same ones (Peerless: 2.16 and 0.04 MB). Those trials used a shortened copy of
   the workload and aren't published. On the Pixel it wasn't run: the rise there is no larger than the one without
