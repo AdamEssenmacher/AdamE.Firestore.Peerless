@@ -41,7 +41,7 @@ class Workloads(unittest.TestCase):
                                       "" if mode == "peered" else 1024, 4.1])
 
                 def resource(point, active):
-                    elapsed = len(run) * (30000 if profile == "repeat" else 1000)
+                    elapsed = len(run) * (30000 if profile in report.REPEATS else 1000)
                     run.append(f"resource: {phase},{size},{point},{elapsed},{active},1024,10000,512,0,0,0,0,10")
 
                 settled.writerow([phase, size, "before-listen"])
@@ -56,7 +56,7 @@ class Workloads(unittest.TestCase):
                     writes, seconds, swaps = case
                     active = 2 if swaps else 1
                     resource("active", active)
-                    if profile != "repeat":
+                    if profile not in report.REPEATS:
                         record(writes + 1, "update")  # Updates may coalesce, but the final version is mandatory.
                     if profile in ("backlog", "backlog-reverse"):
                         if page:
@@ -68,19 +68,19 @@ class Workloads(unittest.TestCase):
                         stride = writes // (swaps + 1)
                         for v in range(1, writes + 1, stride):
                             record(v, "attach")
-                            if profile == "repeat" and v + stride == writes + 1:
+                            if profile in report.REPEATS and v + stride == writes + 1:
                                 record(writes + 1, "update")
                             record(v + stride, "secondary")
-                        if profile != "repeat":
+                        if profile not in report.REPEATS:
                             for _ in range(swaps):
                                 resource("replace", active)
                     for n in range(1, seconds // 10 + 1):
-                        if profile == "repeat" and n % 6 == 0 and n < 60:
+                        if profile in report.REPEATS and n % 6 == 0 and n < 60:
                             resource("replace", active)
                         resource("sample", active)
                     resource("end", active)
                     run.append(f"delivery: {phase},{size},{writes},{seconds},{writes+1},{swaps},60,0,17")
-                if profile == "repeat":
+                if profile in report.REPEATS:
                     resource("disposed", 0)
                     resource("idle", 0)
                 resource("settled", 0)
@@ -90,6 +90,27 @@ class Workloads(unittest.TestCase):
         for profile, mode in [("smoke", "peerless"), ("matrix", "peerless-direct"), ("soak", "peered")]:
             self.fixture(profile, mode)
             self.assertIn("Process resources", report.summarize(self.out, profile, mode))
+
+    def test_fixed_repeat_is_checked_and_reported_like_repeat(self):
+        self.fixture("repeat-fixed", "peered")
+        self.assertIn("| repeat-fixed-6 | 512 | 512 | 512 | 512 |", report.summarize(self.out, "repeat-fixed", "peered"))
+        with self.assertRaises(ValueError):
+            report.summarize(self.out, "repeat", "peered")
+
+    def test_only_a_later_fixed_cycle_may_start_from_the_cache(self):
+        for profile, cycle, allowed in [("repeat-fixed", 2, True), ("repeat-fixed", 1, False), ("repeat", 2, False)]:
+            with self.subTest(profile=profile, cycle=cycle):
+                self.fixture(profile)
+                path = self.out / "peerless-samples.csv"
+                rows = path.read_text()
+                first = f"{profile}-{cycle},100,1,initial,1,0,"
+                self.assertEqual(1, rows.count(first))
+                path.write_text(rows.replace(first, first[:-2] + "1,"))
+                if allowed:
+                    self.assertIn("at the start of: repeat-fixed-2.", report.summarize(self.out, profile, "peerless"))
+                else:
+                    with self.assertRaises(ValueError):
+                        report.summarize(self.out, profile, "peerless")
 
     def test_repeat_preserves_cycle_order_and_requires_idle(self):
         self.fixture("repeat")

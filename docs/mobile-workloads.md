@@ -29,6 +29,8 @@ scripts/run-workload.sh iphone "$IPHONE_UDID" soak peerless
 scripts/run-workload.sh ipad "$IPAD_UDID" soak peerless
 ALLOW_DEVICE=1 scripts/run-workload.sh android "$ANDROID_SERIAL" repeat peerless
 scripts/run-workload.sh iphone "$IPHONE_UDID" repeat peerless
+ALLOW_DEVICE=1 scripts/run-workload.sh android "$ANDROID_SERIAL" repeat-fixed peerless
+scripts/run-workload.sh iphone "$IPHONE_UDID" repeat-fixed peerless
 ```
 
 The final argument selects `peerless` (default, direct buffer on Android), `peered` (ordinary binding),
@@ -47,6 +49,7 @@ build settings. Simulator smoke runs do not qualify a release or substitute for 
 | backlog | 30 seconds per query. First watch the first five of 1,000 documents at 10 writes/s, then full collections of 10, 100, 500 and 1,000 at 10 writes/s, then 1,000 at 5 writes/s |
 | backlog-reverse | Same six cases in reverse order, starting with 1,000 at 5 writes/s |
 | repeat | Six cycles in one process. Each runs 3,000 writes at 5/s on a fresh 100-document collection with a second limited listener and nine replacements. Both listeners are disposed between cycles |
+| repeat-fixed | The same six cycles, but all of them listen to the first cycle's 100 documents, whose versions continue from cycle to cycle. Each cycle still seeds its own collection, as in `repeat`, and nothing listens to it |
 | soak | At least 3,600 seconds, 18,000 writes targeting 5/s across a 100-document query and a concurrent limit-five query. Replace the latter every 300 writes, 59 times |
 
 The limited secondary query requests metadata changes. Each attachment waits for a server-confirmed snapshot
@@ -81,6 +84,23 @@ in every cycle. Compare the native changes at each boundary with the warmed
 medians of cycles 2–6 and with the uninterrupted soak. The report retains peak
 readings from all stages and computes allocation rates over active time alone.
 A new high after settling can warrant a trace even if all handles were disposed.
+
+`repeat-fixed` is the control for that. The two profiles differ only in whether each cycle listens to documents
+the Firestore SDK hasn't seen, so compare their settled native bytes from cycle to cycle:
+
+| Settled native bytes | What it suggests |
+|---|---|
+| Rise in `repeat` only | The growth follows new documents. Run `repeat` with `peered` to compare |
+| Rise in both | The growth follows time, writes or listener replacements. Run `repeat-fixed` with `peered` to compare |
+| Rise in neither | The earlier growth didn't recur. This alone doesn't establish that nothing leaks |
+
+A similar rise with the ordinary binding points to a cause the two may share, such as the Firestore SDK. It doesn't rule
+Peerless out: native bytes are a total for the process or its allocator, so equal rises can come from different
+allocations. Only a trace of what was retained can say what grew.
+
+In the samples CSV `seq` counts from the start of each cycle in both profiles, so 1 is the version a cycle begins with.
+The `repeat-fixed` report also says which cycles began with documents the Firestore SDK had kept in its cache after the
+listeners were disposed.
 
 ## How to read the artifacts
 

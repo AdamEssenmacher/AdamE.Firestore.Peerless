@@ -16,7 +16,8 @@ internal sealed partial class BenchmarkRunner
             writer.Note("backlogVersion", "2");
         foreach (WorkloadPlan plan in WorkloadPlan.Cases(profile))
         {
-            string collection = $"load-{options.LaunchId}-{plan.Phase}-{plan.Size}";
+            string Collection(string phase) => $"load-{options.LaunchId}-{phase}-{plan.Size}";
+            string collection = Collection(plan.Phase);
             Report($"workload {plan.Phase} size={plan.Size}");
             bool blob = plan.Phase.StartsWith("blob-", StringComparison.Ordinal);
             if (blob || plan.Phase.StartsWith("text-", StringComparison.Ordinal))
@@ -24,8 +25,8 @@ internal sealed partial class BenchmarkRunner
             else
                 await BenchmarkPhases.SeedAsync(this, collection, plan.SeedSize);
             await SettleAsync(plan.Phase, plan.Size, "before-listen");
-            await failures.RunAsync(plan, () => RunCase(plan, collection, writer));
-            if (profile == "repeat")
+            await failures.RunAsync(plan, () => RunCase(plan, Collection(plan.Listened ?? plan.Phase), writer));
+            if (profile is "repeat" or "repeat-fixed")
             {
                 // Separate disposal from the runtime work triggered by a forced settle.
                 Resource(writer, plan, "disposed", 0);
@@ -59,7 +60,8 @@ internal sealed partial class BenchmarkRunner
     {
         Resource(writer, plan, "before", 0);
         var ticks = new DisplayIntervals();
-        var starts = new long[plan.Writes + 2]; // version 1 is the seed
+        // Versions here count from this case's start: 1 is what the documents have when it begins, normally the seed.
+        var starts = new long[plan.Writes + 2];
         var primary = new WorkloadListener(this, plan, starts, plan.Size, false);
         WorkloadListener? secondary = null;
         DisplayWatch? display = null;
@@ -99,7 +101,7 @@ internal sealed partial class BenchmarkRunner
             int replacements = 0;
             for (int version = 2; version <= plan.Writes + 1; version++)
             {
-                Func<Task> update = PrepareUpdate(collection, BenchmarkPlan.DocumentId(0), version);
+                Func<Task> update = PrepareUpdate(collection, BenchmarkPlan.DocumentId(0), plan.PriorWrites + version);
                 // Never wait for a callback to pace a write. REST commits remain serialized so
                 // the final version cannot be overwritten by a late request. Never catch up in bursts.
                 await DelayUntil(next);
@@ -206,8 +208,8 @@ internal sealed partial class BenchmarkRunner
                     throw new BenchmarkCheckException(error);
                 long version = latest switch
                 {
-                    FirestoreQuerySnapshot { Documents.Count: > 0 } snapshot => Version(snapshot),
-                    IReadOnlyList<PlainDocument> { Count: > 0 } docs => (long)docs[0].Fields["version"]!,
+                    FirestoreQuerySnapshot { Documents.Count: > 0 } snapshot => Version(snapshot) - plan.PriorWrites,
+                    IReadOnlyList<PlainDocument> { Count: > 0 } docs => (long)docs[0].Fields["version"]! - plan.PriorWrites,
                     _ when metric.FromCache => 0,
                     _ => throw new BenchmarkCheckException("Missing workload document."),
                 };
@@ -246,7 +248,10 @@ internal sealed partial class BenchmarkRunner
                 var item = await events.Reader.ReadAsync(timeout.Token);
                 // A replacement can immediately replay the right version from the cache.
                 // Wait for the limited target's server confirmation before releasing writes.
-                if (item.Metric.FromCache)
+                // The primary doesn't ask for metadata changes. If the SDK still has its documents from an earlier
+                // case, that replay is all it gets until the first write: the server only confirms it.
+                bool held = !secondary && plan.PriorWrites > 0 && item.Version == version && item.Metric.Documents == count;
+                if (item.Metric.FromCache && !held)
                     continue;
                 if (item.Version != version || item.Metric.Documents != count)
                     throw new BenchmarkCheckException($"Initial snapshot expected {count} documents at v{version}.");
