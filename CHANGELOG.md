@@ -3,7 +3,7 @@
 All three mobile packages use the same prerelease version. The [release checklist](docs/release-operations.md)
 covers compatibility, qualification and rollback.
 
-## Unreleased
+## 0.1.0-preview.1
 
 ### Initial mobile preview
 
@@ -29,9 +29,9 @@ covers compatibility, qualification and rollback.
     smaller cases, such as repeated changes to most of a result.
 - Detect unsupported values explicitly. Handle terminal errors by creating a new registration after recovery.
 - Validate exact core versions and compatible Firestore binding majors during a standard NuGet build.
-
 - The Android package uses Firestore 27.3, through `AdamE.Firebase.Android.Firestore`, an unofficial fork of Microsoft's
-  binding. An app can't also contain Microsoft's `Xamarin.Firebase.Firestore`: the build stops with PEERLESS004. See
+  binding. The version it depends on, 127.3.0-preview.1, is itself a preview. An app can't also contain Microsoft's
+  `Xamarin.Firebase.Firestore`: the build stops with PEERLESS004. See
   [what to do when another package brings it in](src/MobileREADME.md#if-another-package-uses-microsofts-firestore-binding).
 
 ### Adoption
@@ -56,6 +56,8 @@ before enabling the replacement. Review [listener ownership and threading](docs/
   The [workload guide](docs/mobile-workloads.md) describes how to measure this in your environment.
 - Changes-only frames have not been measured on results of more than 10,000 documents. Each update allocates at least
   8 bytes per document of the result, however little changed.
+- Physical testing covers one device of each kind: a Pixel 9 Pro XL, an iPhone SE and an iPad mini. The Android
+  results describe that one phone.
 - The mobile shims and managed assemblies must match. Manually substituted binaries or excluded NuGet
   build targets can bypass dependency checks.
 - Physical background/resume evidence does not establish a guaranteed suspension duration. Two historical

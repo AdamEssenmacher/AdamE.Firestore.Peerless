@@ -170,11 +170,13 @@ of managed API review.
 ## Reviewing an API change
 
 The full nullable-aware signature inventories are
-[core](../src/AdamE.Firestore.Peerless/PublicAPI.Unshipped.txt),
-[Android](../src/AdamE.Firestore.Peerless.Android/PublicAPI.Unshipped.txt) and
-[iOS](../src/AdamE.Firestore.Peerless.iOS/PublicAPI.Unshipped.txt).
+[core](../src/AdamE.Firestore.Peerless/PublicAPI.Shipped.txt),
+[Android](../src/AdamE.Firestore.Peerless.Android/PublicAPI.Shipped.txt) and
+[iOS](../src/AdamE.Firestore.Peerless.iOS/PublicAPI.Shipped.txt).
 The Android SDK also emits a public `Resource` type. Its generated declarations
-are tracked so a tooling change is visible. The first preview is still unshipped.
+are tracked so a tooling change is visible. These files hold the API of
+0.1.0-preview.1, the first preview. Changes since the last release go in the
+`PublicAPI.Unshipped.txt` next to each one.
 
 1. Build the affected project in Release. PublicApiAnalyzers reports additions
    (RS0016) and removals (RS0017). Changing an existing annotation, such as
