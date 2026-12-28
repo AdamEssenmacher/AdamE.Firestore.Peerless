@@ -67,7 +67,7 @@ def check_repack(root, platform, package, feed):
 def check_defects(root, platform, package, feed):
     suffix = {"Android": ".aar", "iOS": ".resources.zip", "macOS": ".m"}[platform]
     with ZipFile(feed / f"{package}.{VERSION}.nupkg") as archive:
-        for defect in ("missing native asset", "version drift", "stale README", "wrong license",
+        for defect in ("missing native asset", "version drift", "stale README", "stale icon", "wrong license",
                        "unscoped build file", "missing documentation"):
             broken = BytesIO()
             with ZipFile(broken, "w") as output:
@@ -80,6 +80,8 @@ def check_defects(root, platform, package, feed):
                     if defect == "version drift" and name.endswith(".nuspec"):
                         data = data.replace(VERSION.encode(), b"9.9.9")
                     if defect == "stale README" and name == "README.md":
+                        data = b"outdated"
+                    if defect == "stale icon" and name == "icon.png":
                         data = b"outdated"
                     if defect == "wrong license" and name.endswith(".nuspec"):
                         data = data.replace(b">MIT</license>", b">Apache-2.0</license>")

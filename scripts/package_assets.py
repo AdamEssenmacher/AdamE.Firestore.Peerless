@@ -99,6 +99,9 @@ def validate(root, archive, package, version):
     require(license_node is not None and license_node.get("type") == "expression"
             and license_node.text == "MIT", f"wrong license for {package}")
     require("Firestore" in metadata.findtext("{*}description", ""), f"missing description for {package}")
+    require(metadata.findtext("{*}icon") == "icon.png" and
+            archive.read("icon.png") == (root / "src/icon.png").read_bytes(),
+            f"missing or stale icon for {package}")
     readme = f"src/{package}/README.md" if platform == "macOS" else "src/MobileREADME.md"
     require(metadata.findtext("{*}readme") == "README.md" and
             archive.read("README.md") == (root / readme).read_bytes(),
