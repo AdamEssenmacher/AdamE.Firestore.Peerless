@@ -30,10 +30,11 @@ columns of one phone only.
 ## iPhone
 
 - **With new documents every cycle added 422,000 to 460,000 bytes.** The December 24 run grew by almost the same amount,
-  2,202,848 bytes. It sent full frames of 76,574 bytes per update, where these sent about 800, so the growth doesn't
-  depend on how much Peerless sends.
-- **With the same documents, 279,760 of the 321,712 bytes came in cycle 3.** The reading that contains the step also
-  contains an 8.2-second pause in which the app drew nothing. We don't know what caused either. The other cycles changed by
+  2,202,848 bytes, although it sent full frames of 76,574 bytes per update, where these sent about 800. It was also an
+  older build, so that doesn't show what the size of the frames does by itself.
+- **With the same documents, 279,760 of the 321,712 bytes came in cycle 3.** The reading in which the step
+  shows came 8.2 seconds late, and the display link's longest gap in that cycle was 8.2 seconds too. We don't know what
+  caused either. The other cycles changed by
   -8,272 to +40,080 bytes.
 - **The SDK keeps the documents.** From cycle 2 on, every `repeat-fixed` cycle began with documents from the SDK's cache,
   30 seconds after the last listener on them had been disposed.
@@ -53,8 +54,8 @@ columns of one phone only.
 ## Delivery and references
 
 Every listener ended each cycle on the right version, and nothing was left registered. In three runs both listeners got
-all 18,000 updates. In the iPhone's `repeat-fixed` run both missed one intermediate version, during the pause in cycle 3,
-and got the next. After every cycle the Pixel held 86 JNI global references and the iPhone five Apple peers.
+all 18,000 updates. In the iPhone's `repeat-fixed` run both missed one intermediate version, in the cycle with the 8.2-second
+gap, and got the next. After every cycle the Pixel held 86 JNI global references and the iPhone five Apple peers.
 
 ## What this does not show
 
