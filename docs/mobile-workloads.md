@@ -130,10 +130,11 @@ Use separate launches on the same dedicated target. For Android run
 repeat with `backlog-reverse`. Pause competing builds, monitor host load during the run and repeat
 on a quiet host if the emulator stalls. See the [Pixel diagnosis](../results/mobile-workloads/20261224-backlog/README.md).
 
-**The emulator makes large results slower than their changes are.** For every write it sends a listener the whole result
-again, not just the changed document: about 1 MiB per write at 1,000 documents. A phone can fall seconds behind on that
-data before Peerless is called. Judge Peerless by the callback times, the dispatch times and the display gaps. A backlog
-at 500 or 1,000 documents here is not a limit of Peerless or of the Firestore service, which has not been measured. See
+**The emulator sends far more than what changed.** For every write it sends a listener the whole result again, not just
+the changed document: about 1 MiB per write at 1,000 documents. Updates can fall seconds behind before Peerless is called.
+Judge Peerless by the callback times, the dispatch times and the display gaps. A backlog at 500 or 1,000 documents in
+these runs doesn't establish a limit of Peerless or of the Firestore service, which has not been measured. Nor do the runs
+show how much of the delay comes from the emulator, the Mac's load, USB or the Firestore SDK. See
 [what the emulator sends](../results/mobile-workloads/20261227-changes-frames/README.md#what-the-emulator-sends).
 
 The writer records elapsed seconds immediately after every 50th serialized REST update returns,
@@ -161,7 +162,7 @@ changes-only frames, the default for query listeners, and compares them with the
 
 The [December 27 sweeps](../results/mobile-workloads/20261227-changes-frames/README.md) repeat the Pixel's backlog runs
 with changes-only and full frames. At 1,000 documents the callback fell from 43 ms to 1.1 ms. The backlog remained, and
-arose before the callback, where the emulator's repeated results have to reach the phone.
+nearly all of it arose before the callback. The runs don't show where.
 
 See the [physical matrices and hour-long soaks](../results/mobile-workloads/20261223-phones/README.md)
 for measured callback costs, query sizing, latency and resource trends. The Pixel accumulated a
