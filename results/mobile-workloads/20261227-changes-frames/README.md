@@ -22,9 +22,10 @@ target of ten times a second. It counted what arrived:
 | First 5 of 1,000 | 5 documents, 5 KiB | 10 / 31 | 0 |
 | All 1,000 documents | 1,000 documents, 1,013 KiB | 17 / 65 | 0 |
 
-This establishes how much the emulator (v1.22.0) sends. It also shows that the emulator can keep up with 1,000 documents at
-that rate, but not that it did during the phone's sweeps. The check ran separately, when the Mac's one-minute load was
-about 40, and the sweeps' median loads were 31 to 484.
+This establishes how much the emulator (v1.22.0) sends. At 1,000 documents the listener saw all 300 updates, and had the
+latest one at each check, made after every 50th write's response. The check didn't record the write rate it achieved, so it
+doesn't show that the emulator can sustain ten writes a second. Nor does it show how the emulator did during the phone's
+sweeps: it ran separately, when the Mac's one-minute load was about 40, and the sweeps' median loads were 31 to 484.
 
 So the phone's delay, which comes before the SDK's request to run the callback, could arise in any of these:
 
