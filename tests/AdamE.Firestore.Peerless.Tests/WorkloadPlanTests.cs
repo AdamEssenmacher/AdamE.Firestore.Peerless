@@ -50,6 +50,19 @@ public sealed class WorkloadPlanTests
         Assert.Equal(Enumerable.Range(1, 6).Select(i => $"repeat-{i}"), plans.Select(p => p.Phase));
         Assert.All(plans, p => Assert.Equal((100, 5, 600, 60), (p.Size, p.Rate, p.Seconds, p.ReplaceSeconds)));
         Assert.Equal(18000, plans.Sum(p => p.Writes));
+        Assert.All(plans, p => Assert.Equal((null, 0), (p.Listened, p.PriorWrites)));
+    }
+
+    [Fact]
+    public void Fixed_repeat_differs_only_in_listening_to_the_first_cycles_documents()
+    {
+        var fresh = WorkloadPlan.Cases("repeat").ToArray();
+        var plans = WorkloadPlan.Cases("repeat-fixed").ToArray();
+        Assert.Equal(Enumerable.Range(1, 6).Select(i => $"repeat-fixed-{i}"), plans.Select(p => p.Phase));
+        Assert.All(plans, p => Assert.Equal(plans[0].Phase, p.Listened));
+        // Each cycle starts at the version the one before it ended with.
+        Assert.Equal(plans.Select((_, i) => plans.Take(i).Sum(p => p.Writes)), plans.Select(p => p.PriorWrites));
+        Assert.Equal(fresh, plans.Zip(fresh, (p, f) => p with { Phase = f.Phase, Listened = null, PriorWrites = 0 }));
     }
 
     [Fact]

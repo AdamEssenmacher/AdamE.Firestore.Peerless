@@ -1,7 +1,10 @@
 namespace AdamE.Firestore.Peerless.Benchmarks;
 
-/// <summary>Rates are target writes per second. Every case uses a new collection.</summary>
-internal sealed record WorkloadPlan(string Phase, int Size, int Rate, int Seconds, int ReplaceSeconds = 0, bool TrackWriter = false)
+/// <summary>Rates are target writes per second. Every case seeds a new collection and listens to it, except that the
+/// "repeat-fixed" cases all listen to the first one's: <paramref name="Listened"/> is the phase whose collection a case
+/// listens to, when it isn't its own, and <paramref name="PriorWrites"/> how many writes that collection already had.</summary>
+internal sealed record WorkloadPlan(string Phase, int Size, int Rate, int Seconds, int ReplaceSeconds = 0, bool TrackWriter = false,
+    string? Listened = null, int PriorWrites = 0)
 {
     public bool IsPage => Phase == "page-10";
     public int SeedSize => IsPage ? 1000 : Size;
@@ -47,6 +50,12 @@ internal sealed record WorkloadPlan(string Phase, int Size, int Rate, int Second
             case "repeat":
                 for (int cycle = 1; cycle <= 6; cycle++)
                     yield return new($"repeat-{cycle}", 100, 5, 600, 60);
+                break;
+            case "repeat-fixed":
+                // The same cycles over one set of documents, whose versions continue from cycle to cycle. Each cycle still
+                // seeds a collection, so that which documents are listened to is all that differs from "repeat".
+                for (int cycle = 1; cycle <= 6; cycle++)
+                    yield return new($"repeat-fixed-{cycle}", 100, 5, 600, 60, Listened: "repeat-fixed-1", PriorWrites: 3000 * (cycle - 1));
                 break;
             case "soak":
                 yield return new("soak-5", 100, 5, 3600, 60);

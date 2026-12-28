@@ -8,9 +8,12 @@ from pathlib import Path
 from statistics import median
 
 
+REPEATS = ("repeat", "repeat-fixed")
+
+
 def plan(profile, page=False):
-    if profile == "repeat":
-        return {(f"repeat-{cycle}", 100): (3000, 600, 9) for cycle in range(1, 7)}
+    if profile in REPEATS:
+        return {(f"{profile}-{cycle}", 100): (3000, 600, 9) for cycle in range(1, 7)}
     if profile == "soak":
         return {("soak-5", 100): (18000, 3600, 59)}
     if profile == "smoke":
@@ -284,14 +287,14 @@ def summarize(directory, profile, mode):
         deliveries[key] = (int(writes), nonnegative(elapsed), int(last), int(swaps),
                            int(frames), int(missed), nonnegative(worst))
     require(set(deliveries) == {k for k in cases if cases[k]}, "missing or unexpected delivery case")
-    if profile == "repeat":
+    if profile in REPEATS:
         require(list(deliveries) == list(cases), "repeat cycle order")
     resources = defaultdict(list)
     for line in run["resource"]:
         phase, size, point, *values = line.split(",")
         require(len(values) == 10, "resource row width")
         key = phase, int(size)
-        if profile == "repeat":
+        if profile in REPEATS:
             require(key not in resources or key == next(reversed(resources)), "mixed resource cycles")
         resources[key].append((point, *map(nonnegative, values)))
 
@@ -300,7 +303,7 @@ def summarize(directory, profile, mode):
         with (directory / f"{mode}-{suffix}.csv").open(newline="") as stream:
             for row in csv.DictReader(stream):
                 key = row["phase"], int(row["size"])
-                if profile == "repeat":
+                if profile in REPEATS:
                     require(key not in groups or key == next(reversed(groups)), f"mixed {suffix} cycles")
                 groups[key].append(row)
         return groups
@@ -325,14 +328,14 @@ def summarize(directory, profile, mode):
 
     repeat_lines = []
     previous = None
-    if profile == "repeat":
+    if profile in REPEATS:
         require(all(list(group) == list(cases) for group in (resources, samples, settled)), "repeat cycle order")
     for key, expected in cases.items():
         phase, size = key
         case = samples[key]
         require([s["point"] for s in settled[key]] == ["before-listen", "after-remove"], f"{key} settle points")
         points = resources[key]
-        if profile == "repeat":
+        if profile in REPEATS:
             require([p[0] for p in points[-4:]] == ["end", "disposed", "idle", "settled"] and
                     all(p[2] == 0 for p in points[-3:]) and points[-2][1] - points[-3][1] >= 29900,
                     f"{key} disposal or idle interval")
@@ -346,7 +349,7 @@ def summarize(directory, profile, mode):
         for a, b in zip(points, points[1:]):
             require(all(b[i] >= a[i] for i in (1, 4, 6, 7, 8, 9)), f"{key} counter regression at {b[0]}")
         # Report allocation rates over active time only. Keep idle samples for process peaks.
-        if profile == "repeat":
+        if profile in REPEATS:
             points = points[:-3] + points[-1:]
         require(case[0]["kind"] == "initial" and int(case[0]["seq"]) == 1, f"{key} initial")
         grouped = defaultdict(list)
@@ -389,7 +392,7 @@ def summarize(directory, profile, mode):
                         f"{key} secondary convergence")
             else:
                 require(not grouped["attach"] and not grouped["secondary"], f"{key} unexpected secondary")
-            if profile == "repeat":
+            if profile in REPEATS:
                 require(case[1]["kind"] == "attach", f"{key} late initial attachment")
                 require(points[-2][1] - points[1][1] >= elapsed * 1000 - 1, f"{key} truncated active interval")
                 limited = [(r["kind"], int(r["seq"])) for r in case if r["kind"] in ("attach", "secondary")]
@@ -458,7 +461,7 @@ def summarize(directory, profile, mode):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("profile", choices=("smoke", "matrix", "soak", "repeat", "backlog", "backlog-reverse"))
+    parser.add_argument("profile", choices=("smoke", "matrix", "soak", *REPEATS, "backlog", "backlog-reverse"))
     parser.add_argument("mode", choices=("peered", "peerless", "peerless-direct"))
     parser.add_argument("--partial", action="store_true", help="write only pending/partial.md for a failed sweep")
     args = parser.parse_args()
