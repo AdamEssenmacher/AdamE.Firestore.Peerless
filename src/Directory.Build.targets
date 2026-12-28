@@ -1,4 +1,11 @@
 <Project>
+  <PropertyGroup Condition="'$(IsPackable)' == 'true'">
+    <PackageIcon>icon.png</PackageIcon>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(IsPackable)' == 'true'">
+    <None Include="$(MSBuildThisFileDirectory)icon.png" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
   <PropertyGroup>
     <_PeerlessMobile Condition="'$(MSBuildProjectName)' == 'AdamE.Firestore.Peerless' Or
                                 '$(MSBuildProjectName)' == 'AdamE.Firestore.Peerless.Android' Or
