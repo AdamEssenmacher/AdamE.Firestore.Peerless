@@ -95,6 +95,8 @@ the Firestore SDK hasn't seen, so compare their settled native bytes from cycle 
 | Rise in neither | The earlier growth didn't recur. This alone doesn't establish that nothing leaks |
 
 In the samples CSV `seq` counts from the start of each cycle in both profiles, so 1 is the version a cycle begins with.
+The `repeat-fixed` report also says which cycles began with documents the Firestore SDK had kept in its cache after the
+listeners were disposed.
 
 ## How to read the artifacts
 

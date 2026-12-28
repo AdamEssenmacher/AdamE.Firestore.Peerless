@@ -357,7 +357,10 @@ def summarize(directory, profile, mode):
             kind = row["kind"]
             require(row["main_thread"] == "1", f"{key} unexpected callback thread")
             require(int(row["documents"]) == (5 if kind in ("attach", "secondary") else size), f"{key} document count")
-            require(row["from_cache"] == ("1" if kind == "cache" else "0"), f"{key} cache transition")
+            # A later repeat-fixed cycle can start from documents the SDK kept. The run file then has no server
+            # confirmation of that first snapshot, only of the limited listener's.
+            if not (profile == "repeat-fixed" and kind == "initial" and phase != "repeat-fixed-1"):
+                require(row["from_cache"] == ("1" if kind == "cache" else "0"), f"{key} cache transition")
             if direct:
                 require(nonnegative(row["frame_bytes"]) > 0, f"{key} empty frame")
             grouped[kind].append(row)
@@ -449,6 +452,10 @@ def summarize(directory, profile, mode):
         lines += ["", "## Native heap through disposal (bytes)", "",
                   "| Cycle | Last active | Disposed | After 30 s idle | Forced settle |",
                   "|---|---:|---:|---:|---:|", *repeat_lines]
+    if profile == "repeat-fixed":
+        kept = [phase for phase, size in cases if samples[phase, size][0]["from_cache"] == "1"]
+        lines += ["", "The Firestore SDK still had the documents, and delivered them from its cache, at the start of: "
+                  f"{', '.join(kept) or 'no cycle'}."]
     lines.extend(blocks)
     if trends:
         lines += ["", "## Warmed medians", "", "Each block covers 3,000 writes after discarding the first "

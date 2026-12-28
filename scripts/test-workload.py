@@ -97,6 +97,21 @@ class Workloads(unittest.TestCase):
         with self.assertRaises(ValueError):
             report.summarize(self.out, "repeat", "peered")
 
+    def test_only_a_later_fixed_cycle_may_start_from_the_cache(self):
+        for profile, cycle, allowed in [("repeat-fixed", 2, True), ("repeat-fixed", 1, False), ("repeat", 2, False)]:
+            with self.subTest(profile=profile, cycle=cycle):
+                self.fixture(profile)
+                path = self.out / "peerless-samples.csv"
+                rows = path.read_text()
+                first = f"{profile}-{cycle},100,1,initial,1,0,"
+                self.assertEqual(1, rows.count(first))
+                path.write_text(rows.replace(first, first[:-2] + "1,"))
+                if allowed:
+                    self.assertIn("at the start of: repeat-fixed-2.", report.summarize(self.out, profile, "peerless"))
+                else:
+                    with self.assertRaises(ValueError):
+                        report.summarize(self.out, profile, "peerless")
+
     def test_repeat_preserves_cycle_order_and_requires_idle(self):
         self.fixture("repeat")
         summary = report.summarize(self.out, "repeat", "peerless")

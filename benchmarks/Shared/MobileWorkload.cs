@@ -248,7 +248,10 @@ internal sealed partial class BenchmarkRunner
                 var item = await events.Reader.ReadAsync(timeout.Token);
                 // A replacement can immediately replay the right version from the cache.
                 // Wait for the limited target's server confirmation before releasing writes.
-                if (item.Metric.FromCache)
+                // The primary doesn't ask for metadata changes. If the SDK still has its documents from an earlier
+                // case, that replay is all it gets until the first write: the server only confirms it.
+                bool held = !secondary && plan.PriorWrites > 0 && item.Version == version && item.Metric.Documents == count;
+                if (item.Metric.FromCache && !held)
                     continue;
                 if (item.Version != version || item.Metric.Documents != count)
                     throw new BenchmarkCheckException($"Initial snapshot expected {count} documents at v{version}.");
