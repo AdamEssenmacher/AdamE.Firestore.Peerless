@@ -4,6 +4,7 @@ Both phones delivered all 18,000 updates to **each** listener in six successive
 cycles with 54 limited-query replacements per phone. The native heap after
 settling increased every cycle on both devices. This remains an open
 [resource investigation](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/85).
+[Later runs](../20261228-repeat/README.md) compared new documents with the same ones.
 
 | Phone | Active seconds | Settled native B, cycle 1 → 6 | Change B | Managed heap B, cycle 1 → 6 | Settled references |
 |---|---:|---:|---:|---:|---:|

@@ -97,6 +97,7 @@ the Firestore SDK hasn't seen, so compare their settled native bytes from cycle 
 A similar rise with the ordinary binding points to a cause the two may share, such as the Firestore SDK. It doesn't rule
 Peerless out: native bytes are a total for the process or its allocator, so equal rises can come from different
 allocations. Only a trace of what was retained can say what grew.
+[Both profiles have been run on both phones](../results/mobile-workloads/20261228-repeat/README.md).
 
 In the samples CSV `seq` counts from the start of each cycle in both profiles, so 1 is the version a cycle begins with.
 The `repeat-fixed` report also says which cycles began with documents the Firestore SDK had kept in its cache after the
