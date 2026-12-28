@@ -1,0 +1,13 @@
+phase,size,point,peers,peers_alive,heap_bytes,largest_kinds
+repeat-1,100,before-listen,5,5,897016,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+repeat-1,100,after-remove,5,5,641528,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+repeat-2,100,before-listen,5,5,833184,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+repeat-2,100,after-remove,5,5,660584,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+repeat-3,100,before-listen,5,5,833464,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+repeat-3,100,after-remove,5,5,658336,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+repeat-4,100,before-listen,5,5,833736,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+repeat-4,100,after-remove,5,5,642840,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+repeat-5,100,before-listen,5,5,833688,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+repeat-5,100,after-remove,5,5,640832,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+repeat-6,100,before-listen,5,5,833976,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore
+repeat-6,100,after-remove,5,5,648648,1 AppDelegate; 1 SceneDelegate; 1 UILabel; 1 UIWindow; 1 Firestore

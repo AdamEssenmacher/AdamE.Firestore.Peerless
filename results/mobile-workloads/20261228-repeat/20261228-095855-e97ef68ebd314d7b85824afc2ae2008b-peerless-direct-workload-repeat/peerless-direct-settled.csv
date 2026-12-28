@@ -1,0 +1,13 @@
+phase,size,point,gref,wgref,surfaced_peers
+repeat-1,100,before-listen,74,0,22
+repeat-1,100,after-remove,86,0,24
+repeat-2,100,before-listen,86,0,24
+repeat-2,100,after-remove,86,0,24
+repeat-3,100,before-listen,86,0,24
+repeat-3,100,after-remove,86,0,24
+repeat-4,100,before-listen,86,0,24
+repeat-4,100,after-remove,86,0,24
+repeat-5,100,before-listen,86,0,24
+repeat-5,100,after-remove,86,0,24
+repeat-6,100,before-listen,86,0,24
+repeat-6,100,after-remove,86,0,24
