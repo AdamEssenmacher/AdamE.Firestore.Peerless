@@ -75,8 +75,9 @@ in that error.
 On Android, Peerless uses `AdamE.Firebase.Android.Firestore`, an unofficial fork of Microsoft's
 `Xamarin.Firebase.Firestore` with a newer Firestore. Both contain an assembly with the same name and
 the same Java classes, so an app can have only one. If both are there, the build stops with
-PEERLESS004. Replace your own reference to `Xamarin.Firebase.Firestore`. Your code keeps the same
-namespaces and types.
+PEERLESS004. Replace your own reference to `Xamarin.Firebase.Firestore`. The namespaces stay
+the same, and most code compiles as before. `DocumentReference` is now sealed, so a test double that
+derives from it no longer compiles.
 
 If another package brings it in, keep Microsoft's copies out of the app, using the versions the
 error names:
