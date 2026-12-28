@@ -1,21 +1,28 @@
 package com.adame.firestore.peerless
 
 import com.google.firebase.Timestamp
+import com.google.firebase.firestore.Blob
+import com.google.firebase.firestore.BsonObjectId
+import com.google.firebase.firestore.BsonTimestamp
+import com.google.firebase.firestore.Decimal128Value
 import com.google.firebase.firestore.DocumentChange
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Int32Value
+import com.google.firebase.firestore.MaxKey
 import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.MinKey
 import com.google.firebase.firestore.QueryDocumentSnapshot
 import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.RecordingQuery
+import com.google.firebase.firestore.RegexValue
 import com.google.firebase.firestore.UserDataReader
 import com.google.firebase.firestore.core.DocumentViewChange
 import com.google.firebase.firestore.core.EventManager
 import com.google.firebase.firestore.core.OnlineState
 import com.google.firebase.firestore.core.OrderBy
 import com.google.firebase.firestore.core.QueryListener
-import com.google.firebase.firestore.core.View
 import com.google.firebase.firestore.core.ViewSnapshot
 import com.google.firebase.firestore.model.DatabaseId
 import com.google.firebase.firestore.model.Document
@@ -55,9 +62,32 @@ import com.google.firebase.firestore.core.Query as CoreQuery
  * whether the app is to be shown it.
  *
  * Nothing here needs a device, but it does reach into the SDK: a QuerySnapshot has no public constructor and needs a
- * FirebaseFirestore, which the documents used here never consult. The shim's tests pin SDK 26.0.2.
+ * FirebaseFirestore, which the documents used here never consult. The shim's tests pin SDK 27.3.0.
  */
 class EncodeQueryTest {
+    // Stored as maps with reserved keys. The SDK must hand each back as its own type, and the encoder must name that type.
+    @Test
+    fun bsonValuesReadFromTheSdkAreUnsupported() {
+        val values = mapOf(
+            "min" to MinKey.instance(), "max" to MaxKey.instance(), "regex" to RegexValue("a", "i"),
+            "int" to Int32Value(7), "oid" to BsonObjectId("507f191e810c19729de860ea"), "time" to BsonTimestamp(1, 2),
+            "decimal" to Decimal128Value("1.5"), "binary" to Blob.createBsonBinary(128, byteArrayOf(5, 6)),
+        )
+        val fields = READER.parseSetData(values + ("rank" to 1L)).data
+        val document = MutableDocument.newFoundDocument(
+            DocumentKey.fromPathString("items/a"), SnapshotVersion(Timestamp(1, 0)), fields)
+        val listener = Listener(FULL)
+        listener.server(document)
+        val read = listener.lastSnapshot.documents.single().data!!
+        for ((name, value) in values) {
+            assertEquals(value, read[name])
+            val writer = FrameWriter()
+            writer.writeValue(read[name])
+            val expected = FrameWriter().apply { writeUnsupported(value.javaClass.name) }
+            assertArrayEquals(expected.toByteArray(), writer.toByteArray())
+        }
+    }
+
     @Test
     fun theFirstSnapshotIsSentInFullWithSequenceZero() {
         val listener = Listener(PeerlessListeners.FRAMES_CHANGES_ALWAYS)
@@ -1842,7 +1872,7 @@ class EncodeQueryTest {
     }
 
     // The list is counted to its end even when it contradicts its snapshot, so one bad entry doesn't make a short
-    // list of removals look like most of the result. Read from SDK 26.0.2 such a list can't happen.
+    // list of removals look like most of the result. Read from SDK 27.3.0 such a list can't happen.
     @Test
     fun aChangeListThatContradictsItsSnapshotIsStillMeasuredWhole() {
         fun backOffWith(removals: Int): Pair<Int, Int> {
@@ -2035,7 +2065,7 @@ class EncodeQueryTest {
         assertEquals(listOf(FULL, FULL), excluded.kinds)
     }
 
-    // Read from SDK 26.0.2 none of these can happen, so the lists are put in place of the SDK's own. An app may run
+    // Read from SDK 27.3.0 none of these can happen, so the lists are put in place of the SDK's own. An app may run
     // another version, and a frame built from such a list would be refused by the decoder, failing the listener.
     // Each is what one of the decoder's rules refuses (docs/wire-format.md).
     @Test
@@ -2267,7 +2297,7 @@ class EncodeQueryTest {
                 set = set.add(document)
                 if (document.hasLocalMutations()) mutated = mutated.insert(document.key)
             }
-            val view = ViewSnapshot(query, set, set, emptyList(), false, mutated, false, false, false)
+            val view = ViewSnapshot(SdkViews.wrap(query), set, set, emptyList(), false, mutated, false, false, false)
             return QUERY_SNAPSHOT.newInstance(PUBLIC_QUERY.newInstance(query, FIRESTORE), view, FIRESTORE)
         }
         // items/a is the document of query-nested.bin that has pending writes. Neither frame carries it, so only
@@ -2497,15 +2527,15 @@ class EncodeQueryTest {
         private val query = CoreQuery.atPath(ResourcePath.fromString("items"))
             .orderBy(OrderBy.getInstance(OrderBy.Direction.ASCENDING, FieldPath.fromSingleSegment("rank")))
             .let { if (limit == null) it else it.limitToFirst(limit) }
-        private val view = View(query, DocumentKey.emptyKeySet())
+        private val view = SdkViews.of(query)
         private var synced = DocumentKey.emptyKeySet()
 
         private var toEncoder: ViewSnapshot? = null
         private var toApp: ViewSnapshot? = null
         private val native = QueryListener(
-            query, options(metadata || frames != PeerlessListeners.FRAMES_FULL),
+            SdkViews.wrap(query), options(metadata || frames != PeerlessListeners.FRAMES_FULL),
         ) { snapshot, _ -> toEncoder = snapshot }
-        private val app = QueryListener(query, options(metadata)) { snapshot, _ -> toApp = snapshot }
+        private val app = QueryListener(SdkViews.wrap(query), options(metadata)) { snapshot, _ -> toApp = snapshot }
 
         // Both of the SDK's options that a registration's MetadataChanges sets, as Query.addSnapshotListener sets
         // them.

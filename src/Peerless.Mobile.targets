@@ -11,20 +11,28 @@
       <_PeerlessPlatform Include="@(_PeerlessAssets->WithMetadataValue('NuGetPackageId', 'AdamE.Firestore.Peerless.iOS'))"
                          Condition="'$(TargetPlatformIdentifier)' == 'ios'" />
       <_PeerlessCore Include="@(_PeerlessAssets->WithMetadataValue('NuGetPackageId', 'AdamE.Firestore.Peerless'))" />
-      <_PeerlessFirestore Include="@(_PeerlessAssets->WithMetadataValue('NuGetPackageId', 'Xamarin.Firebase.Firestore'))"
+      <_PeerlessFirestore Include="@(_PeerlessAssets->WithMetadataValue('NuGetPackageId', 'AdamE.Firebase.Android.Firestore'))"
                           Condition="'$(TargetPlatformIdentifier)' == 'android'" />
       <_PeerlessFirestore Include="@(_PeerlessAssets->WithMetadataValue('NuGetPackageId', 'AdamE.Firebase.iOS.CloudFirestore'))"
                           Condition="'$(TargetPlatformIdentifier)' == 'ios'" />
+      <!-- Microsoft's bindings of two libraries that the Firestore binding above brings itself. With either in the app as
+           well, the Android build stops much later, on a Java class "defined multiple times". A package kept out with
+           ExcludeAssets="all" has no assets here. -->
+      <_PeerlessDuplicate Include="@(_PeerlessAssets->WithMetadataValue('NuGetPackageId', 'Xamarin.Firebase.Firestore'))"
+                          Condition="'$(TargetPlatformIdentifier)' == 'android'" />
+      <_PeerlessDuplicate Include="@(_PeerlessAssets->WithMetadataValue('NuGetPackageId', 'Xamarin.Firebase.ProtoliteWellKnownTypes'))"
+                          Condition="'$(TargetPlatformIdentifier)' == 'android'" />
     </ItemGroup>
     <PropertyGroup>
+      <_PeerlessDuplicates>@(_PeerlessDuplicate->'%(NuGetPackageId) %(NuGetPackageVersion)'->Distinct(), ', ')</_PeerlessDuplicates>
       <_PeerlessPlatformVersion>@(_PeerlessPlatform->'%(NuGetPackageVersion)'->Distinct())</_PeerlessPlatformVersion>
       <_PeerlessCoreVersion>@(_PeerlessCore->'%(NuGetPackageVersion)'->Distinct())</_PeerlessCoreVersion>
       <_PeerlessFirestoreVersion>@(_PeerlessFirestore->'%(NuGetPackageVersion)'->Distinct())</_PeerlessFirestoreVersion>
     </PropertyGroup>
     <Error Code="PEERLESS001"
            Condition="'$(_PeerlessPlatformVersion)' != '' And '$(TargetPlatformIdentifier)' == 'android' And
-                      !$([System.Text.RegularExpressions.Regex]::IsMatch('$(_PeerlessFirestoreVersion)', '^126\.'))"
-           Text="Peerless Android requires Xamarin.Firebase.Firestore 126.x (Firestore 26). Resolved '$(_PeerlessFirestoreVersion)'. Remove the conflicting override or use a compatible binding." />
+                      !$([System.Text.RegularExpressions.Regex]::IsMatch('$(_PeerlessFirestoreVersion)', '^127\.'))"
+           Text="Peerless Android requires AdamE.Firebase.Android.Firestore 127.x (Firestore 27). Resolved '$(_PeerlessFirestoreVersion)'. Remove the conflicting override or use a compatible binding." />
     <Error Code="PEERLESS003"
            Condition="'$(_PeerlessPlatformVersion)' != '' And '$(TargetPlatformIdentifier)' == 'ios' And
                       !$([System.Text.RegularExpressions.Regex]::IsMatch('$(_PeerlessFirestoreVersion)', '^12\.'))"
@@ -32,5 +40,8 @@
     <Error Code="PEERLESS002"
            Condition="'$(_PeerlessPlatformVersion)' != '' And '$(_PeerlessCoreVersion)' != '$(_PeerlessPlatformVersion)'"
            Text="Peerless $(_PeerlessPlatformVersion) requires the matching AdamE.Firestore.Peerless core. Resolved '$(_PeerlessCoreVersion)'. Align the package versions." />
+    <Error Code="PEERLESS004"
+           Condition="'$(_PeerlessPlatformVersion)' != '' And '$(_PeerlessDuplicates)' != ''"
+           Text="Peerless Android uses AdamE.Firebase.Android.Firestore, and an app can't also contain $(_PeerlessDuplicates). Remove the reference, or if another package brings it in, see 'If another package uses Microsoft's Firestore binding' in the README of AdamE.Firestore.Peerless.Android." />
   </Target>
 </Project>

@@ -13,7 +13,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="AdamE.Firestore.Peerless.Android" Version="[$(PeerlessVersion)]" />
-    <PackageReference Include="Xamarin.Firebase.Firestore" Version="[$(ConsumerFirestoreVersion)]"
+    <PackageReference Include="AdamE.Firebase.Android.Firestore" Version="[$(ConsumerFirestoreVersion)]"
                       Condition="'$(ConsumerFirestoreVersion)' != ''" />
     <Compile Include="../ItemListeners.cs" />
     <Compile Include="../Smoke.cs" />

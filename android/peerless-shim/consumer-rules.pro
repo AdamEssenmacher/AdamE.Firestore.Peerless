@@ -6,6 +6,13 @@
 # R8. A value type added in a future SDK and not listed here would be reported under its obfuscated name.
 -keepnames class com.google.firebase.firestore.VectorValue
 -keepnames class com.google.firebase.firestore.Blob
+-keepnames class com.google.firebase.firestore.BsonObjectId
+-keepnames class com.google.firebase.firestore.BsonTimestamp
+-keepnames class com.google.firebase.firestore.Decimal128Value
+-keepnames class com.google.firebase.firestore.Int32Value
+-keepnames class com.google.firebase.firestore.MaxKey
+-keepnames class com.google.firebase.firestore.MinKey
+-keepnames class com.google.firebase.firestore.RegexValue
 -keepnames class com.google.firebase.firestore.GeoPoint
 -keepnames class com.google.firebase.firestore.DocumentReference
 -keepnames class com.google.firebase.Timestamp

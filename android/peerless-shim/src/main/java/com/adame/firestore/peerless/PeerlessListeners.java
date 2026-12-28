@@ -144,9 +144,15 @@ public final class PeerlessListeners {
     @NonNull
     public static ListenerRegistration listen(@NonNull DocumentReference document, @NonNull FrameSink sink, int delivery,
                                               boolean timed, boolean includeMetadataChanges) {
-        Encoder encoder = new Encoder(sink, delivery, timed);
         MetadataChanges metadata = includeMetadataChanges ? MetadataChanges.INCLUDE : MetadataChanges.EXCLUDE;
-        return document.addSnapshotListener(metadata, new EventListener<DocumentSnapshot>() {
+        return document.addSnapshotListener(metadata, documentListener(sink, delivery, timed));
+    }
+
+    // Package-private for its unit tests: DocumentReference is final, so they can't stand in for one to catch the
+    // listener that listen registers.
+    static EventListener<DocumentSnapshot> documentListener(FrameSink sink, int delivery, boolean timed) {
+        Encoder encoder = new Encoder(sink, delivery, timed);
+        return new EventListener<DocumentSnapshot>() {
             @Override
             public void onEvent(@Nullable DocumentSnapshot snapshot, @Nullable FirebaseFirestoreException error) {
                 long start = encoder.timed ? System.nanoTime() : 0;
@@ -164,7 +170,7 @@ public final class PeerlessListeners {
                 }
                 encoder.deliver(start, cpu);
             }
-        });
+        };
     }
 
     // Keep the trace identity out of the ordinary encoder and the callback closure. The diagnostic
@@ -451,7 +457,7 @@ public final class PeerlessListeners {
             // is decided from all of it. On the way it is put through what a decoder will do with it, so a list a
             // decoder would refuse becomes a full frame here and not a failed listener there: the documents are
             // taken out of and put into a list that starts as long as the base, may never outgrow the larger of the
-            // two results and must end as long as the new one. Read from SDK 26.0.2 none of these can fail (it
+            // two results and must end as long as the new one. Read from SDK 27.3.0 none of these can fail (it
             // lists removals, then additions, then modifications, with indexes into the list as it stands), but an
             // app may run another version.
             int count = changes.size();
