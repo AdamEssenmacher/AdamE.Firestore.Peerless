@@ -43,8 +43,14 @@ To try the same sample without a cloud project, run the
 
 ## Build a local feed
 
-Build your own packages to try a change that isn't released yet, or to use the macOS package. For macOS, add `--macos`
-to the command below; it needs Xcode and the `macos` workload, and builds only the core and macOS packages.
+Build your own packages to try an unreleased change or to use the macOS package.
+
+For macOS, put `--macos` before the feed directory. This command requires Xcode and the `macos` workload and builds
+only the core and macOS packages.
+
+```bash
+scripts/pack-local.sh --macos ~/RiderProjects/peerless-feed
+```
 
 Packing the mobile packages needs macOS with Xcode, the `android` and `ios` workloads, Android SDK platform 37.0
 (`platforms;android-37.0`, which the .NET 11 Android build compiles against), and what Gradle needs to build the Android
