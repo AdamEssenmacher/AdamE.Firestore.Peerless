@@ -21,32 +21,32 @@ The [mobile installation and migration guide](src/MobileREADME.md) is included i
 and in the shared core. It covers query and document listeners, metadata, disposal, error recovery,
 and troubleshooting Release NativeAOT builds.
 
-To try the preview before public distribution, [build a local feed](#build-a-local-feed).
-Add its absolute path to the app's `NuGet.Config` alongside NuGet.org. If the app has no
-configuration yet, create this file next to the solution and replace the sample path.
-
-```xml
-<configuration>
-  <packageSources>
-    <add key="peerless-local" value="/absolute/path/to/peerless-feed" />
-  </packageSources>
-</configuration>
-```
-
-Set `PEERLESS_VERSION` to the version printed by the packing script. From a single-target
-Android project, install the package with the following command.
+The [first preview](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/releases/tag/v0.1.0-preview.1) is on
+NuGet.org. From a single-target .NET 11 project, run the command for its platform:
 
 ```bash
-dotnet package add AdamE.Firestore.Peerless.Android --version "$PEERLESS_VERSION"
+# Android
+dotnet package add AdamE.Firestore.Peerless.Android --prerelease
+
+# iOS
+dotnet package add AdamE.Firestore.Peerless.iOS --prerelease
 ```
 
-For iOS use `AdamE.Firestore.Peerless.iOS` instead. Both bring in the matching core automatically.
+Each brings in the matching [core package](https://www.nuget.org/packages/AdamE.Firestore.Peerless) automatically. On
+Android, your app can't also contain Microsoft's `Xamarin.Firebase.Firestore`:
+[replace it first](src/MobileREADME.md#if-another-package-uses-microsofts-firestore-binding). The API may still change
+between previews, so read the [known limitations](CHANGELOG.md#known-limitations) before you adopt it. The macOS package
+isn't on NuGet.org. To use it, [build a local feed](#build-a-local-feed).
+
 To try the same sample without a cloud project, run the
 [standalone package consumers](tests/consumers/README.md) against the Firestore emulator.
 
 ## Build a local feed
 
-Packing needs macOS with Xcode, the `android` and `ios` workloads, Android SDK platform 37.0
+Build your own packages to try a change that isn't released yet, or to use the macOS package. For macOS, add `--macos`
+to the command below; it needs Xcode and the `macos` workload, and builds only the core and macOS packages.
+
+Packing the mobile packages needs macOS with Xcode, the `android` and `ios` workloads, Android SDK platform 37.0
 (`platforms;android-37.0`, which the .NET 11 Android build compiles against), and what Gradle needs to build the Android
 shim: the Android SDK with platform 36, the JDK the .NET Android build uses (17 or 21; Gradle 8.13 doesn't run on 24 or
 later), and network access the first time (Gradle, its Android plugin and Firestore's library download then). All three
@@ -59,6 +59,23 @@ lists any it finds there:
 
 ```bash
 scripts/pack-local.sh ~/RiderProjects/peerless-feed
+```
+
+To use the feed, add its absolute path to the app's `NuGet.Config` alongside NuGet.org. If the app has no configuration
+yet, create this file next to the solution:
+
+```xml
+<configuration>
+  <packageSources>
+    <add key="peerless-local" value="/absolute/path/to/peerless-feed" />
+  </packageSources>
+</configuration>
+```
+
+Then install the version the script printed, using the package for your platform:
+
+```bash
+dotnet package add AdamE.Firestore.Peerless.Android --version "$PEERLESS_VERSION"
 ```
 
 Use a normal `dotnet pack` for a mobile project. Packing refreshes the shim before binding it, even
