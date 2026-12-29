@@ -175,7 +175,7 @@ The full nullable-aware signature inventories are
 [iOS](../src/AdamE.Firestore.Peerless.iOS/PublicAPI.Shipped.txt).
 The Android SDK also emits a public `Resource` type. Its generated declarations
 are tracked so a tooling change is visible. These files hold the API of
-0.1.0-preview.1, the first preview. Changes since the last release go in the
+0.1.0-preview.2, which is the same as in 0.1.0-preview.1. Changes since the last release go in the
 `PublicAPI.Unshipped.txt` next to each one.
 
 1. Build the affected project in Release. PublicApiAnalyzers reports additions

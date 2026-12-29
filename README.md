@@ -21,8 +21,9 @@ The [mobile installation and migration guide](src/MobileREADME.md) is included i
 and in the shared core. It covers query and document listeners, metadata, disposal, error recovery,
 and troubleshooting Release NativeAOT builds.
 
-The [first preview](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/releases/tag/v0.1.0-preview.1) is on
-NuGet.org. From a single-target .NET 11 project, run the command for its platform:
+The previews are on NuGet.org, and the
+[releases page](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/releases) says what changed in each.
+From a single-target .NET 11 project, run the command for its platform:
 
 ```bash
 # Android
