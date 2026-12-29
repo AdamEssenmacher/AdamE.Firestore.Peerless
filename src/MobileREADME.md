@@ -16,6 +16,11 @@ The core package alone provides the value model and decoder for shared code.
 | net11.0-android | AdamE.Firestore.Peerless.Android | API 24 | AdamE.Firebase.Android.Firestore 127.3.0-preview.1 or newer 127.x |
 | net11.0-ios | AdamE.Firestore.Peerless.iOS | iOS 15 | AdamE.Firebase.iOS.CloudFirestore 13.3.0.1 or newer 13.x |
 
+On iOS, remove or update any direct CloudFirestore 12.x reference. Otherwise restore
+normally fails with `NU1605`. If restore allows 12.x, the build fails with `PEERLESS003`.
+If you also use Auth or other `AdamE.Firebase.iOS.*` bindings, choose versions that
+require the same exact `AdamE.Firebase.iOS.Core` revision to avoid `NU1107`.
+
 Use the .NET 11 Android or iOS workload. NativeAOT is optional. The tested Release
 consumers use it.
 The tested toolchain includes Android SDK 37, JDK 21 and NDK r28, or Xcode 27.2
