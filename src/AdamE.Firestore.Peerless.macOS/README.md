@@ -7,8 +7,9 @@ This package is for `net11.0-macos` apps on macOS 14 or later. It does not suppo
 
 ## How it fits together
 
-There is no .NET binding of Firebase for macOS. Your app supplies Firebase itself, in a small native library called
-the **host image**. You build the host image with Swift from three parts:
+Peerless on macOS calls Firebase through a small native library called the **host image**. Keep the app's only
+copy of Firebase in this library so that Peerless and other Firebase products share the same configured app.
+You build the host image with Swift from three parts:
 
 - the Firebase Apple SDK
 - the Peerless native adapter, which this NuGet package contains as Swift source

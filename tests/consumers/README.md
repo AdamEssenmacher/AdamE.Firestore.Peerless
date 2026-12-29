@@ -93,9 +93,12 @@ compile assets and stop before loading them.
 | A newer core than the platform package | NU1608 warning | PEERLESS002 | Use the exact same Peerless version for all packages. |
 | AdamE.Firebase.iOS.CloudFirestore 14.0.0 | Satisfies the lower bound | PEERLESS003 | Use a supported 13.x binding. |
 
-Promoting NU1608 to an error blocks the first two overrides during restore. The
-mobile packages also supply a `buildTransitive` target that checks resolved
-compile and runtime package versions even when NU1608 stays a warning. Keep these
+If you treat NU1608 as an error, restore fails when you select Android Firestore
+binding 128 or a newer Peerless core than the platform package. A duplicate
+Microsoft binding still restores and triggers PEERLESS004 at build time.
+
+The mobile packages supply a `buildTransitive` target that checks resolved compile
+and runtime package versions even when NU1608 stays a warning. Keep these
 assets enabled. This check covers NuGet packages and cannot detect manually
 substituted native libraries. The Apple shim still checks the linked SDK at runtime.
 
