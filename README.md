@@ -72,7 +72,7 @@ yet, create this file next to the solution:
 </configuration>
 ```
 
-Then install the version the script printed, using the package for your platform:
+Then set `PEERLESS_VERSION` to the version the script printed, and install the package for your platform:
 
 ```bash
 dotnet package add AdamE.Firestore.Peerless.Android --version "$PEERLESS_VERSION"
