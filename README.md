@@ -21,9 +21,8 @@ The [mobile installation and migration guide](src/MobileREADME.md) is included i
 and in the shared core. It covers query and document listeners, metadata, disposal, error recovery,
 and troubleshooting Release NativeAOT builds.
 
-The previews are on NuGet.org, and the
-[releases page](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/releases) says what changed in each.
-From a single-target .NET 11 project, run the command for its platform:
+From a single-target .NET 11 project, run the command for its platform. It installs the latest preview published on
+NuGet.org ([releases](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/releases)):
 
 ```bash
 # Android
@@ -32,6 +31,8 @@ dotnet package add AdamE.Firestore.Peerless.Android --prerelease
 # iOS
 dotnet package add AdamE.Firestore.Peerless.iOS --prerelease
 ```
+
+On iOS, 0.1.0-preview.1 needs Firebase 12, and 0.1.0-preview.2 and later need Firebase 13.
 
 Each brings in the matching [core package](https://www.nuget.org/packages/AdamE.Firestore.Peerless) automatically. On
 Android, your app can't also contain Microsoft's `Xamarin.Firebase.Firestore`:
