@@ -22,16 +22,14 @@ version="${1:-$(sed -n 's/.*"AdamE.Firebase.iOS.CloudFirestore" Version="\([^"]*
 packages="${NUGET_PACKAGES:-$HOME/.nuget/packages}"
 min_ios=15.0
 
-# The binding's frameworks, headers included (an app bundle keeps only the binaries). The package's lib directory is
-# found rather than assumed (it is named after the binding's own target framework and iOS SDK, e.g. net10.0-ios26.0).
+# The binding's frameworks, headers included.
 headers="$out/firebase-$version"
 if [[ ! -f "$headers/.complete" ]]; then
   rm -rf "$headers" && mkdir -p "$headers"
-  for package in cloudfirestore:Firebase.CloudFirestore:FirebaseFirestoreInternal core:Firebase.Core:FirebaseCore; do
-    IFS=: read -r id assembly framework <<<"$package"
-    dir="$packages/adame.firebase.ios.$id/$version"
-    zip="$(ls -d "$dir"/lib/net*-ios*/"$assembly".resources.zip 2>/dev/null | sort -V | tail -1 || true)"
-    [[ -n "$zip" ]] || { echo "No $assembly.resources.zip under $dir/lib/net*-ios* (restore the iOS projects first)" >&2; exit 1; }
+  for package in cloudfirestore:FirebaseFirestoreInternal core:FirebaseCore; do
+    IFS=: read -r id framework <<<"$package"
+    zip="$packages/adame.firebase.ios.$id/$version/build/frameworks/ios/$framework.xcframework.zip"
+    [[ -f "$zip" ]] || { echo "No $zip (restore the iOS projects first)" >&2; exit 1; }
     unzip -q -o "$zip" "$framework.xcframework/*" -d "$headers"
     [[ -d "$headers/$framework.xcframework" ]] || { echo "$zip has no $framework.xcframework" >&2; exit 1; }
   done

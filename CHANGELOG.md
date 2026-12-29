@@ -3,6 +3,19 @@
 All three mobile packages use the same prerelease version. The [release checklist](docs/release-operations.md)
 covers compatibility, qualification and rollback.
 
+## Unreleased
+
+- **Breaking:** iOS now requires `AdamE.Firebase.iOS.CloudFirestore` 13.3.0.1 or a newer 13.x. Remove or update any
+  direct 12.x reference. By default, restore stops with `NU1605` for that downgrade. If restore allows 12.x, the
+  build stops with `PEERLESS003`. Apps that need Firebase 12 can stay on Peerless 0.1.0-preview.1.
+- Choose `AdamE.Firebase.iOS.*` bindings that require the same exact `AdamE.Firebase.iOS.Core` version. For example,
+  Auth 13.3.0 requires Core 13.3.0, while CloudFirestore 13.3.0.1 requires Core 13.3.0.1. Restoring those bindings
+  together can fail with `NU1107`.
+- The CloudFirestore 13.3.0.1 binding links Firebase into the app's executable instead of adding frameworks to the app.
+- The BSON types that Firebase 13 adds on iOS arrive as `Unsupported`, as they already do on Android. So do bytes that
+  carry a BSON subtype.
+- The experimental macOS library uses Firebase 13.3.0.
+
 ## 0.1.0-preview.1
 
 ### Initial mobile preview

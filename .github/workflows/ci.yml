@@ -234,8 +234,13 @@ jobs:
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
-      - name: Objective-C shim tests
-        run: scripts/test-ios-shim.sh "${{ steps.simulator.outputs.udid }}"
+      - name: Objective-C shim tests after an interrupted framework extraction
+        run: |
+          # Leave the binding's version markers in place without the frameworks, as a failed build can.
+          unpacked=benchmarks/AdamE.Firestore.Peerless.Benchmarks.iOS/obj/Release/net11.0-ios/iossimulator-arm64
+          test -f "$unpacked"/AdamE.Firebase.iOS.CloudFirestore.*.unpacked
+          mv "$unpacked"/*.xcframework.zip "$(mktemp -d)"
+          scripts/test-ios-shim.sh "${{ steps.simulator.outputs.udid }}"
       # Held at v5: v6 looks for the runner's JDK under aarch64, the macOS image keeps it under arm64, and the
       # miss sends every run to Adoptium's API for a download. See .github/dependabot.yml.
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0

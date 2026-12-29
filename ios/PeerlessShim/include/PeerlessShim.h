@@ -147,7 +147,7 @@ void adame_peerless_listener_remove(void *listener, adame_peerless_release_callb
 /// ADAME_PEERLESS_ABI_VERSION as this shim was compiled.
 int32_t adame_peerless_abi_version(void);
 
-/// The Firebase iOS SDK version the shim was compiled against (for example "12.18.0").
+/// The Firebase iOS SDK version the shim was compiled against (for example "13.3.0.1").
 const char *adame_peerless_compiled_firebase_version(void);
 
 /// The version of the FirebaseFirestoreInternal framework the app actually loaded, from its bundle's

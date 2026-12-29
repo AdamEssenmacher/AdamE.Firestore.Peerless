@@ -21,7 +21,7 @@ CORE = "AdamE.Firestore.Peerless"
 # tests/consumers/README.md so CI changes only after a reviewed binding update.
 BINDINGS = {
     "Android": ("AdamE.Firebase.Android.Firestore", "127.3.0-preview.1", "127.3.0-preview.1"),
-    "iOS": ("AdamE.Firebase.iOS.CloudFirestore", "12.18.0", "12.19.3.1"),
+    "iOS": ("AdamE.Firebase.iOS.CloudFirestore", "13.3.0.1", "13.3.0.1"),
 }
 
 

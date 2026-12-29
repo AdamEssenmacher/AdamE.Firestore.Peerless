@@ -8,15 +8,25 @@
 
 #import <FirebaseCore/FIRApp.h>
 #import <FirebaseCore/FIROptions.h>
+#import <FirebaseFirestoreInternal/FIRBSONObjectId.h>
+#import <FirebaseFirestoreInternal/FIRBSONTimestamp.h>
+#import <FirebaseFirestoreInternal/FIRBlob.h>
 #import <FirebaseFirestoreInternal/FIRCollectionReference.h>
+#import <FirebaseFirestoreInternal/FIRDecimal128Value.h>
 #import <FirebaseFirestoreInternal/FIRDocumentReference.h>
+#import <FirebaseFirestoreInternal/FIRDocumentSnapshot.h>
 #import <FirebaseFirestoreInternal/FIRFirestore.h>
 #import <FirebaseFirestoreInternal/FIRFirestoreErrors.h>
 #import <FirebaseFirestoreInternal/FIRFirestoreSettings.h>
+#import <FirebaseFirestoreInternal/FIRInt32Value.h>
 #import <FirebaseFirestoreInternal/FIRLocalCacheSettings.h>
+#import <FirebaseFirestoreInternal/FIRMaxKey.h>
+#import <FirebaseFirestoreInternal/FIRMinKey.h>
 #import <FirebaseFirestoreInternal/FIRQuery.h>
+#import <FirebaseFirestoreInternal/FIRRegexValue.h>
 #import <FirebaseFirestoreInternal/FIRListenerRegistration.h>
 
+#import "AdamEPeerlessFrameWriter.h"
 #import "AdamEPeerlessTesting.h"
 #import "TestSupport.h"
 
@@ -383,22 +393,90 @@ static void RemovalDoesNotHoldTheLockWhileFirestoreRemoves(void) {
         exit(1); // the threads stay blocked; don't run anything else
 }
 
-// Firestore raises an NSException from addSnapshotListener: for a listen it refuses, here one on a terminated
-// instance ("The client has already been terminated."). That must come back as NULL plus a reason, not unwind into
-// the caller. A real (offline) Firestore instance, with its own callback queue (a test executable has no main run
-// loop). limit(toLast:) without an orderBy, the other case reported in review, does not raise at listen time in
-// Firestore 12.18, so it isn't used here.
-static void ARefusedListenReturnsAnErrorInsteadOfRaising(void) {
+// A real Firestore instance with its own callback queue, since a test executable has no main run loop.
+static FIRFirestore *OfflineFirestore(NSString *name) {
     FIROptions *options = [[FIROptions alloc] initWithGoogleAppID:@"1:000000000000:ios:0000000000000000"
                                                       GCMSenderID:@"000000000000"];
     options.projectID = @"demo-peerless";
     options.APIKey = @"demo-key-not-used";
-    [FIRApp configureWithName:@"peerless-shim-tests" options:options];
-    FIRFirestore *firestore = [FIRFirestore firestoreForApp:[FIRApp appNamed:@"peerless-shim-tests"]];
+    [FIRApp configureWithName:name options:options];
+    FIRFirestore *firestore = [FIRFirestore firestoreForApp:[FIRApp appNamed:name]];
     FIRFirestoreSettings *settings = firestore.settings;
     settings.dispatchQueue = dispatch_queue_create("peerless.test.callbacks", DISPATCH_QUEUE_SERIAL);
     settings.cacheSettings = [[FIRMemoryCacheSettings alloc] init];
     firestore.settings = settings;
+    return firestore;
+}
+
+// The types Firestore 13 added are stored as maps with reserved keys, and the SDK hands each back as its own class. The
+// wire format has no tags for them, so each must be written as unsupported with its class name, not pass for a similar
+// kind. Written and read back through a real Firestore with its network off, so the classes are the SDK's own choice.
+static void BsonValuesReadFromTheSdkAreUnsupported(void) {
+    const uint8_t raw[] = {5, 6};
+    NSData *data = [NSData dataWithBytes:raw length:sizeof raw];
+    NSDictionary<NSString *, id> *values = @{
+        @"min" : [FIRMinKey shared],
+        @"max" : [FIRMaxKey shared],
+        @"regex" : [[FIRRegexValue alloc] initWithPattern:@"a" options:@"i"],
+        @"int" : [[FIRInt32Value alloc] initWithValue:7],
+        @"oid" : [[FIRBSONObjectId alloc] initWithValue:@"507f191e810c19729de860ea"],
+        @"time" : [[FIRBSONTimestamp alloc] initWithSeconds:1 increment:2],
+        @"decimal" : [[FIRDecimal128Value alloc] initWithValue:@"1.5"],
+        @"binary" : [FIRBlob blobWithBSONBinary:data subtype:128],
+    };
+    NSMutableDictionary *fields = [values mutableCopy];
+    fields[@"bytes"] = [FIRBlob blobWithBytes:data]; // without a subtype it is plain bytes, which the format has
+
+    FIRFirestore *firestore = OfflineFirestore(@"peerless-shim-bson");
+    dispatch_semaphore_t offline = dispatch_semaphore_create(0);
+    [firestore disableNetworkWithCompletion:^(NSError *error) {
+        dispatch_semaphore_signal(offline);
+    }];
+    dispatch_time_t limit = dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC);
+    BOOL ready = dispatch_semaphore_wait(offline, limit) == 0;
+    FIRDocumentReference *document = [firestore documentWithPath:@"items/bson"];
+    [document setData:fields];
+    __block NSDictionary<NSString *, id> *read = nil;
+    dispatch_semaphore_t arrived = dispatch_semaphore_create(0);
+    id<FIRListenerRegistration> registration =
+        [document addSnapshotListener:^(FIRDocumentSnapshot *snapshot, NSError *error) {
+            if (read == nil && snapshot.exists) {
+                read = snapshot.data;
+                dispatch_semaphore_signal(arrived);
+            }
+        }];
+    ready = ready && dispatch_semaphore_wait(arrived, limit) == 0;
+    [registration remove];
+    ListenerTestsRecord(ready && read.count == fields.count, @"a document with every BSON type reads back",
+                        [NSString stringWithFormat:@"%@", read]);
+
+    for (NSString *name in values) {
+        AdamEPeerlessFrameWriter *writer = [[AdamEPeerlessFrameWriter alloc] init];
+        [writer writeValue:read[name]];
+        AdamEPeerlessFrameWriter *expected = [[AdamEPeerlessFrameWriter alloc] init];
+        [expected writeUnsupported:NSStringFromClass([values[name] class])];
+        NSData *got = [NSData dataWithBytes:writer.bytes length:writer.length];
+        ListenerTestsRecord([read[name] isEqual:values[name]]
+                                && [got isEqual:[NSData dataWithBytes:expected.bytes length:expected.length]],
+                            [NSString stringWithFormat:@"a %@ read from Firestore is unsupported", [values[name] class]],
+                            [NSString stringWithFormat:@"read %@ (%@), written as %@", read[name], [read[name] class], got]);
+    }
+    AdamEPeerlessFrameWriter *writer = [[AdamEPeerlessFrameWriter alloc] init];
+    [writer writeValue:read[@"bytes"]];
+    AdamEPeerlessFrameWriter *expected = [[AdamEPeerlessFrameWriter alloc] init];
+    [expected writeValue:data];
+    ListenerTestsRecord(writer.length == 4 && writer.length == expected.length
+                            && memcmp(writer.bytes, expected.bytes, expected.length) == 0,
+                        @"a FIRBlob without a subtype is bytes",
+                        [NSString stringWithFormat:@"read %@", [read[@"bytes"] class]]);
+}
+
+// Firestore raises an NSException from addSnapshotListener: for a listen it refuses, here one on a terminated
+// instance ("The client has already been terminated."). That must come back as NULL plus a reason, not unwind into
+// the caller. limit(toLast:) without an orderBy, the other case reported in review, does not raise at listen time in
+// Firestore 13.3, so it isn't used here.
+static void ARefusedListenReturnsAnErrorInsteadOfRaising(void) {
+    FIRFirestore *firestore = OfflineFirestore(@"peerless-shim-tests");
     FIRQuery *query = [firestore collectionWithPath:@"items"];
     dispatch_semaphore_t terminated = dispatch_semaphore_create(0);
     [firestore terminateWithCompletion:^(NSError *error) {
@@ -441,26 +519,13 @@ static void TheShimReportsItsCApiVersion(void) {
                         [NSString stringWithFormat:@"reported %d, header %d", version, ADAME_PEERLESS_ABI_VERSION]);
 }
 
-// This executable links the dynamic FirebaseFirestoreInternal.framework the benchmark app embeds, so the shim must
-// report that framework's own version: not "static" (which skips the Firestore check in .NET) and not "" (refused).
-// Read independently from the framework bundle on disk, by path, so a repackaged framework whose executable name the
-// shim no longer recognises fails here.
-static void TheShimReportsTheDynamicFirestoreFrameworksVersion(void) {
+// The Firebase 13 binding links Firestore statically, here into this executable as in an app. The bundle that holds
+// it then has another binary's version, so the shim must say "static", which makes .NET check FirebaseCore's version
+// instead. An empty string would be refused, and the binary's own version taken for Firestore's.
+static void TheShimReportsAStaticallyLinkedFirestore(void) {
     NSString *reported = [NSString stringWithUTF8String:adame_peerless_runtime_firestore_version()];
-    NSString *path = [NSBundle bundleForClass:[FIRFirestore class]].bundlePath;
-    NSString *expected = nil;
-    NSString *plist = [path stringByAppendingPathComponent:@"Info.plist"];
-    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:plist];
-    if ([path.lastPathComponent isEqual:@"FirebaseFirestoreInternal.framework"])
-        expected = info[@"CFBundleShortVersionString"];
-    NSString *compiled = @ADAME_PEERLESS_FIREBASE_VERSION;
-    NSString *compiledMajor = [compiled componentsSeparatedByString:@"."].firstObject;
-    NSString *reportedMajor = [reported componentsSeparatedByString:@"."].firstObject;
-    BOOL ok = [expected isKindOfClass:[NSString class]] && expected.length > 0 && [reported isEqual:expected]
-        && [reportedMajor isEqual:compiledMajor];
-    ListenerTestsRecord(ok, @"the shim reports the linked FirebaseFirestoreInternal.framework's version",
-                        [NSString stringWithFormat:@"reported \"%@\", framework %@ says \"%@\", compiled \"%@\"",
-                                                   reported, path, expected, compiled]);
+    ListenerTestsRecord([reported isEqual:@"static"], @"the shim reports that Firestore is statically linked",
+                        [NSString stringWithFormat:@"reported \"%@\"", reported]);
 }
 
 // A stand-in for the SDK registration. It publishes an unchanged result a second time only when the shim
@@ -537,7 +602,7 @@ static void MetadataChangesAreOptIn(BOOL document) {
 
 void RunListenerTests(void) {
     TheShimReportsItsCApiVersion();
-    TheShimReportsTheDynamicFirestoreFrameworksVersion();
+    TheShimReportsAStaticallyLinkedFirestore();
     FirstFrameTimingDoesNotRequireTheListenerHandle();
     AnUntimedListenerGetsNoTiming();
     AnIdleListenerGivesBackAnOversizedBuffer();
@@ -551,6 +616,7 @@ void RunListenerTests(void) {
     ErrorWithoutRemovalReleasesOnceLater();
     RemovalDoesNotHoldTheLockWhileFirestoreRemoves();
     ARefusedListenReturnsAnErrorInsteadOfRaising();
+    BsonValuesReadFromTheSdkAreUnsupported();
     MetadataChangesAreOptIn(NO);
     MetadataChangesAreOptIn(YES);
 }

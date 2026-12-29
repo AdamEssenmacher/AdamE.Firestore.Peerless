@@ -752,7 +752,7 @@ static void *AdamEPeerlessListenQuery(void *query, void *context, adame_peerless
                 });
         }];
     } @catch (NSException *exception) {
-        // Firestore raises here when it refuses the listen, for example on a terminated instance. (In 12.18,
+        // Firestore raises here when it refuses the listen, for example on a terminated instance. (In 13.3,
         // limit(toLast:) without an orderBy is not checked at this point.) An exception must not unwind into the
         // .NET caller, so report it (and hand it over) and let the listener (never registered, never retained) go.
         AdamEPeerlessSetError(error, errorCapacity, exception.reason ?: exception.name);

@@ -14,7 +14,12 @@ The core package alone provides the value model and decoder for shared code.
 | App target | Package | Minimum OS | Firebase binding |
 | --- | --- | --- | --- |
 | net11.0-android | AdamE.Firestore.Peerless.Android | API 24 | AdamE.Firebase.Android.Firestore 127.3.0-preview.1 or newer 127.x |
-| net11.0-ios | AdamE.Firestore.Peerless.iOS | iOS 15 | AdamE.Firebase.iOS.CloudFirestore 12.18.0 or newer 12.x |
+| net11.0-ios | AdamE.Firestore.Peerless.iOS | iOS 15 | AdamE.Firebase.iOS.CloudFirestore 13.3.0.1 or newer 13.x |
+
+On iOS, remove or update any direct CloudFirestore 12.x reference. Otherwise restore
+normally fails with `NU1605`. If restore allows 12.x, the build fails with `PEERLESS003`.
+If you also use Auth or other `AdamE.Firebase.iOS.*` bindings, choose versions that
+require the same exact `AdamE.Firebase.iOS.Core` revision to avoid `NU1107`.
 
 Use the .NET 11 Android or iOS workload. NativeAOT is optional. The tested Release
 consumers use it.
@@ -239,7 +244,7 @@ Keep the ordinary listener where you depend on one of these.
 | `ServerTimestampBehavior` | An unresolved server timestamp is null, the SDK default. Use `TryGetTimestamp`, because `AsTimestamp` throws. |
 | Android executor | Conversion and callbacks run on the main thread. |
 | Android activity scope | Dispose the handle yourself when the screen closes. |
-| Vector values, and on Android BSON types and bytes with a BSON subtype | `Kind` is `Unsupported` and the value itself is not available. |
+| Vector values, BSON types, and bytes with a BSON subtype | `Kind` is `Unsupported` and the value itself is not available. |
 
 ### Handle errors
 

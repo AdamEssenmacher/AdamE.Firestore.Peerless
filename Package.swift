@@ -10,7 +10,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [.library(name: "PeerlessMacNative", targets: ["PeerlessMacNative"])],
     dependencies: [
-        .package(url: "https://github.com/firebase/firebase-ios-sdk.git", exact: "13.0.0", traits: ["Firestore"]),
+        .package(url: "https://github.com/firebase/firebase-ios-sdk.git", exact: "13.3.0", traits: ["Firestore"]),
     ],
     targets: [
         .target(
@@ -20,7 +20,7 @@ let package = Package(
             sources: ["src"],
             publicHeadersPath: "include",
             cSettings: [
-                .define("ADAME_PEERLESS_FIREBASE_VERSION", to: "\"13.0.0\""),
+                .define("ADAME_PEERLESS_FIREBASE_VERSION", to: "\"13.3.0\""),
                 arc,
             ]),
         .target(

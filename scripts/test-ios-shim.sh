@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the Objective-C encoder's golden-fixture tests, and the listener's lock/removal/release tests, headless on an iOS Simulator: builds a small test executable
-# against the shim and the frameworks the iOS benchmark app embeds (the same FirebaseFirestore binaries an app ships),
+# against the shim and the static frameworks the iOS benchmark app links (the same FirebaseFirestore an app ships),
 # then runs it with `simctl spawn`. Exit code 0 means every test passed. Before that it checks that the shim's two
 # C API version numbers agree, that the numbers for what a query listener sends do too, and what the shipped library
 # exports.
@@ -33,21 +33,20 @@ for pair in FULL:FramesFull CHANGES:FramesChanges CHANGES_ALWAYS:FramesChangesAl
 done
 shim="$root/ios/PeerlessShim"
 out="$root/ios/build"
-app="$root/benchmarks/AdamE.Firestore.Peerless.Benchmarks.iOS/bin/Release/net11.0-ios/iossimulator-arm64/AdamE.Firestore.Peerless.Benchmarks.iOS.app"
+project="$root/benchmarks/AdamE.Firestore.Peerless.Benchmarks.iOS"
+unpacked="$project/obj/Release/net11.0-ios/iossimulator-arm64"
 
 # The Firebase version build-shim.sh builds against (Directory.Packages.props), not whichever ios/build/firebase-*
 # happens to sort first: an older extraction may still be there.
 version="$(sed -n 's/.*"AdamE.Firebase.iOS.CloudFirestore" Version="\([^"]*\)".*/\1/p' "$root/Directory.Packages.props")"
 headers="$out/firebase-$version"
 
-# Builds the app only when its embedded frameworks are missing or of another Firebase version. Nonincremental, because
-# an incremental build reuses the frameworks it extracted for the previous package version.
-# A framework's short version has three parts, so a package's fourth (revision) part, as in 12.5.0.4, is left out.
-framework_version="$(cut -d. -f1-3 <<<"$version")"
-embedded() { plutil -extract CFBundleShortVersionString raw "$app/Frameworks/$1.framework/Info.plist" 2>/dev/null || true; }
-if [[ "$(embedded FirebaseFirestoreInternal)" != "$framework_version" || "$(embedded FirebaseCore)" != "$framework_version" ]]; then
-  dotnet build "$root/benchmarks/AdamE.Firestore.Peerless.Benchmarks.iOS" -c Release --no-incremental >/dev/null
-fi
+# The binding writes its version marker before the SDK unpacks the frameworks. Always let the SDK finish an
+# interrupted build. Only a missing or changed version calls for a full rebuild.
+build=(dotnet build "$project" -c Release --verbosity quiet)
+[[ -f "$unpacked/AdamE.Firebase.iOS.CloudFirestore.$version.unpacked" ]] || build+=(--no-incremental)
+"${build[@]}"
+
 # Always, after the app build: the app build's shim target skips itself while the xcframework is up to date (so it may
 # not have extracted the headers), and this checks that the shipped library still builds (-Wextra, the device slice,
 # no ADAME_PEERLESS_TESTING), which the test's own compile below does not.
@@ -77,10 +76,18 @@ for lib in "$out"/lib/*/libPeerlessShim.a; do
 done
 slice=ios-arm64_x86_64-simulator
 sysroot="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+# Some of the frameworks are written in Swift.
+swift_libraries="$(dirname "$(dirname "$(xcrun --find swiftc)")")/lib/swift/iphonesimulator"
 exe="$out/tests/GoldenFixtureTests"
 mkdir -p "$(dirname "$exe")"
 
-# Compiled against the shipped headers, linked and run against the app's embedded frameworks.
+# Firestore and everything it needs are static, so all of them are linked in. -ObjC loads their categories, as in an app.
+frameworks=()
+for framework in "$unpacked"/*.xcframework.zip/*.xcframework/"$slice"/*.framework; do
+  [[ -d "$framework" ]] || { echo "No unpacked frameworks in $unpacked" >&2; exit 1; }
+  frameworks+=(-F "$(dirname "$framework")" -framework "$(basename "$framework" .framework)")
+done
+
 # The shim's sources are compiled in with ADAME_PEERLESS_TESTING, which adds the listener test hooks the shipped
 # library (build-shim.sh, linked into apps) leaves out.
 xcrun --sdk iphonesimulator clang "$shim/tests/GoldenFixtureTests.m" "$shim/tests/ListenerTests.m" \
@@ -88,7 +95,8 @@ xcrun --sdk iphonesimulator clang "$shim/tests/GoldenFixtureTests.m" "$shim/test
   -DADAME_PEERLESS_TESTING -DADAME_PEERLESS_FIREBASE_VERSION="\"$version\"" \
   -o "$exe" -target arm64-apple-ios15.0-simulator -isysroot "$sysroot" -fobjc-arc -fobjc-arc-exceptions -fmodules -Wall -Werror \
   -I "$shim/include" -F "$headers/FirebaseFirestoreInternal.xcframework/$slice" -F "$headers/FirebaseCore.xcframework/$slice" \
-  -F "$app/Frameworks" -framework FirebaseFirestoreInternal -framework FirebaseCore -Xlinker -rpath -Xlinker "$app/Frameworks"
+  "${frameworks[@]}" -ObjC -lc++ -L "$swift_libraries" -framework Foundation -framework Security -framework UIKit \
+  -framework SystemConfiguration -framework Network
 
 xcrun simctl bootstatus "$udid" -b >/dev/null
 xcrun simctl spawn "$udid" "$exe" "$root/fixtures/wire"
