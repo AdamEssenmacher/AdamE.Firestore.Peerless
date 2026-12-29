@@ -35,8 +35,8 @@
            Text="Peerless Android requires AdamE.Firebase.Android.Firestore 127.x (Firestore 27). Resolved '$(_PeerlessFirestoreVersion)'. Remove the conflicting override or use a compatible binding." />
     <Error Code="PEERLESS003"
            Condition="'$(_PeerlessPlatformVersion)' != '' And '$(TargetPlatformIdentifier)' == 'ios' And
-                      !$([System.Text.RegularExpressions.Regex]::IsMatch('$(_PeerlessFirestoreVersion)', '^12\.'))"
-           Text="Peerless iOS requires AdamE.Firebase.iOS.CloudFirestore 12.x. Resolved '$(_PeerlessFirestoreVersion)'. Remove the conflicting override or use a compatible binding." />
+                      !$([System.Text.RegularExpressions.Regex]::IsMatch('$(_PeerlessFirestoreVersion)', '^13\.'))"
+           Text="Peerless iOS requires AdamE.Firebase.iOS.CloudFirestore 13.x. Resolved '$(_PeerlessFirestoreVersion)'. Remove the conflicting override or use a compatible binding." />
     <Error Code="PEERLESS002"
            Condition="'$(_PeerlessPlatformVersion)' != '' And '$(_PeerlessCoreVersion)' != '$(_PeerlessPlatformVersion)'"
            Text="Peerless $(_PeerlessPlatformVersion) requires the matching AdamE.Firestore.Peerless core. Resolved '$(_PeerlessCoreVersion)'. Align the package versions." />

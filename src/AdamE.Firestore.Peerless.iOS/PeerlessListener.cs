@@ -175,13 +175,14 @@ internal enum QueryFrames
 /// <c>ListenSource</c> is not supported.
 /// </para>
 /// <para>
-/// <b>Firebase version.</b> The shim is compiled against one Firebase iOS SDK version (12.18.0 for this build). The
-/// first <c>Listen</c> checks that the FirebaseFirestore framework the app loaded (its bundle version) and FirebaseCore
-/// (<c>App.FirebaseVersion</c>) both have that major version, and throws <see cref="InvalidOperationException"/> if
-/// not. When Firestore is statically linked into the app or into another framework, the bundle holding it carries
-/// that binary's version rather than Firestore's, so only FirebaseCore's is checked, since the two ship together. A
-/// FirebaseFirestore framework whose bundle has no version is refused. A build whose Firestore lacks a symbol the shim
-/// links against fails earlier, when the app loads, before any check can run.
+/// <b>Firebase version.</b> The shim is compiled against one Firebase iOS SDK version (13.3.0 for this build). The
+/// first <c>Listen</c> checks that the app's Firebase has that major version, and throws
+/// <see cref="InvalidOperationException"/> if not. The Firebase 13 binding links Firestore statically into the app.
+/// The bundle holding it then carries the app's version rather than Firestore's, so only FirebaseCore's
+/// (<c>App.FirebaseVersion</c>) is checked, since the two ship together. When Firestore is loaded as its own framework,
+/// the version in that framework's bundle is checked as well, and a bundle with no version is refused. A build whose
+/// Firestore lacks a symbol the shim links against fails earlier, when the app is linked or loaded, before any check
+/// can run.
 /// </para>
 /// <para>
 /// <b>Shim version.</b> Before that, the first <c>Listen</c> checks that the shim linked into the app speaks the C API

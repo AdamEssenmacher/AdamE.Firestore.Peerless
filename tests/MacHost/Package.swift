@@ -9,7 +9,7 @@ let package = Package(
     products: [.library(name: "MacHost", type: .dynamic, targets: ["MacHost"])],
     dependencies: [
         .package(name: "PeerlessMacNative", path: "../.."),
-        .package(url: "https://github.com/firebase/firebase-ios-sdk.git", exact: "13.0.0", traits: ["Firestore"]),
+        .package(url: "https://github.com/firebase/firebase-ios-sdk.git", exact: "13.3.0", traits: ["Firestore"]),
     ],
     targets: [
         .target(

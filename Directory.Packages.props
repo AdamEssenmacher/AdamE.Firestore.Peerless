@@ -6,7 +6,7 @@
          (compileOnly), so constrain transitive restore to Firestore 27. A direct override can
          still win with NU1608 (see README). -->
     <PackageVersion Include="AdamE.Firebase.Android.Firestore" Version="[127.3.0-preview.1,128)" />
-    <PackageVersion Include="AdamE.Firebase.iOS.CloudFirestore" Version="12.18.0" />
+    <PackageVersion Include="AdamE.Firebase.iOS.CloudFirestore" Version="13.3.0.1" />
   </ItemGroup>
 
   <ItemGroup>

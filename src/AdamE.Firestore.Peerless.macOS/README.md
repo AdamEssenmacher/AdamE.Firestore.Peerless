@@ -42,7 +42,7 @@ let package = Package(
     products: [.library(name: "FirestoreHost", type: .dynamic, targets: ["FirestoreHost"])],
     dependencies: [
         .package(path: Context.environment["PEERLESS_SWIFT_PACKAGE"]!),
-        .package(url: "https://github.com/firebase/firebase-ios-sdk.git", exact: "13.0.0", traits: ["Firestore"]),
+        .package(url: "https://github.com/firebase/firebase-ios-sdk.git", exact: "13.3.0", traits: ["Firestore"]),
     ],
     targets: [
         .target(name: "FirestoreHost", dependencies: [
@@ -52,7 +52,7 @@ let package = Package(
     ])
 ```
 
-Keep the Firebase version at 13.0.0. The adapter is built for that version, and an app can contain only one copy of
+Keep the Firebase version at 13.3.0. The adapter is built for that version, and an app can contain only one copy of
 Firebase. If your app uses other Firebase products, such as Auth, add them to this package too, so that they share
 the same Firebase app and signed-in user.
 

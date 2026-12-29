@@ -151,8 +151,8 @@ def check(root, platform, feed):
         conflicts[FIRESTORE] = "128.0.0"
         expected["Xamarin.Grpc.Core"] = "1.82.0.2"
     elif platform == "iOS":
-        expected["AdamE.Firebase.iOS.CloudFirestore"] = "12.18.0"
-        conflicts["AdamE.Firebase.iOS.CloudFirestore"] = "13.0.0"
+        expected["AdamE.Firebase.iOS.CloudFirestore"] = "13.3.0.1"
+        conflicts["AdamE.Firebase.iOS.CloudFirestore"] = "14.0.0"
     for name, constraint in expected.items():
         versions = [d.get("version", "").replace(" ", "") for d in manifest.findall(".//{*}dependency")
                     if d.get("id") == name]
@@ -214,7 +214,7 @@ def check(root, platform, feed):
 <id>{name}</id><version>{version}</version><authors>test</authors>
 <description>Restore conflict fixture</description></metadata></package>""")
         reference = f'<PackageReference Include="{name}" Version="{version}" />'
-        # The iOS dependency is a lower bound. There is no NU1608 for 13.x.
+        # The iOS dependency is a lower bound. There is no NU1608 for 14.x.
         if name != "AdamE.Firebase.iOS.CloudFirestore":
             result = restore(reference)
             if result.returncode == 0 or not any("NU1608" in line and f"{name} " in line and version in line

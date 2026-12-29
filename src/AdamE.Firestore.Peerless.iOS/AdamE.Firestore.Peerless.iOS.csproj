@@ -32,7 +32,7 @@
   </ItemGroup>
 
   <!-- The shim is a static library with no copy of Firestore in it: the app's link resolves its Firestore symbols
-       against the frameworks AdamE.Firebase.iOS.CloudFirestore already embeds. Force-loaded so the linker keeps the
+       against the frameworks AdamE.Firebase.iOS.CloudFirestore links into it. Force-loaded so the linker keeps the
        C entry points .NET calls through __Internal. -->
   <ItemGroup>
     <NativeReference Include="$(PeerlessShimXcframework)">

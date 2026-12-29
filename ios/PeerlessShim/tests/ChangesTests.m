@@ -545,7 +545,7 @@ static const NSComparator PLSByRank = ^NSComparisonResult(PLSDoc *left, PLSDoc *
 };
 
 // In place of the SDK's view of a query ordered by rank: it keeps the result, and for the documents a test feeds it
-// makes the snapshot the SDK would raise, change list included. Read from the SDK's source (12.18.0: core/view.cc,
+// makes the snapshot the SDK would raise, change list included. Read from the SDK's source (13.3.0: core/view.cc,
 // core/view_snapshot.cc and api/query_snapshot.h), the list is the removals, then the additions, then the
 // modifications, each kind in the query's order of the documents its changes carry. For additions and modifications
 // that is the new result's order. A removal carries the document as the view last had it, so removals are in the old
@@ -2444,7 +2444,7 @@ static PeerlessFakeChange *Nowhere(void) {
 }
 
 // The list is counted to its end even when it contradicts its snapshot, so one bad entry doesn't make a short list of
-// removals look like most of the result. Read from SDK 12.18 and 13.0 such a list can't happen.
+// removals look like most of the result. Read from SDK 13.3 such a list can't happen.
 static void AChangeListThatContradictsItsSnapshotIsStillMeasuredWhole(void) {
     NSMutableArray<NSString *> *wrong = [NSMutableArray array];
     NSString *(^backOffWith)(NSUInteger) = ^(NSUInteger removals) {

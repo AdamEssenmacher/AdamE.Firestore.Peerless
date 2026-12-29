@@ -48,8 +48,9 @@ or Firebase CLI is required.
 
 The minimum row checks the graph that NuGet selects from the platform package alone.
 The latest row pins the newest Firestore binding within the supported major
-on NuGet.org: for iOS the newest stable one as of December 18, 2026, and for Android
-the only 127.x as of December 28, 2026, so both Android rows are the same. Update the pins in `scripts/build-consumers.py`
+on NuGet.org. For Android that is the only 127.x as of December 28, 2026, and for iOS
+the newest 13.x as of December 29, 2026. Both are also the minimum, so for now each
+platform's two rows are the same. Update the pins in `scripts/build-consumers.py`
 and this table together after qualifying a new release. Other transitive packages
 follow NuGet resolution. The full resolved package list is retained per runtime
 identifier in `*-packages.txt`.
@@ -58,8 +59,8 @@ identifier in `*-packages.txt`.
 |---|---|---|---|---|
 | Android | Minimum | AdamE.Firebase.Android.Firestore 127.3.0-preview.1 | 27.3.0 | 1.82.0.2 |
 | Android | Latest | AdamE.Firebase.Android.Firestore 127.3.0-preview.1 | 27.3.0 | 1.82.0.2 |
-| iOS | Minimum | AdamE.Firebase.iOS.CloudFirestore 12.18.0 | 12.18.0 | N/A |
-| iOS | Latest | AdamE.Firebase.iOS.CloudFirestore 12.19.3.1 | 12.19.3 | N/A |
+| iOS | Minimum | AdamE.Firebase.iOS.CloudFirestore 13.3.0.1 | 13.3.0 | N/A |
+| iOS | Latest | AdamE.Firebase.iOS.CloudFirestore 13.3.0.1 | 13.3.0 | N/A |
 
 Both rows use .NET SDK 11.0.100 with workload set 11.0.100.1 and Release NativeAOT.
 
@@ -90,7 +91,7 @@ compile assets and stop before loading them.
 | AdamE.Firebase.Android.Firestore 128.0.0 | NU1608 warning | PEERLESS001 | Remove the override or select a compatible 127.x binding. |
 | Microsoft's Xamarin.Firebase.Firestore, or its ProtoliteWellKnownTypes, as well | Succeeds | PEERLESS004 | [Keep Microsoft's copies out of the app](../../src/MobileREADME.md#if-another-package-uses-microsofts-firestore-binding). |
 | A newer core than the platform package | NU1608 warning | PEERLESS002 | Use the exact same Peerless version for all packages. |
-| AdamE.Firebase.iOS.CloudFirestore 13.0.0 | Satisfies the lower bound | PEERLESS003 | Use a supported 12.x binding. |
+| AdamE.Firebase.iOS.CloudFirestore 14.0.0 | Satisfies the lower bound | PEERLESS003 | Use a supported 13.x binding. |
 
 Promoting NU1608 to an error blocks the first two overrides during restore. The
 mobile packages also supply a `buildTransitive` target that checks resolved

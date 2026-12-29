@@ -6,11 +6,8 @@ runner="$(dirname "$0")/test-ios-managed.sh"
 # removes the two temporary files it has made by then). Nothing may get as far as a simulator.
 dotnet() { exit 42; }
 xcrun() { exit 43; }
-# The runner asks which Firebase version the last build embedded; here it is told nothing.
-plutil() { return 1; }
 export -f dotnet
 export -f xcrun
-export -f plutil
 
 check() {
   local expected=$1 status=0

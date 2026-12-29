@@ -54,15 +54,13 @@ if [[ "$compat" == 1 ]]; then
   fi
 fi
 
-# Nonincremental when the embedded Firestore framework is missing or of another Firebase version: an incremental build
-# reuses the frameworks it extracted for the previous package version. A framework's short version has three parts, so
-# a package's fourth (revision) part, as in 12.5.0.4, is left out.
+# Nonincremental when the last build linked another Firebase version, or none: an incremental build can keep what it
+# unpacked or copied into the app for the previous one. The binding leaves a marker with its version where it unpacks.
 version="$(sed -n 's/.*"AdamE.Firebase.iOS.CloudFirestore" Version="\([^"]*\)".*/\1/p' \
   "$root/Directory.Packages.props")"
-embedded="$(plutil -extract CFBundleShortVersionString raw \
-  "$app/Frameworks/FirebaseFirestoreInternal.framework/Info.plist" 2>/dev/null || true)"
 incremental=()
-[[ "$embedded" == "$(cut -d. -f1-3 <<<"$version")" ]] || incremental=(--no-incremental)
+[[ -f "$project/obj/Release/net11.0-ios/iossimulator-arm64/AdamE.Firebase.iOS.CloudFirestore.$version.unpacked" ]] ||
+  incremental=(--no-incremental)
 # Likewise when Info.plist changed: an incremental build keeps the bundle's old compiled copy.
 [[ "$project/Info.plist" -nt "$app/Info.plist" ]] && incremental=(--no-incremental)
 
