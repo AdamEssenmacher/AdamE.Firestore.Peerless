@@ -33,18 +33,20 @@ for pair in FULL:FramesFull CHANGES:FramesChanges CHANGES_ALWAYS:FramesChangesAl
 done
 shim="$root/ios/PeerlessShim"
 out="$root/ios/build"
-unpacked="$root/benchmarks/AdamE.Firestore.Peerless.Benchmarks.iOS/obj/Release/net11.0-ios/iossimulator-arm64"
+project="$root/benchmarks/AdamE.Firestore.Peerless.Benchmarks.iOS"
+unpacked="$project/obj/Release/net11.0-ios/iossimulator-arm64"
 
 # The Firebase version build-shim.sh builds against (Directory.Packages.props), not whichever ios/build/firebase-*
 # happens to sort first: an older extraction may still be there.
 version="$(sed -n 's/.*"AdamE.Firebase.iOS.CloudFirestore" Version="\([^"]*\)".*/\1/p' "$root/Directory.Packages.props")"
 headers="$out/firebase-$version"
 
-# Building the app unpacks every framework the binding and its dependencies link into it. The binding leaves a marker
-# with its version there, so the app is built only when that is missing or of another version.
-if [[ ! -f "$unpacked/AdamE.Firebase.iOS.CloudFirestore.$version.unpacked" ]]; then
-  dotnet build "$root/benchmarks/AdamE.Firestore.Peerless.Benchmarks.iOS" -c Release --no-incremental >/dev/null
-fi
+# The binding writes its version marker before the SDK unpacks the frameworks. Always let the SDK finish an
+# interrupted build. Only a missing or changed version calls for a full rebuild.
+build=(dotnet build "$project" -c Release --verbosity quiet)
+[[ -f "$unpacked/AdamE.Firebase.iOS.CloudFirestore.$version.unpacked" ]] || build+=(--no-incremental)
+"${build[@]}"
+
 # Always, after the app build: the app build's shim target skips itself while the xcframework is up to date (so it may
 # not have extracted the headers), and this checks that the shipped library still builds (-Wextra, the device slice,
 # no ADAME_PEERLESS_TESTING), which the test's own compile below does not.
