@@ -146,3 +146,21 @@ is delayed, recheck the public feed before declaring a missing package. Never re
 duplicate or substitute a new binary under the spent version. Mark incomplete sets unusable, warn consumers,
 unlist incomplete versions as appropriate and repeat the full checklist with a fresh synchronized version.
 If all packages arrived and only release notes failed, reconcile the release record without pushing again.
+
+## Native macOS for 0.1.0-preview.2
+
+The macOS library was already in the released source. Its dependency on core is exact.
+Use the existing protected publisher to add only this package and its symbols. Leave the
+mobile package set, release manifest and tag unchanged.
+
+From main, dispatch `preview.yml` with `version=0.1.0-preview.2`, `macos_only=true` and
+`stage=true`. Leave stage off for a rehearsal. The macOS jobs are restricted to this
+specific source commit and version. They verify the previous main CI run for the tagged
+source when staging. The workflow itself comes from current main.
+
+Before approving the nuget-preview deployment, check the mac-candidate log for a clean
+macOS consumer build, the Firebase tests against the restored package, and both hashes
+in the run summary. The tests use local writes with Firebase networking disabled.
+After publication, verify the exact version on NuGet.org and restore it from a clean
+cache without the candidate feed. The native host setup is in the
+[macOS guide](../src/AdamE.Firestore.Peerless.macOS/README.md).
