@@ -164,3 +164,7 @@ in the run summary. The tests use local writes with Firebase networking disabled
 After publication, verify the exact version on NuGet.org and restore it from a clean
 cache without the candidate feed. The native host setup is in the
 [macOS guide](../src/AdamE.Firestore.Peerless.macOS/README.md).
+
+Once the public restore succeeds, update the [README](../README.md). Replace the macOS
+availability notice with the NuGet.org link and exact install command, link the native
+host guide, and describe local packing as an option for testing unreleased changes.
