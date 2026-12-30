@@ -5,6 +5,10 @@ covers compatibility, qualification and rollback.
 
 ## 0.1.0-preview.2
 
+[AdamE.Firestore.Peerless.macOS](https://www.nuget.org/packages/AdamE.Firestore.Peerless.macOS/0.1.0-preview.2)
+was published separately from the same tag. It supports native macOS 14 and later on .NET 11 and
+requires core 0.1.0-preview.2. See the [native host setup guide](src/AdamE.Firestore.Peerless.macOS/README.md).
+
 This preview moves iOS to Firebase 13. The Android package and the public API are unchanged from 0.1.0-preview.1, whose
 [known limitations](#known-limitations) still apply. The published iOS measurements were made with Firebase 12.18.
 
@@ -80,4 +84,6 @@ before enabling the replacement. Review [listener ownership and threading](docs/
   [Pixel timeouts](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/72) can no longer be explained for
   certain. A later one was traced to
   [the benchmark flooding the Firestore emulator](results/changes-only/FINDINGS-default.md#what-the-dispose-race-timeout-was).
-- The mobile preview excludes macOS. Internal rehearsal identifiers do not denote public releases.
+- The original mobile preview excluded macOS. Native macOS is available separately in 0.1.0-preview.2.
+  Mac Catalyst is unsupported.
+- Internal rehearsal identifiers do not denote public releases.
