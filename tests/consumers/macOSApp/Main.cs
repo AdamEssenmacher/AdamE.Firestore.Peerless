@@ -84,8 +84,8 @@ internal static class Program
 
         // The disposed query listener must not see the app's own write, which the document listener waits for.
         var count = Volatile.Read(ref callbacks);
-        TaskCompletionSource updated = Signal(), final = Signal();
-        using var live = db.ListenToDocument("items/one", snapshot =>
+        TaskCompletionSource updated = Signal(), final = Signal(), undisturbed = Signal();
+        var live = db.ListenToDocument("items/one", snapshot =>
         {
             // The app's own write arrives first as a pending one, then again once the server has it.
             if (snapshot.Metadata.IsFromCache || snapshot.Metadata.HasPendingWrites) return;
@@ -93,6 +93,7 @@ internal static class Program
             {
                 case "updated": updated.TrySetResult(); break;
                 case "final": final.TrySetResult(); break;
+                case "undisturbed": undisturbed.TrySetResult(); break;
                 default: Fail(new InvalidOperationException("Unexpected document")); break;
             }
         }, Fail, includeMetadataChanges: true);
@@ -113,11 +114,17 @@ internal static class Program
         await Wait(rejected.Task);
         ExpectDenied(await rejected.Task);
 
-        // Recovery after that terminal error is a new listener, which must get the server's current state.
+        await server.Write("one", "undisturbed");
+        await Wait(undisturbed.Task);
+
+        // Recovery after that terminal error is a new listener, which must get the server's current state. Firestore
+        // answers a second listener on a document from the first one's snapshot, so the live one has to go first.
+        live.Dispose();
+        await server.Write("one", "recovered");
         var recovered = Signal();
         using var again = db.ListenToDocument("items/one", snapshot =>
         {
-            if (!snapshot.Metadata.IsFromCache && snapshot.Document.Fields["marker"].AsString() == "final")
+            if (!snapshot.Metadata.IsFromCache && snapshot.Document.Fields["marker"].AsString() == "recovered")
                 recovered.TrySetResult();
         }, Fail, includeMetadataChanges: true);
         await Wait(recovered.Task);
