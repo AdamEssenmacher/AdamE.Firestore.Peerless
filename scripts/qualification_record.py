@@ -38,6 +38,7 @@ def record(feed, version, commit, digest, run, artifact, *, archive_sha=None):
 
 - Clean net11.0-macos consumer build and restored core and macOS archive comparisons — pending
 - Offline Firebase tests against the consumer DLLs and bundled Swift sources, with run link — pending
+- Listener app against the Firestore emulator, with run link — pending
 
 ## Physical devices (#88)
 

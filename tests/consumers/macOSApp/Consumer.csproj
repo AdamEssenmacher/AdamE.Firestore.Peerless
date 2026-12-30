@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A native macOS app set up as the package's README describes. scripts/test-macos-listeners.py copies it out of the
+       repository, builds the host image from the restored package and runs the app against the Firestore emulator. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0-macos</TargetFramework>
+    <SupportedOSPlatformVersion>14.0</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <ApplicationId>com.adame.firestore.peerless.consumer</ApplicationId>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <PublishAot>true</PublishAot>
+    <CreatePackage>false</CreatePackage>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="AdamE.Firestore.Peerless.macOS" Version="[$(PeerlessVersion)]" />
+    <NativeReference Include="FirestoreHost/.build/release/libFirestoreHost.dylib" Kind="Dynamic" />
+  </ItemGroup>
+</Project>

@@ -100,8 +100,9 @@ that the account may publish. Publication still requires the independent #93 app
 3. **Stage.** Wait for successful push CI on the exact reviewed main commit. Follow the
    [staging procedure](mobile-preview.md#stage-qualify-approve). Record the commit, tag, run URL, artifact
    ID, manifest digest and eight hashes. Never promote a PR rehearsal. Rebuilding invalidates qualification.
-4. **Qualify.** Test the extracted artifacts from empty caches. Confirm the [native macOS consumer](../tests/consumers/README.md#native-macos)
-   and its offline Firebase suite passed with the staged core and macOS packages. Attach [device evidence](listener-stress.md),
+4. **Qualify.** Test the extracted artifacts from empty caches. Confirm the [native macOS consumer](../tests/consumers/README.md#native-macos),
+   its offline Firebase suite and its emulator listener check passed with the staged core and macOS packages.
+   Attach [device evidence](listener-stress.md),
    [resource and workload results](mobile-workloads.md), the Pixel 9 Pro XL, iPhone SE and newer iPad mini,
    and a real application
    rollback rehearsal. Distinguish source benchmarks from tests of the actual packages. Record unresolved
@@ -109,8 +110,9 @@ that the account may publish. Publication still requires the independent #93 app
    gate. Require explicit owner approval on the release issue and the protected deployment.
 5. **Verify.** Confirm all four public versions, symbol status and release notes. In fresh consumers
    remove local feeds and use empty NuGet caches. Pin the public versions and run document and query
-   listeners on all three platforms. Compare final server state, terminal recovery and disposal. Link package
-   pages, smoke results and GitHub release from the issue. Mark the version good only after these checks.
+   listeners on all three platforms. On macOS, run the
+   [listener check](../tests/consumers/README.md#listeners-against-the-emulator) without `--candidate`.
+   Compare final server state, terminal recovery and disposal. Link package pages, smoke results and GitHub release from the issue. Mark the version good only after these checks.
 
 ## Regression report and rollback
 
