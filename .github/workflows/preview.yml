@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/preview.yml
+      - scripts/test-macos-package.sh
       - scripts/preview.py
       - scripts/qualification_record.py
       - scripts/fetch_candidate.py
@@ -16,6 +17,10 @@ on:
         description: Exact prerelease version (X.Y.Z-preview.N)
         type: string
         required: true
+      macos_only:
+        description: Build only native macOS for the existing 0.1.0-preview.2 release
+        type: boolean
+        default: false
       stage:
         description: Stage tagged main for protected publication after qualification
         type: boolean
@@ -26,12 +31,14 @@ permissions:
   actions: read
 
 env:
+  MAC_SOURCE: 35e9f450e7ab93925aaba5bf84f83a06b87da928
   VERSION: ${{ inputs.version || format('0.1.0-preview.{0}', github.run_number) }}
   DOTNET_NOLOGO: "1"
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
 
 jobs:
   candidate:
+    if: ${{ !inputs.macos_only }}
     runs-on: xcode-27
     timeout-minutes: 120
     outputs:
@@ -114,7 +121,7 @@ jobs:
 
   promote:
     if: >-
-      github.event_name == 'workflow_dispatch' && inputs.stage &&
+      github.event_name == 'workflow_dispatch' && !inputs.macos_only && inputs.stage &&
       github.ref == 'refs/heads/main' && github.run_attempt == '1' &&
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     needs: candidate
@@ -181,3 +188,102 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "v$VERSION" "$RUNNER_TEMP/feed/manifest.json" --verify-tag --prerelease --generate-notes
+
+  # Retire both macOS jobs after public restore as described in docs/release-operations.md.
+  # The released mobile tag predates this workflow change. Build its exact
+  # sources and consume the existing public core without republishing it.
+  mac-candidate:
+    if: inputs.macos_only || github.event_name == 'pull_request'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.pack.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.MAC_SOURCE }}
+          path: release
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: release/global.json
+      - name: Build and test the tagged macOS package with public core
+        id: pack
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGE: ${{ inputs.stage }}
+          VERSION: ${{ inputs.version || '0.1.0-preview.2' }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" == 0.1.0-preview.2 && "$(git rev-parse HEAD)" == "$MAC_SOURCE" ]]
+          if [[ "$STAGE" == true ]]; then
+            GITHUB_SHA="$MAC_SOURCE" scripts/check-preview-source.sh
+          fi
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          dotnet workload install macos --version 11.0.100.1
+          feed="$RUNNER_TEMP/feed"
+          dotnet pack src/AdamE.Firestore.Peerless.macOS -c Release -o "$feed" \
+            -p:Version="$VERSION" -p:IncludeSymbols=true -p:SymbolPackageFormat=snupkg -p:ContinuousIntegrationBuild=true
+          ../scripts/test-macos-package.sh "$feed" "$VERSION"
+          cd "$feed"
+          shasum -a 256 "AdamE.Firestore.Peerless.macOS.$VERSION."{nupkg,snupkg} | tee SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+          echo "digest=$(shasum -a 256 SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: macos-preview-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/feed/
+          if-no-files-found: error
+
+  mac-promote:
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.macos_only && inputs.stage &&
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    needs: mac-candidate
+    runs-on: ubuntu-latest
+    environment: nuget-preview
+    concurrency: peerless-nuget-preview
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.MAC_SOURCE }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.mac-candidate.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/feed
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Recheck released source, hosted CI, approval and both hashes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.mac-candidate.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" == 0.1.0-preview.2 ]]
+          GITHUB_SHA="$MAC_SOURCE" scripts/check-preview-source.sh --approved
+          cd "$RUNNER_TEMP/feed"
+          echo "$DIGEST  SHA256SUMS" | sha256sum --check
+          sha256sum --check SHA256SUMS
+      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1
+        id: login
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Publish macOS and symbols only
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          dotnet nuget push "$RUNNER_TEMP/feed/AdamE.Firestore.Peerless.macOS.$VERSION.nupkg" \
+            --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY"

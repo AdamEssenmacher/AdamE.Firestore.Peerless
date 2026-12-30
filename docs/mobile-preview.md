@@ -2,7 +2,10 @@
 
 [Mobile preview](../.github/workflows/preview.yml) creates one core, Android and iOS package set.
 The build has read-only repository permissions. Promotion is a separate job on a fresh hosted runner.
-macOS is outside this release. See #91 for workflow evidence and #93 for the release decision.
+See #91 for workflow evidence and #93 for the mobile release decision.
+
+For native macOS, follow the [separate preview.2 procedure](release-operations.md#native-macos-for-010-preview2).
+It uses the same protected environment to publish only the macOS package and symbols from the existing tag.
 
 Use the [maintainer checklist](release-operations.md) for version selection, release evidence and
 incident response. Run `python3 -B scripts/release_preflight.py` as the repository administrator
@@ -11,9 +14,10 @@ verify the publishing account at NuGet.org or authorize a release.
 
 ## Rehearse without publishing
 
-Pull requests touching the workflow or its driver run a dry build of the GitHub merge commit.
+Pull requests touching the workflow or its driver rehearse the mobile build from the GitHub merge
+commit and the macOS build from the pinned release commit.
 For a manual rehearsal select **Mobile preview**, choose main, enter a version such as
-`0.1.0-preview.1` and leave **stage** unchecked. A dry run can never promote. Its artifact
+`0.1.0-preview.1` and leave both **macos_only** and **stage** unchecked. A dry run can never promote. Its artifact
 is for testing the procedure. For release qualification use the staged run below.
 
 The run summary identifies the source SHA and SHA-256 digest of manifest.json. Download
