@@ -136,7 +136,7 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--emulator", choices=["arm64", "x64"], default="arm64")
     parser.add_argument("--dependencies", choices=["minimum", "latest"], default="minimum")
-    parser.add_argument("--candidate", type=Path, help="Consume an already verified mobile preview directory")
+    parser.add_argument("--candidate", type=Path, help="Consume an already verified Peerless preview directory")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="peerless-consumer-") as directory:
         build(args.platform, args.out.resolve(), Path(directory), args.emulator, args.dependencies, args.candidate)

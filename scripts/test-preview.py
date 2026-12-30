@@ -25,7 +25,7 @@ class IndexTests(unittest.TestCase):
             "invalid", '{"versions":"0.1.0-preview.3"}',
             *(['{"versions":["0.1.0-preview.30"]}'] * 130),
             '{"versions":["0.1.0-preview.3"]}']
-        preview.wait_for_core("0.1.0-preview.3")
+        preview.wait_for_index("0.1.0-preview.3", [preview.CORE])
         self.assertGreater(now[0], 3600)
         self.assertEqual(fetch.call_count, 135)
 
@@ -36,9 +36,21 @@ class IndexTests(unittest.TestCase):
         clock.side_effect = [0, 7195, 7198, 7200]
         fetch.return_value = '{"versions":[]}'
         with self.assertRaisesRegex(TimeoutError, "partial publication"):
-            preview.wait_for_core("0.1.0-preview.3")
+            preview.wait_for_index("0.1.0-preview.3", [preview.CORE])
         self.assertEqual(fetch.call_args.kwargs["timeout"], 5)
         sleep.assert_called_once_with(2)
+
+    @patch("preview.time.sleep")
+    @patch("preview.subprocess.check_output")
+    def test_waits_for_every_platform_including_delayed_macos(self, fetch, sleep):
+        version = "0.1.0-preview.3"
+        ready = json.dumps({"versions": [version]})
+        fetch.side_effect = [ready, ready, '{"versions":[]}', ready]
+        preview.wait_for_index(version, preview.PLATFORMS)
+        self.assertEqual([call.args[0][-1] for call in fetch.call_args_list], [
+            f"https://api.nuget.org/v3-flatcontainer/adame.firestore.peerless.{platform}/index.json"
+            for platform in ("android", "ios", "macos", "macos")])
+        sleep.assert_called_once()
 
 
 class CandidateTests(unittest.TestCase):
@@ -125,6 +137,7 @@ class CandidateTests(unittest.TestCase):
         self.assertIn("Android · ReadyToRun", report)
         self.assertIn("Release NativeAOT consumer", report)
         self.assertIn("iOS · NativeAOT", report)
+        self.assertIn("Native macOS", report)
         for name in self.files:
             self.assertIn(name, report)
             self.assertIn(preview.sha(self.root / name), report)
@@ -135,6 +148,15 @@ class CandidateTests(unittest.TestCase):
         (self.root / self.files[-1]).write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "hash mismatch"):
             record(*args, 123, 456)
+
+    def test_rejects_mobile_only_manifest_even_with_matching_digest(self):
+        for name in self.files.copy():
+            if ".macOS." in name:
+                (self.root / name).unlink()
+                self.files.remove(name)
+        self.rehash()
+        with self.assertRaisesRegex(ValueError, "Missing or unexpected"):
+            preview.verify(self.root, self.version, self.commit, preview.sha(self.manifest))
 
     def test_exact_inventory_and_identity(self):
         self.verify()
@@ -152,7 +174,10 @@ class CandidateTests(unittest.TestCase):
             self.verify()
 
     def test_every_package_and_symbol_is_bound_to_external_digest(self):
-        self.assertEqual(6, len(self.files))
+        self.assertCountEqual(self.files, [
+            f"AdamE.Firestore.Peerless{platform}.{self.version}.{suffix}"
+            for platform in ("", ".Android", ".iOS", ".macOS") for suffix in ("nupkg", "snupkg")
+        ])
         for name in self.files:
             with self.subTest(name=name):
                 file = self.root / name

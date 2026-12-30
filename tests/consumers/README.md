@@ -1,4 +1,22 @@
-# Package-only NativeAOT checks
+# Package consumer checks
+
+## Native macOS
+
+On a Mac with Xcode and the .NET `macos` workload, use the
+[verified preview feed](../../docs/mobile-preview.md#rehearse-without-publishing).
+
+```sh
+scripts/test-macos-package.sh "$FEED" "$VERSION"
+```
+
+The script builds a `net11.0-macos` library in a fresh directory with an empty cache.
+Only the candidate feed can supply Peerless. The script compares both restored archives
+and the DLLs copied to the consumer output, then builds the test host from the package's
+Swift sources. The offline Firebase suite loads that host and those DLLs from a console
+test process. The build needs network access for SDK dependencies. The tests use local
+writes with Firestore networking disabled.
+
+## Android and iOS NativeAOT checks
 
 Run from the repository root with its .NET SDK and the selected platform workload.
 Use JDK 21 and a dedicated booted emulator or simulator. Android needs SDK platforms 36
@@ -105,7 +123,7 @@ substituted native libraries. The Apple shim still checks the linked SDK at runt
 ### USB Android check
 
 Use the version, full commit and manifest digest from the trusted run. Point
-FEED at the six original packages and their manifest. Install the Android SDK
+FEED at the four packages, four symbol archives and their manifest. Install the Android SDK
 command-line tools and platform tools. With ANDROID_HOME set, run the build-only
 check first. It needs no device.
 
@@ -140,7 +158,7 @@ using this evidence for release.
 Use a Mac with local Apple development signing credentials and a wildcard profile
 covering the dedicated device. Use a private working directory and keep build
 logs private. Get the version, full commit and manifest digest from the trusted
-release workflow. The feed must contain the exact six packages and manifest.
+release workflow. The feed must contain the four packages, four symbol archives and manifest.
 
 ```sh
 export CODESIGN_KEY CODESIGN_PROVISION

@@ -1,4 +1,4 @@
-# Mobile preview release operations
+# Peerless preview release operations
 
 The maintainer owns the decision to release. Keep a single record on
 [#93](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/issues/93) for the first public preview.
@@ -7,9 +7,9 @@ profiles, access tokens or private log paths into a public report.
 
 ## Version and compatibility policy
 
-Use `0.1.0-preview.N` for the initial preview series. Start at `0.1.0-preview.1` if unused on all three IDs.
-Check version history, including unlisted releases, as the NuGet owner. Increment N for each subsequent
-public candidate. Reserve one version across core, Android and iOS and use the matching `v` tag.
+Use `0.1.0-preview.N` for the initial preview series. As the NuGet owner, check the version
+history of all four package IDs, including unlisted releases. Increment N for each subsequent
+public candidate. Reserve one version across core, Android, iOS and native macOS and use the matching `v` tag.
 If any package reached NuGet, treat that version as spent for the entire set. A CI dry run alone
 does not consume a public version. Record the artifact ID and digest even if a rehearsal used the same number.
 
@@ -22,9 +22,9 @@ without affecting signatures.
 | Change | Evidence required before tagging |
 |---|---|
 | Public API or behavior | Review [the contract and analyzer inventory](mobile-api.md#reviewing-an-api-change), compare against the last shipped baseline and run compatibility scenarios. Move accepted declarations into the shipped baseline in the reviewed release commit. |
-| Firebase, gRPC, SDK or workload update | Refresh [the dependency matrix](../tests/consumers/README.md) and pinned versions. Build minimum and latest consumers on each platform. Verify incompatible overrides, mixed core versions, native linking and startup. |
+| Firebase, gRPC, SDK or workload update | Refresh [the dependency matrix](../tests/consumers/README.md) and pinned versions. Build minimum and latest mobile consumers and test the macOS package with its pinned Firebase SDK. Verify incompatible overrides, mixed core versions, native linking and startup. |
 | Native boundary | Review callback ownership, thread use, JNI descriptors, exported symbols and layout. Change matching native and managed ABI versions together for incompatible changes. Exercise mismatch and cleanup paths. |
-| Wire format | Follow [the wire specification](wire-format.md). Reserve major changes for incompatibilities. Demonstrate forward skipping for new optional sections. Update fixtures and run both native writers, managed decoding by the stateless and the listener's own decoder, malformed-input and size-boundary tests. A change to changes-only frames also needs all three passes of `scripts/test-compatibility.py` on each platform: default, full and changes-only wherever possible. |
+| Wire format | Follow [the wire specification](wire-format.md). Reserve major changes for incompatibilities. Demonstrate forward skipping for new optional sections. Update fixtures and run both native writers, managed decoding by the stateless and the listener's own decoder, malformed-input and size-boundary tests. A change to changes-only frames also needs all three passes of `scripts/test-compatibility.py` on Android and iOS: default, full and changes-only wherever possible. |
 
 ## Hosted CI
 
@@ -99,16 +99,17 @@ that the account may publish. Publication still requires the independent #93 app
    and `python3 -B scripts/test-release-preflight.py`. Resolve every preflight blocker.
 3. **Stage.** Wait for successful push CI on the exact reviewed main commit. Follow the
    [staging procedure](mobile-preview.md#stage-qualify-approve). Record the commit, tag, run URL, artifact
-   ID, manifest digest and six hashes. Never promote a PR rehearsal. Rebuilding invalidates qualification.
-4. **Qualify.** Test the extracted artifacts from empty caches. Attach [device evidence](listener-stress.md),
+   ID, manifest digest and eight hashes. Never promote a PR rehearsal. Rebuilding invalidates qualification.
+4. **Qualify.** Test the extracted artifacts from empty caches. Confirm the [native macOS consumer](../tests/consumers/README.md#native-macos)
+   and its offline Firebase suite passed with the staged core and macOS packages. Attach [device evidence](listener-stress.md),
    [resource and workload results](mobile-workloads.md), the Pixel 9 Pro XL, iPhone SE and newer iPad mini,
    and a real application
    rollback rehearsal. Distinguish source benchmarks from tests of the actual packages. Record unresolved
    limitations and stop for data loss, incorrect state, crashes, stalls, sustained resource growth or a missing
    gate. Require explicit owner approval on the release issue and the protected deployment.
-5. **Verify.** Confirm all three public versions, symbol status and release notes. In fresh consumers
+5. **Verify.** Confirm all four public versions, symbol status and release notes. In fresh consumers
    remove local feeds and use empty NuGet caches. Pin the public versions and run document and query
-   listeners on both platforms. Compare final server state, terminal recovery and disposal. Link package
+   listeners on all three platforms. Compare final server state, terminal recovery and disposal. Link package
    pages, smoke results and GitHub release from the issue. Mark the version good only after these checks.
 
 ## Regression report and rollback
@@ -138,8 +139,8 @@ bad release. Verify an affected consumer before recommending re-enablement.
 
 ### Partial publication
 
-If core appears but either platform fails, stop. Record which push succeeded, which failed and what is
-still indexing. Inventory all three public IDs and symbols, retain the manifest and compare source metadata
+If core appears but any platform fails, stop. Record which push succeeded, which failed and what is
+still indexing. Inventory all four public IDs and symbols, retain the manifest and compare source metadata
 and package contents. Repository signing can change downloaded archive bytes. Do not use a signed archive
 mismatch alone as proof of tampering. Escalate uncertain provenance before continuing. If only indexing
 is delayed, recheck the public feed before declaring a missing package. Never rerun promotion, skip a
