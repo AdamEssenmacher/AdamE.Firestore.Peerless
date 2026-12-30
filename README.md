@@ -37,15 +37,26 @@ On iOS, 0.1.0-preview.1 needs Firebase 12, and 0.1.0-preview.2 and later need Fi
 Each brings in the matching [core package](https://www.nuget.org/packages/AdamE.Firestore.Peerless) automatically. On
 Android, your app can't also contain Microsoft's `Xamarin.Firebase.Firestore`:
 [replace it first](src/MobileREADME.md#if-another-package-uses-microsofts-firestore-binding). The API may still change
-between previews, so read the [known limitations](CHANGELOG.md#known-limitations) before you adopt it. The macOS package
-isn't on NuGet.org. To use it, [build a local feed](#build-a-local-feed).
+between previews, so read the [known limitations](CHANGELOG.md#known-limitations) before you adopt it.
 
 To try the same sample without a cloud project, run the
 [standalone package consumers](tests/consumers/README.md) against the Firestore emulator.
 
+## Get started on native macOS
+
+Install [AdamE.Firestore.Peerless.macOS](https://www.nuget.org/packages/AdamE.Firestore.Peerless.macOS/0.1.0-preview.2)
+in a `net11.0-macos` project targeting macOS 14 or later.
+
+```bash
+dotnet package add AdamE.Firestore.Peerless.macOS --version 0.1.0-preview.2
+```
+
+Follow the [macOS setup guide](src/AdamE.Firestore.Peerless.macOS/README.md) to build the native
+host with the bundled Swift package and Firebase. This package does not support Mac Catalyst.
+
 ## Build a local feed
 
-Build your own packages to try an unreleased change or to use the macOS package.
+Build your own packages to try an unreleased change.
 
 For macOS, put `--macos` before the feed directory. This command requires Xcode and the `macos` workload and builds
 only the core and macOS packages.
@@ -53,6 +64,9 @@ only the core and macOS packages.
 ```bash
 scripts/pack-local.sh --macos ~/RiderProjects/peerless-feed
 ```
+
+To put the macOS and mobile packages in one local feed under one version, run both pack modes from the
+same clean commit and omit the version argument.
 
 Packing the mobile packages needs macOS with Xcode, the `android` and `ios` workloads, Android SDK platform 37.0
 (`platforms;android-37.0`, which the .NET 11 Android build compiles against), and what Gradle needs to build the Android
@@ -170,13 +184,6 @@ Exceptions thrown from your callbacks are not caught, as with ordinary Firestore
 The macOS package reuses the Apple listener shim and the common binary snapshot decoder. It exposes document and
 query listeners with cache and pending-write metadata, plus SDK-backed atomic batches for set, merge, update, and
 delete. Batch completion reports server acceptance or rejection. The SDK handles local pending writes and retries.
-
-```bash
-scripts/pack-local.sh --macos <feed-directory> [version]
-```
-
-To put the macOS and mobile packages in one feed under one version, run both pack modes from the
-same clean commit and omit the version argument.
 
 The [macOS guide](src/AdamE.Firestore.Peerless.macOS/README.md), included in the NuGet, walks through the setup with a
 complete example. In short:
