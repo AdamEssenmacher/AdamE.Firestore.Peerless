@@ -168,6 +168,11 @@ cache without the candidate feed. The native host setup is in the
 Once the public restore succeeds, update the [README](../README.md). Replace the macOS
 availability notice with the NuGet.org link and exact install command, link the native
 host guide, and describe local packing as an option for testing unreleased changes.
+Record the separate publication of `AdamE.Firestore.Peerless.macOS` under
+[0.1.0-preview.2 in the changelog](../CHANGELOG.md#010-preview2). Qualify the
+[known limitation](../CHANGELOG.md#known-limitations) so readers can see that the
+original mobile release excluded macOS and the native macOS package is now available
+separately at the same version. Keep the original mobile release history intact.
 
 In that same cleanup PR, retire the one-time rehearsal so future preview changes
 do not rebuild this tag on Xcode. Remove `mac-candidate`, `mac-promote`, `MAC_SOURCE`,
