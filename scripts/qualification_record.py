@@ -1,4 +1,4 @@
-"""Print a blank mobile qualification record after verifying all six files."""
+"""Print a blank release qualification record after verifying all eight files."""
 import argparse
 from pathlib import Path
 import re
@@ -19,9 +19,9 @@ def record(feed, version, commit, digest, run, artifact, *, archive_sha=None):
     else:
         preview.check(re.fullmatch("[0-9a-f]{64}", archive_sha), "Expected an archive SHA-256")
         status = ("Verified the manual main dispatch, candidate job, artifact identity, archive digest,\n"
-                  "manifest and six files. Staging, tag and qualification remain pending.\n"
+                  "manifest and eight files. Staging, tag and qualification remain pending.\n"
                   f"Archive SHA-256 `{archive_sha}`.")
-    return f"""# Mobile qualification for {version}
+    return f"""# Release qualification for {version}
 
 **Pending.** {status} A rehearsal cannot qualify a release.
 
@@ -33,6 +33,11 @@ def record(feed, version, commit, digest, run, artifact, *, archive_sha=None):
 | Package or symbols | SHA-256 |
 |---|---|
 {rows}
+
+## Native macOS
+
+- Clean net11.0-macos consumer build and restored core and macOS archive comparisons — pending
+- Offline Firebase tests against the consumer DLLs and bundled Swift sources, with run link — pending
 
 ## Physical devices (#88)
 

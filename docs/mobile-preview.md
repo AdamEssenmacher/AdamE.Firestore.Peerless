@@ -1,9 +1,9 @@
-# Qualifying the public mobile preview
+# Qualifying the public Peerless preview
 
-[Mobile preview](../.github/workflows/preview.yml) creates one core, Android and iOS package set.
+[Peerless preview](../.github/workflows/preview.yml) builds core, Android, iOS and native macOS at one version.
 The build has read-only repository permissions. Promotion is a separate job on a fresh hosted runner.
-See #91 for workflow evidence and #93 for the mobile release decision.
-The [native macOS package](../src/AdamE.Firestore.Peerless.macOS/README.md) was published
+See #91 for workflow evidence and #93 for the first mobile release decision.
+The [native macOS package](../src/AdamE.Firestore.Peerless.macOS/README.md) first shipped
 [separately for preview.2](https://github.com/AdamEssenmacher/AdamE.Firestore.Peerless/actions/runs/52808957931).
 
 Use the [maintainer checklist](release-operations.md) for version selection, release evidence and
@@ -14,18 +14,20 @@ verify the publishing account at NuGet.org or authorize a release.
 ## Rehearse without publishing
 
 Pull requests touching the workflow or its driver run a dry build of the GitHub merge commit.
-For a manual rehearsal select **Mobile preview**, choose main, enter a version such as
-`0.1.0-preview.1` and leave **stage** unchecked. A dry run can never promote. Its artifact
+For a manual rehearsal select **Peerless preview**, choose main, enter a version such as
+`0.1.0-preview.3` and leave **stage** unchecked. A dry run can never promote. Its artifact
 is for testing the procedure. For release qualification use the staged run below.
 
 The run summary identifies the source SHA and SHA-256 digest of manifest.json. Download
 `mobile-preview-<run ID>-<attempt>` and extract it into an empty directory. The artifact holds
-all three nupkg files and their portable PDB symbol packages for 60 days, subject to repository
-retention. The manifest records the SDK, workload set, Xcode version and six file hashes.
+all four nupkg files and their portable PDB symbol packages for 60 days, subject to repository
+retention. The manifest records the SDK, workload set, Xcode version and eight file hashes.
 Obtain the digest from the run summary independently of the download.
+For older six-file releases, use the verifier from the corresponding release tag.
 
-To reproduce on a clean checkout with the CI mobile toolchain, use a new directory outside the
-checkout. Set VERSION to an unused X.Y.Z-preview.N version and FEED to the destination path.
+To reproduce on a clean checkout with the CI toolchain (including the `android`, `ios` and
+`macos` workloads), use a new directory outside the checkout.
+Set VERSION to an unused X.Y.Z-preview.N version and FEED to the destination path.
 
 ```sh
 python3 -B scripts/test-preview.py
@@ -40,12 +42,14 @@ uses this mapping and checks each restored package against the original bytes.
 
 ```sh
 python3 -B scripts/preview.py "$FEED" "$VERSION" "$COMMIT" --verify "$DIGEST"
+scripts/test-macos-package.sh "$FEED" "$VERSION"
 for platform in Android iOS; do
   for graph in minimum latest; do
     python3 -B scripts/build-consumers.py "$platform" "$FEED-$platform-$graph" \
       --candidate "$FEED" --dependencies "$graph"
   done
 done
+python3 -B scripts/preview.py "$FEED" "$VERSION" "$COMMIT" --verify "$DIGEST"
 ```
 
 Review [the package matrix and smoke instructions](../tests/consumers/README.md).
@@ -63,7 +67,7 @@ python3 -B scripts/fetch_candidate.py "$PARENT" "$VERSION" "$COMMIT" "$DIGEST" "
 ```
 
 The command checks the first attempt, candidate job success, artifact identity and GitHub
-archive digest. It verifies the supplied manifest digest and all six files before printing a new
+archive digest. It verifies the supplied manifest digest and all eight files before printing a new
 directory containing `feed/` and `qualification.md`. This also works while promotion waits for
 approval. A successful download does not prove staging. Confirm the stage input and tag separately.
 
@@ -73,10 +77,14 @@ For an offline check of an already extracted feed, write the record outside the 
 python3 -B scripts/qualification_record.py "$FEED" "$VERSION" "$COMMIT" "$DIGEST" "$RUN" "$ARTIFACT" > qualification.md
 ```
 
-The generator verifies the manifest, source, version and all six files before printing a blank
+The generator verifies the manifest, source, version and all eight files before printing a blank
 record. It cannot authenticate the supplied links or tell a rehearsal from a staged run. Confirm
 the run, artifact, tag and staging input on GitHub before attaching evidence to #93. Start a new
 record for every build. Never carry a passing result over from a different manifest.
+
+Record the [macOS consumer and Firebase results](../tests/consumers/README.md#native-macos)
+from the candidate job, including the run link and the tested version. The mobile device and
+application checks below cover Android and iOS.
 
 For the first preview (#88) qualify the Pixel 9 Pro XL, iPhone SE and a newer iPad mini.
 State the single-device limit on Android. The older iPad is optional. Record the actual iPadOS
@@ -163,14 +171,16 @@ block publication. The completed record supports the owner's decision and cannot
 3. Set environment variable `NUGET_USER` to the publishing user's NuGet.org account.
    Configure a [NuGet trusted publishing policy](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing)
    for this owner, repository, `preview.yml` and environment `nuget-preview`. Confirm ownership
-   or availability for all three IDs. Do not store a long-lived API key.
+   or availability for all four IDs. The policy must allow pushing new versions of
+   `AdamE.Firestore.Peerless`, `AdamE.Firestore.Peerless.Android`, `AdamE.Firestore.Peerless.iOS`
+   and `AdamE.Firestore.Peerless.macOS`. Do not store a long-lived API key.
 4. Ensure the repository permits the promotion job's OIDC exchange and release creation.
    A missing environment reviewer leaves no recorded approval and the workflow fails before login.
 
 ## Stage, qualify, approve
 
 1. Wait for successful push CI on the selected main commit. Tag that commit `vX.Y.Z-preview.N`.
-   Dispatch **Mobile preview** from main at that same revision as the owner with **stage** enabled.
+   Dispatch **Peerless preview** from main at that same revision as the owner with **stage** enabled.
    Enter the version without the tag's leading v. Use a fresh dispatch for each new candidate.
 2. Leave promotion waiting. Record the run, artifact ID and manifest digest on #93. Download and
    verify as above. Qualify those files for #87 and #88. Record physical profiles, application rollback,
@@ -179,13 +189,15 @@ block publication. The completed record supports the owner's decision and cannot
    exact candidate. Reject if qualification fails or the approval window expires. A new build needs
    new evidence. Reruns cannot promote.
 4. The job rechecks the tag, source CI, recorded owner approval and manifest before obtaining a
-   short-lived credential. It verifies all six hashes before each push. Core must be visible in
-   NuGet's version index before either mobile package is pushed. The 150-minute job allows up
+   short-lived credential. It verifies all eight hashes before each push. Core must be visible in
+   NuGet's version index before any platform package is pushed. The 270-minute job allows up
    to two hours for indexing, with 30-second polling and bounded requests. Once core appears,
-   it rechecks the source and approval and obtains a fresh credential for Android and iOS.
+   it rechecks the source and approval and obtains a fresh credential for Android, iOS and macOS.
    Failed GitHub reads retry five times with exponential backoff (5 to 80 seconds).
    A changed tag, unsuccessful CI or missing owner approval stops the job immediately.
-   The job generates prerelease notes with the manifest. Complete clean public-feed smoke checks on both platforms under #93.
+   The three platform packages share a second two-hour indexing deadline. The job creates
+   the GitHub prerelease with its manifest only after every version appears on NuGet.org.
+   Verify public restores on all three platforms and check symbol availability separately.
 
 If a push or indexing fails, stop and inventory the public versions and symbol status.
 Do not blindly skip duplicates or rebuild under the same version. Record the partial release on

@@ -15,8 +15,16 @@
     <PackageReference Include="xunit.v3" />
   </ItemGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(PeerlessMacConsumer)' == ''">
     <Compile Include="../../src/AdamE.Firestore.Peerless.macOS/*.cs" LinkBase="Library" />
     <ProjectReference Include="../../src/AdamE.Firestore.Peerless/AdamE.Firestore.Peerless.csproj" />
+  </ItemGroup>
+  <!-- The release rehearsal runs this same suite against the consumer's restored DLLs. -->
+  <ItemGroup Condition="'$(PeerlessMacConsumer)' != ''">
+    <Reference Include="$(PeerlessMacConsumer)/AdamE.Firestore.Peerless.dll" />
+    <Reference Include="$(PeerlessMacConsumer)/AdamE.Firestore.Peerless.macOS.dll" />
+    <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute">
+      <_Parameter1>macos14.0</_Parameter1>
+    </AssemblyAttribute>
   </ItemGroup>
 </Project>

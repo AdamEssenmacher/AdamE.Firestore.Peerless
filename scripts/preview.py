@@ -1,4 +1,4 @@
-"""Build and verify a single mobile preview. The manifest digest travels separately."""
+"""Build and verify a single Peerless preview. The manifest digest travels separately."""
 import argparse
 import hashlib
 import json
@@ -13,7 +13,8 @@ from package_assets import validate
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = "AdamE.Firestore.Peerless"
-PACKAGES = (CORE, CORE + ".Android", CORE + ".iOS")
+PLATFORMS = (CORE + ".Android", CORE + ".iOS", CORE + ".macOS")
+PACKAGES = (CORE, *PLATFORMS)
 SUFFIXES = ("nupkg", "snupkg")
 
 
@@ -40,26 +41,30 @@ def package_files(version):
     return [f"{name}.{version}.{ext}" for name in PACKAGES for ext in SUFFIXES]
 
 
-def wait_for_core(version):
+def wait_for_index(version, packages):
     """Wait for NuGet's public index without retrying any push."""
     check_version(version)
-    url = f"https://api.nuget.org/v3-flatcontainer/{CORE.lower()}/index.json"
+    pending = list(packages)
     deadline = time.monotonic() + 2 * 60 * 60
-    while (remaining := deadline - time.monotonic()) > 0:
+    while pending and (remaining := deadline - time.monotonic()) > 0:
+        package = pending[0]
+        url = f"https://api.nuget.org/v3-flatcontainer/{package.lower()}/index.json"
         try:
             response = subprocess.check_output(
                 ["curl", "-fsS", url], text=True, timeout=min(30, remaining))
             index = json.loads(response)
             versions = index.get("versions") if isinstance(index, dict) else None
             if isinstance(versions, list) and version in versions:
-                print(f"Core {version} is indexed.")
-                return
+                print(f"{package} {version} is indexed.")
+                pending.pop(0)
+                continue
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired, json.JSONDecodeError):
             # Includes an initial 404 for the first ever published version.
             pass
         time.sleep(max(0, min(30, deadline - time.monotonic())))
-    raise TimeoutError(f"Core {version} still unavailable after two hours. "
-                       "Stop and review partial publication under #93.")
+    if pending:
+        raise TimeoutError(f"Could not confirm {version} for {', '.join(pending)} after two hours. "
+                           "Stop and review partial publication.")
 
 
 def build(directory, version, commit):

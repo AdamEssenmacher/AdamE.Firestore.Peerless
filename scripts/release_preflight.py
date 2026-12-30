@@ -1,4 +1,4 @@
-"""Read-only maintainer check of repository-side mobile preview prerequisites."""
+"""Read-only maintainer check of repository-side Peerless preview prerequisites."""
 import json
 import subprocess
 import sys

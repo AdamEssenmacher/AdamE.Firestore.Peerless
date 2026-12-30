@@ -44,11 +44,11 @@ To try the same sample without a cloud project, run the
 
 ## Get started on native macOS
 
-Install [AdamE.Firestore.Peerless.macOS](https://www.nuget.org/packages/AdamE.Firestore.Peerless.macOS/0.1.0-preview.2)
+Install [AdamE.Firestore.Peerless.macOS](https://www.nuget.org/packages/AdamE.Firestore.Peerless.macOS)
 in a `net11.0-macos` project targeting macOS 14 or later.
 
 ```bash
-dotnet package add AdamE.Firestore.Peerless.macOS --version 0.1.0-preview.2
+dotnet package add AdamE.Firestore.Peerless.macOS --prerelease
 ```
 
 Follow the [macOS setup guide](src/AdamE.Firestore.Peerless.macOS/README.md) to build the native
