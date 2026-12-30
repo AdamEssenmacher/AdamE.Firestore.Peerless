@@ -189,6 +189,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "v$VERSION" "$RUNNER_TEMP/feed/manifest.json" --verify-tag --prerelease --generate-notes
 
+  # Retire both macOS jobs after public restore as described in docs/release-operations.md.
   # The released mobile tag predates this workflow change. Build its exact
   # sources and consume the existing public core without republishing it.
   mac-candidate:

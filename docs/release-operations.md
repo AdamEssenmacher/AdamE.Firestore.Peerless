@@ -168,3 +168,9 @@ cache without the candidate feed. The native host setup is in the
 Once the public restore succeeds, update the [README](../README.md). Replace the macOS
 availability notice with the NuGet.org link and exact install command, link the native
 host guide, and describe local packing as an option for testing unreleased changes.
+
+In that same cleanup PR, retire the one-time rehearsal so future preview changes
+do not rebuild this tag on Xcode. Remove `mac-candidate`, `mac-promote`, `MAC_SOURCE`,
+the `macos_only` input and its mobile job conditions, and `scripts/test-macos-package.sh`
+along with its workflow path filter. Remove the obsolete dispatch instructions from
+both guides. Confirm the mobile rehearsal still passes and keep the regular macOS CI job.
