@@ -13,10 +13,13 @@ on:
       - scripts/package_assets.py
       - scripts/test-macos-package.sh
       - scripts/test-macos-managed.sh
+      - scripts/test-macos-listeners.py
+      - scripts/test-consumers.py
       - Package.swift
       - macos/PeerlessMacNative/**
       - src/AdamE.Firestore.Peerless.macOS/**
       - tests/consumers/macOS/**
+      - tests/consumers/macOSApp/**
       - tests/MacHost/**
       - tests/AdamE.Firestore.Peerless.Tests.macOS/**
   workflow_dispatch:
@@ -99,6 +102,7 @@ jobs:
           digest=$(shasum -a 256 "$RUNNER_TEMP/feed/manifest.json" | cut -d' ' -f1)
           dotnet test tests/AdamE.Firestore.Peerless.Tests -c Release
           scripts/test-macos-package.sh "$RUNNER_TEMP/feed" "$VERSION"
+          python3 -B scripts/test-macos-listeners.py "$VERSION" --candidate "$RUNNER_TEMP/feed"
           for platform in Android iOS; do
             for graph in minimum latest; do
               python3 -B scripts/build-consumers.py "$platform" "$RUNNER_TEMP/$platform-$graph" \

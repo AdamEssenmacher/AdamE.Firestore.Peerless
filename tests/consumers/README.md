@@ -16,6 +16,28 @@ Swift sources. The offline Firebase suite loads that host and those DLLs from a 
 test process. The build needs network access for SDK dependencies. The tests use local
 writes with Firestore networking disabled.
 
+### Listeners against the emulator
+
+This check also needs Java 21. It runs a real app against the Firestore emulator.
+
+```sh
+# A version published on NuGet.org
+python3 -B scripts/test-macos-listeners.py "$VERSION"
+
+# A verified preview feed
+python3 -B scripts/test-macos-listeners.py "$VERSION" --candidate "$FEED"
+```
+
+The script copies [macOSApp](macOSApp/Main.cs) out of the repository and sets it up as the
+[macOS guide](../../src/AdamE.Firestore.Peerless.macOS/README.md) describes, with empty NuGet caches.
+It builds the host image from the restored package and publishes a Release NativeAOT app for this Mac.
+Without `--candidate` every package comes from NuGet.org.
+
+The app checks a query and a document listener, disposal, and an accepted and a refused batch.
+It compares the server's final documents, then listens again after a permission error. The script
+starts its own emulator on loopback port 8383 and stops it at the end. It installs nothing. Use the
+checkout that matches the version, because the app pins the Firebase version the package needs.
+
 ## Android and iOS NativeAOT checks
 
 Run from the repository root with its .NET SDK and the selected platform workload.

@@ -43,6 +43,7 @@ uses this mapping and checks each restored package against the original bytes.
 ```sh
 python3 -B scripts/preview.py "$FEED" "$VERSION" "$COMMIT" --verify "$DIGEST"
 scripts/test-macos-package.sh "$FEED" "$VERSION"
+python3 -B scripts/test-macos-listeners.py "$VERSION" --candidate "$FEED"
 for platform in Android iOS; do
   for graph in minimum latest; do
     python3 -B scripts/build-consumers.py "$platform" "$FEED-$platform-$graph" \
@@ -82,7 +83,7 @@ record. It cannot authenticate the supplied links or tell a rehearsal from a sta
 the run, artifact, tag and staging input on GitHub before attaching evidence to #93. Start a new
 record for every build. Never carry a passing result over from a different manifest.
 
-Record the [macOS consumer and Firebase results](../tests/consumers/README.md#native-macos)
+Record the [macOS consumer, Firebase and listener results](../tests/consumers/README.md#native-macos)
 from the candidate job, including the run link and the tested version. The mobile device and
 application checks below cover Android and iOS.
 
